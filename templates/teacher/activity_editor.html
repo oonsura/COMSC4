@@ -1,6 +1,6 @@
 {% extends 'base.html' %}
-{% block title %}{% if activity %}แก้ไขใบงาน: {{ activity.title }}{% else %}สร้างใบงาน / กิจกรรมใหม่{% endif %} - COMSC4{% endblock %}
-{% block page_header %}{% if activity %}แก้ไขใบงาน / เฉลย / เกณฑ์ตรวจคะแนน: {{ activity.title }}{% else %}สร้างใบงาน / กิจกรรมใหม่ (3 แท็บครบวงจร){% endif %}{% endblock %}
+{% block title %}{% if activity %}แก้ไขใบงาน: {{ activity.title }}{% else %}สร้างใบงาน / กิจกรรมใหม่{% endif %} - {{ effective_site_title|default:site_setting.site_title }}{% endblock %}
+{% block page_header %}{% if activity %}แก้ไขใบงาน: {{ activity.title }}{% else %}สร้างใบงาน / กิจกรรมใหม่{% endif %}{% endblock %}
 {% block extra_css %}
 <style>
   .word-toolbar {
@@ -59,25 +59,66 @@
     background-color: var(--group-activity-bg, #fefce8) !important;
     border: 2px solid var(--group-activity-border, #fde047) !important;
   }
+  .activity-editor-sticky-header {
+    position: sticky;
+    top: 0;
+    z-index: 1020;
+    background: var(--body-bg, #f1f5f9);
+    padding-top: 0.35rem;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
+  }
 </style>
 {% endblock %}
 
 {% block content %}
-<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-  <a href="{% url 'core:teacher_activities' %}" class="btn btn-sm btn-outline-secondary fw-bold">
-    <i class="bi bi-arrow-left me-1"></i>กลับหน้าจัดการใบงาน / กิจกรรม
-  </a>
-  {% if activity %}
-  <div class="d-flex flex-wrap gap-2">
-    <a href="{% url 'core:teacher_presentations' %}?activity_id={{ activity.id }}" class="btn btn-sm btn-warning fw-bold text-dark">
-      <i class="bi bi-display-fill me-1"></i>เปิดเมนู นำเสนอใบงาน
-    </a>
-    <a href="{% url 'core:teacher_submissions' %}?activity_id={{ activity.id }}" class="btn btn-sm btn-outline-dark fw-bold">
-      <i class="bi bi-clipboard-check me-1"></i>ตรวจสอบการส่งงาน
-    </a>
+{% if not activity and prev_years %}
+<div class="card shadow-sm border-info mb-3">
+  <div class="card-header bg-info-subtle text-dark fw-bold py-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <span><i class="bi bi-copy me-1"></i>คัดลอกจากกิจกรรมในปีการศึกษาที่ผ่านมา (ใช้เป็นต้นแบบแล้วแก้ไขต่อได้ทันที)</span>
+    <form method="get" class="d-flex align-items-center gap-2">
+      <label class="small mb-0">ปีต้นทาง:</label>
+      <select name="copy_year" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()">
+        {% for py in prev_years %}
+          <option value="{{ py.year_code }}" {% if py.year_code == copy_source_year %}selected{% endif %}>{{ py.year_code }} — {{ py.title }}</option>
+        {% endfor %}
+      </select>
+    </form>
   </div>
-  {% endif %}
+  <div class="card-body py-2">
+    {% if prev_year_activities %}
+    <form method="post" class="row g-2 align-items-end">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="copy_single_activity_from_year">
+      <input type="hidden" name="source_year" value="{{ copy_source_year }}">
+      <div class="col-md-5">
+        <label class="form-label small fw-bold mb-1">กิจกรรมต้นแบบจากปี {{ copy_source_year }}</label>
+        <select name="source_activity_id" class="form-select form-select-sm" required>
+          {% for pa in prev_year_activities %}
+            <option value="{{ pa.id }}">{{ pa.title }}{% if pa.score_period %} ({{ pa.score_period.name }}){% endif %}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-4">
+        <label class="form-label small fw-bold mb-1">ช่วงคะแนนในปีปัจจุบัน</label>
+        <select name="target_period_id" class="form-select form-select-sm">
+          <option value="">จับคู่ช่วงคะแนนเดิมอัตโนมัติ</option>
+          {% for op in open_periods %}
+            <option value="{{ op.id }}">{{ op.name }} (เต็ม {{ op.max_score|floatformat:1 }})</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3 d-grid">
+        <button type="submit" class="btn btn-sm btn-info fw-bold text-dark">
+          <i class="bi bi-copy me-1"></i>คัดลอกและเปิดแก้ไข
+        </button>
+      </div>
+    </form>
+    {% else %}
+    <div class="small text-muted">ไม่พบกิจกรรมในปีการศึกษา {{ copy_source_year }}</div>
+    {% endif %}
+  </div>
 </div>
+{% endif %}
 
 <form method="post" enctype="multipart/form-data" id="worksheetMasterForm" onsubmit="syncAllRichEditorsBeforeSubmit()">
   {% csrf_token %}
@@ -85,28 +126,72 @@
   <input type="hidden" name="ans_form_present" value="1">
   <input type="hidden" name="tiers_form_present" value="1">
 
-  <!-- Nav Tabs -->
-  <ul class="nav nav-tabs fw-bold mb-0" role="tablist">
-    <li class="nav-item">
-      <button type="button" class="nav-link {% if active_tab == 'worksheet' %}active{% endif %}"
-              data-bs-toggle="tab" data-bs-target="#tabWorksheetPane" onclick="setActiveTabField('worksheet')">
-        <i class="bi bi-file-earmark-richtext text-primary me-1"></i>1. สร้าง / ตบแต่งใบงาน &amp; แนบ PDF
-      </button>
-    </li>
-    <li class="nav-item">
-      <button type="button" class="nav-link {% if active_tab == 'answer' %}active{% endif %}"
-              data-bs-toggle="tab" data-bs-target="#tabAnswerPane" onclick="setActiveTabField('answer')">
-        <i class="bi bi-key-fill text-warning me-1"></i>2. เฉลยใบงาน (แยกข้อ)
-        <span class="badge bg-info text-dark ms-1" id="answerItemsCountBadge">{{ answer_items|length }}</span>
-      </button>
-    </li>
-    <li class="nav-item">
-      <button type="button" class="nav-link {% if active_tab == 'scoring' %}active{% endif %}"
-              data-bs-toggle="tab" data-bs-target="#tabScoringPane" onclick="setActiveTabField('scoring')">
-        <i class="bi bi-award-fill text-success me-1"></i>3. กำหนดคะแนนแต่ละครั้งที่ตรวจ
-      </button>
-    </li>
-  </ul>
+  <!-- Frozen Top Toolbar & Nav Tabs -->
+  <div class="activity-editor-sticky-header">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pb-2">
+      <a href="{% url 'core:teacher_activities' %}" class="btn btn-sm btn-outline-secondary fw-bold">
+        <i class="bi bi-arrow-left me-1"></i>กลับหน้าจัดการใบงาน / กิจกรรม
+      </a>
+      <div class="d-flex flex-wrap align-items-center gap-2">
+        <div class="dropdown">
+          <button class="btn btn-sm btn-outline-dark dropdown-toggle fw-bold" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+            <i class="bi bi-sliders me-1"></i>จัดการเพิ่มเติม
+          </button>
+          <ul class="dropdown-menu dropdown-menu-end shadow-sm">
+            {% if activity %}
+            <li>
+              <a class="dropdown-item" href="{% url 'core:teacher_presentations' %}?activity_id={{ activity.id }}">
+                <i class="bi bi-display-fill text-warning me-2"></i>เปิดเมนู นำเสนอใบงาน
+              </a>
+            </li>
+            <li>
+              <a class="dropdown-item" href="{% url 'core:teacher_submissions' %}?activity_id={{ activity.id }}">
+                <i class="bi bi-clipboard-check text-dark me-2"></i>ตรวจสอบการส่งงาน
+              </a>
+            </li>
+            <li><hr class="dropdown-divider"></li>
+            <li>
+              <button type="button" class="dropdown-item" onclick="generateAllAiAnswerKeys()">
+                <i class="bi bi-stars text-primary me-2"></i>สร้างเฉลย AI ทุกข้อ
+              </button>
+            </li>
+            {% endif %}
+            <li>
+              <button type="button" class="dropdown-item" onclick="addAnswerItemBlock()">
+                <i class="bi bi-plus-circle text-success me-2"></i>เพิ่มเฉลยข้อใหม่
+              </button>
+            </li>
+          </ul>
+        </div>
+        <button type="submit" class="btn btn-sm btn-success fw-bold px-3 shadow-sm">
+          <i class="bi bi-check2-circle me-1"></i>บันทึก
+        </button>
+      </div>
+    </div>
+
+    <!-- Nav Tabs -->
+    <ul class="nav nav-tabs fw-bold mb-0" role="tablist">
+      <li class="nav-item">
+        <button type="button" class="nav-link {% if active_tab == 'worksheet' %}active{% endif %}"
+                data-bs-toggle="tab" data-bs-target="#tabWorksheetPane" onclick="setActiveTabField('worksheet')">
+          <i class="bi bi-file-earmark-richtext text-primary me-1"></i>1. สร้าง / ตบแต่งใบงาน &amp; แนบ PDF
+        </button>
+      </li>
+      <li class="nav-item">
+        <button type="button" class="nav-link {% if active_tab == 'answer' %}active{% endif %}"
+                data-bs-toggle="tab" data-bs-target="#tabAnswerPane" onclick="setActiveTabField('answer')">
+          <i class="bi bi-key-fill text-warning me-1"></i>2. เฉลยใบงาน (แยกข้อ)
+          <span class="badge bg-info text-dark ms-1" id="answerItemsCountBadge">{{ answer_items|length }}</span>
+        </button>
+      </li>
+      <li class="nav-item">
+        <button type="button" class="nav-link {% if active_tab == 'scoring' %}active{% endif %}"
+                data-bs-toggle="tab" data-bs-target="#tabScoringPane" onclick="setActiveTabField('scoring')">
+          <i class="bi bi-award-fill text-success me-1"></i>3. กำหนดคะแนนแต่ละครั้งที่ตรวจ
+        </button>
+      </li>
+    </ul>
+  </div>
 
   <div class="tab-content card rounded-top-0 border-top-0 shadow-sm p-3">
     <!-- TAB 1: สร้าง/ตบแต่งใบงาน + PDF -->
@@ -148,15 +233,23 @@
           <input type="text" name="description" class="form-control form-control-sm"
                  value="{{ activity.description|default:'' }}" placeholder="เว้นว่างได้ ระบบจะสรุปจากเนื้อหาใบงานให้อัตโนมัติ">
         </div>
-        <div class="col-md-4">
-          <label class="form-label small fw-bold">กำหนดส่ง (เลยเวลาแล้วนักเรียนต้องส่งคำร้อง)</label>
+        <div class="col-md-3">
+          <label class="form-label small fw-bold">ใบงานสุ่มโจทย์อัตโนมัติ</label>
+          <select name="interactive_worksheet" class="form-select form-select-sm fw-semibold">
+            {% for val, lbl in interactive_worksheet_choices %}
+            <option value="{{ val }}" {% if activity and activity.interactive_worksheet == val %}selected{% endif %}>{{ lbl }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small fw-bold">กำหนดส่ง</label>
           <input type="datetime-local" name="due_date" class="form-control form-control-sm fw-bold" value="{{ due_date_value }}">
         </div>
-        <div class="col-md-3">
+        <div class="col-md-2">
           <div class="form-check form-switch border rounded p-2 bg-light">
             <input class="form-check-input ms-0 me-2" type="checkbox" name="is_active" value="1" id="editorActiveChk"
                    {% if not activity or activity.is_active %}checked{% endif %}>
-            <label class="form-check-label small fw-bold text-success" for="editorActiveChk">เปิดรับการส่งงาน</label>
+            <label class="form-check-label small fw-bold text-success" for="editorActiveChk">เปิดรับงาน</label>
           </div>
         </div>
       </div>
@@ -321,6 +414,50 @@
         <textarea name="content_html" id="mainWorksheetHidden" class="d-none">{{ activity.content_html|default:'' }}</textarea>
       </div>
 
+      <!-- คำถามรายข้อ (Q&A) -->
+      <div class="border rounded-3 p-3 bg-primary-subtle bg-opacity-25 mb-3">
+        <input type="hidden" name="qa_questions_form_present" value="1">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+          <div class="d-flex align-items-center gap-2">
+            <h6 class="fw-bold text-primary mb-0"><i class="bi bi-list-ol me-1"></i>คำถามรายข้อ</h6>
+            <span class="badge bg-secondary" id="qaPointsSumBadge"></span>
+          </div>
+          <div class="d-flex flex-wrap gap-2">
+            <button type="button" class="btn btn-sm btn-outline-success fw-bold" onclick="distributeQaPointsEqually()">
+              <i class="bi bi-divide me-1"></i>คะแนนเท่ากันทุกข้อ
+            </button>
+            <button type="button" class="btn btn-sm btn-outline-primary fw-bold" onclick="extractQaQuestionsFromEditor()">
+              <i class="bi bi-magic me-1"></i>ดึงคำถามจากเนื้อหา
+            </button>
+            <button type="button" class="btn btn-sm btn-primary fw-bold" onclick="addQaQuestionRow()">
+              <i class="bi bi-plus-circle me-1"></i>เพิ่มคำถาม
+            </button>
+          </div>
+        </div>
+        <div id="qaQuestionsRowsContainer" class="d-flex flex-column gap-2">
+          {% for q in qa_questions_list %}
+          <div class="row g-2 align-items-start bg-white border rounded p-2 qa-q-row">
+            <div class="col-md-5">
+              <div class="small fw-bold mb-1">ข้อที่ {{ q.no }}</div>
+              <div class="qa-q-display small bg-light border rounded px-2 py-2">{{ q.question }}</div>
+              <input type="hidden" name="qa_q_text" value="{{ q.question }}">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label mb-1 small text-muted">ตอบ</label>
+              <textarea name="qa_q_model" rows="2" class="form-control form-control-sm">{{ q.model_answer }}</textarea>
+            </div>
+            <div class="col-6 col-md-2">
+              <label class="form-label mb-1 small fw-bold">คะแนนข้อนี้</label>
+              <input type="number" step="0.01" min="0" name="qa_q_points" class="form-control form-control-sm text-center qa-point-inp" value="{{ q.max_points }}" oninput="updateQaPointsSum()">
+            </div>
+            <div class="col-6 col-md-1 text-end pt-4">
+              <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="this.closest('.qa-q-row').remove(); updateQaPointsSum();"><i class="bi bi-trash"></i></button>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+
       <!-- PDF Upload + Display Mode -->
       <div class="border rounded-3 p-3 bg-light">
         <h6 class="fw-bold text-danger mb-2"><i class="bi bi-file-earmark-pdf-fill me-1"></i>แนบไฟล์ PDF ประกอบใบงาน (ดาวน์โหลด หรือแสดงผ่านหน้าใบงาน)</h6>
@@ -363,11 +500,18 @@
       <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <div>
           <h6 class="fw-bold mb-0"><i class="bi bi-key-fill text-warning me-1"></i>สร้างและจัดการเฉลยใบงานแยกเป็นข้อๆ</h6>
-          <div class="small text-muted">ตบแต่งข้อความ แทรกรูปภาพ หรือแนบ PDF ในแต่ละข้อได้ และเลือกเปิด/ปิดให้เห็นในหน้า "นำเสนอใบงาน"</div>
+          <div class="small text-muted">ตบแต่งข้อความ แทรกรูปภาพ แนบ PDF หรือกดให้ AI สร้างเฉลยทีละข้อแล้วแก้ไขได้</div>
         </div>
-        <button type="button" class="btn btn-sm btn-warning fw-bold text-dark" onclick="addAnswerItemBlock()">
-          <i class="bi bi-plus-circle me-1"></i>เพิ่มเฉลยข้อใหม่
-        </button>
+        <div class="d-flex flex-wrap gap-2">
+          {% if activity %}
+          <button type="button" class="btn btn-sm btn-outline-primary fw-bold" onclick="generateAllAiAnswerKeys()">
+            <i class="bi bi-stars me-1"></i>สร้างเฉลย AI ทุกข้อ
+          </button>
+          {% endif %}
+          <button type="button" class="btn btn-sm btn-warning fw-bold text-dark" onclick="addAnswerItemBlock()">
+            <i class="bi bi-plus-circle me-1"></i>เพิ่มเฉลยข้อใหม่
+          </button>
+        </div>
       </div>
 
       <div id="answerItemsContainer">
@@ -385,9 +529,16 @@
                 <label class="form-check-label small fw-bold text-success" for="ansRev_{{ forloop.counter }}">เปิดเฉลยให้นักเรียนเห็น</label>
               </div>
             </div>
-            <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="removeAnswerItemBlock(this)">
-              <i class="bi bi-trash me-1"></i>ลบข้อนี้
-            </button>
+            <div class="d-flex gap-1">
+              {% if activity %}
+              <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" onclick="generateSingleAiAnswerKey({{ forloop.counter }})" title="ให้ AI สร้างเฉลยข้อนี้">
+                <i class="bi bi-stars me-1"></i>เฉลย AI ข้อนี้
+              </button>
+              {% endif %}
+              <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="removeAnswerItemBlock(this)">
+                <i class="bi bi-trash me-1"></i>ลบข้อนี้
+              </button>
+            </div>
           </div>
           <div class="card-body p-3">
             <div class="word-toolbar">
@@ -484,7 +635,7 @@
     <div class="border-top pt-3 mt-3 d-flex justify-content-end gap-2">
       <a href="{% url 'core:teacher_activities' %}" class="btn btn-outline-secondary fw-bold">ยกเลิก</a>
       <button type="submit" class="btn btn-success fw-bold px-4 shadow-sm">
-        <i class="bi bi-check2-circle me-1"></i>บันทึกใบงาน เฉลย และเกณฑ์คะแนนทั้งหมด
+        <i class="bi bi-check2-circle me-1"></i>บันทึก
       </button>
     </div>
   </div>
@@ -571,9 +722,16 @@ function addAnswerItemBlock() {
           <label class="form-check-label small fw-bold text-success" for="ansRev_${slot}">เปิดเฉลยให้นักเรียนเห็น</label>
         </div>
       </div>
-      <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="removeAnswerItemBlock(this)">
-        <i class="bi bi-trash me-1"></i>ลบข้อนี้
-      </button>
+      <div class="d-flex gap-1">
+        {% if activity %}
+        <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" onclick="generateSingleAiAnswerKey(${slot})" title="ให้ AI สร้างเฉลยข้อนี้">
+          <i class="bi bi-stars me-1"></i>เฉลย AI ข้อนี้
+        </button>
+        {% endif %}
+        <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="removeAnswerItemBlock(this)">
+          <i class="bi bi-trash me-1"></i>ลบข้อนี้
+        </button>
+      </div>
     </div>
     <div class="card-body p-3">
       <div class="word-toolbar">
@@ -624,6 +782,45 @@ function updateAnswerItemsBadge() {
   if (b) b.innerText = document.querySelectorAll('.answer-item-card').length;
 }
 
+{% if activity %}
+async function generateSingleAiAnswerKey(slot) {
+  const card = document.querySelector(`.answer-item-card[data-slot="${slot}"]`);
+  if (!card) return;
+  const orderInp = card.querySelector(`input[name="ans_order_${slot}"]`);
+  const titleInp = card.querySelector(`input[name="ans_title_${slot}"]`);
+  const surf = document.getElementById(`ansSurface_${slot}`);
+  const hid = document.getElementById(`ansHidden_${slot}`);
+  const orderNo = parseInt(orderInp?.value || '1', 10) || 1;
+  const qInp = Array.from(document.querySelectorAll('input[name="qa_q_text"], textarea[name="qa_q_text"]'))[orderNo - 1];
+  const fd = new FormData();
+  fd.append('csrfmiddlewaretoken', document.querySelector('[name=csrfmiddlewaretoken]')?.value || '');
+  fd.append('order_no', String(orderNo));
+  fd.append('question_text', qInp ? qInp.value : (titleInp?.value || ''));
+
+  const res = await fetch("{% url 'core:api_activity_ai_generate_answer' activity.id %}", { method: 'POST', body: fd });
+  const data = await res.json();
+  if (data.ok) {
+    if (titleInp && (!titleInp.value || titleInp.value.startsWith('ข้อที่ '))) titleInp.value = data.title;
+    if (surf) surf.innerHTML = data.content_html;
+    if (hid) hid.value = data.content_html;
+  }
+}
+
+async function generateAllAiAnswerKeys() {
+  const qRows = Array.from(document.querySelectorAll('#qaQuestionsRowsContainer .qa-q-row'));
+  const existingCards = Array.from(document.querySelectorAll('.answer-item-card'));
+  const targetCount = Math.max(qRows.length, existingCards.length);
+  if (!targetCount) return;
+  while (document.querySelectorAll('.answer-item-card').length < targetCount) {
+    addAnswerItemBlock();
+  }
+  const cards = Array.from(document.querySelectorAll('.answer-item-card'));
+  for (let i = 0; i < cards.length; i++) {
+    await generateSingleAiAnswerKey(cards[i].dataset.slot);
+  }
+}
+{% endif %}
+
 function addScoringTierRow(roundNo = null, scoreVal = '', labelText = '') {
   const tbody = document.getElementById('tiersTbody');
   if (!tbody) return;
@@ -656,6 +853,93 @@ document.getElementById('editorMaxScoreInput')?.addEventListener('change', () =>
   autoGenerateScoringTiers();
 });
 {% endif %}
+
+function updateQaPointsSum() {
+  const badge = document.getElementById('qaPointsSumBadge');
+  if (!badge) return;
+  const maxSc = parseFloat(document.getElementById('editorMaxScoreInput')?.value || '5') || 5;
+  const inps = Array.from(document.querySelectorAll('.qa-point-inp'));
+  if (!inps.length) {
+    badge.textContent = 'ยังไม่มีคำถาม';
+    badge.className = 'badge bg-secondary';
+    return;
+  }
+  const sum = inps.reduce((acc, el) => acc + (parseFloat(el.value || '0') || 0), 0);
+  badge.textContent = `รวม ${sum.toFixed(2).replace(/\.00$/, '')} / ${maxSc}`;
+  badge.className = 'badge ' + (Math.abs(sum - maxSc) < 0.05 ? 'bg-success' : 'bg-warning text-dark');
+}
+
+function distributeQaPointsEqually() {
+  const inps = Array.from(document.querySelectorAll('.qa-point-inp'));
+  if (!inps.length) return;
+  const maxSc = parseFloat(document.getElementById('editorMaxScoreInput')?.value || '5') || 5;
+  const n = inps.length;
+  const base = Math.floor((maxSc / n) * 100) / 100;
+  let running = 0;
+  inps.forEach((inp, idx) => {
+    let val = base;
+    if (idx === n - 1) {
+      val = Math.max(0, Math.round((maxSc - running) * 100) / 100);
+    } else {
+      running = Math.round((running + base) * 100) / 100;
+    }
+    inp.value = Number.isInteger(val) ? String(val) : val.toFixed(2).replace(/0$/, '');
+  });
+  updateQaPointsSum();
+}
+
+function addQaQuestionRow(qText = '', modelAns = '', pts = '', locked = false) {
+  const wrap = document.getElementById('qaQuestionsRowsContainer');
+  if (!wrap) return;
+  const idx = wrap.querySelectorAll('.qa-q-row').length + 1;
+  const div = document.createElement('div');
+  div.className = 'row g-2 align-items-start bg-white border rounded p-2 qa-q-row';
+  const qColHtml = locked
+    ? `<div class="small fw-bold mb-1">ข้อที่ ${idx}</div><div class="qa-q-display small bg-light border rounded px-2 py-2"></div><input type="hidden" name="qa_q_text">`
+    : `<label class="form-label mb-1 small fw-bold">ข้อที่ ${idx}</label><textarea name="qa_q_text" rows="2" class="form-control form-control-sm" placeholder="ระบุคำถามข้อนี้"></textarea>`;
+  div.innerHTML = `
+    <div class="col-md-5">${qColHtml}</div>
+    <div class="col-md-4">
+      <label class="form-label mb-1 small text-muted">ตอบ</label>
+      <textarea name="qa_q_model" rows="2" class="form-control form-control-sm"></textarea>
+    </div>
+    <div class="col-6 col-md-2">
+      <label class="form-label mb-1 small fw-bold">คะแนนข้อนี้</label>
+      <input type="number" step="0.01" min="0" name="qa_q_points" class="form-control form-control-sm text-center qa-point-inp" value="${pts}" oninput="updateQaPointsSum()">
+    </div>
+    <div class="col-6 col-md-1 text-end pt-4">
+      <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="this.closest('.qa-q-row').remove(); updateQaPointsSum();"><i class="bi bi-trash"></i></button>
+    </div>
+  `;
+  if (locked) {
+    div.querySelector('.qa-q-display').textContent = qText;
+    div.querySelector('input[name="qa_q_text"]').value = qText;
+  } else {
+    div.querySelector('textarea[name="qa_q_text"]').value = qText;
+  }
+  div.querySelector('textarea[name="qa_q_model"]').value = modelAns;
+  wrap.appendChild(div);
+  updateQaPointsSum();
+}
+
+function extractQaQuestionsFromEditor() {
+  const surf = document.getElementById('mainWorksheetSurface');
+  if (!surf) return;
+  const lis = Array.from(surf.querySelectorAll('ol li')).map(li => (li.innerText || li.textContent || '').trim()).filter(Boolean);
+  if (!lis.length) {
+    alert('ไม่พบรายการลำดับเลข (<ol><li>) ในเนื้อหาใบงานด้านบน');
+    return;
+  }
+  const wrap = document.getElementById('qaQuestionsRowsContainer');
+  if (wrap) wrap.innerHTML = '';
+  lis.forEach(txt => addQaQuestionRow(txt, '', '', true));
+  distributeQaPointsEqually();
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  updateQaPointsSum();
+  document.getElementById('editorMaxScoreInput')?.addEventListener('input', updateQaPointsSum);
+});
 
 function syncAllRichEditorsBeforeSubmit() {
   const mainSurf = document.getElementById('mainWorksheetSurface');

@@ -1,0 +1,648 @@
+{% extends 'base.html' %}
+{% block title %}{{ report.title }} - สร้างสรุปการลงคะแนน{% endblock %}
+{% block page_header %}สรุปการลงคะแนน: {{ report.title }}{% endblock %}
+{% block content %}
+
+<!-- แถบเครื่องมือด้านบน: ตัวกรองรายห้อง/ระดับชั้น และปุ่มสร้าง Word / PDF -->
+<div class="card shadow-sm mb-3">
+  <div class="card-body py-2">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <div class="d-flex flex-wrap align-items-center gap-2">
+        <a href="{% url 'core:teacher_vote_summary_list' %}" class="btn btn-sm btn-outline-secondary fw-bold">
+          <i class="bi bi-arrow-left me-1"></i>รายการทั้งหมด
+        </a>
+        {% if report.google_form_url %}
+        <a href="{{ report.google_form_url }}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-primary fw-bold">
+          <i class="bi bi-ui-checks me-1"></i>เปิด Google Form
+        </a>
+        {% endif %}
+        {% if report.google_sheet_url %}
+        <a href="{{ report.google_sheet_url }}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-success fw-bold">
+          <i class="bi bi-file-earmark-spreadsheet me-1"></i>เปิด Google Sheet
+        </a>
+        {% endif %}
+      </div>
+
+      <form method="get" class="d-flex flex-wrap align-items-center gap-2">
+        <span class="small fw-bold text-muted">ขอบเขตสรุป:</span>
+        <select name="scope" id="scopeSelect" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()">
+          <option value="all" {% if scope == 'all' %}selected{% endif %}>ทั้งหมด</option>
+          <option value="grade" {% if scope == 'grade' %}selected{% endif %}>รายระดับชั้น</option>
+          <option value="room" {% if scope == 'room' %}selected{% endif %}>รายห้องเรียน</option>
+        </select>
+        {% if scope == 'grade' %}
+        <select name="grade" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()">
+          <option value="">-- เลือกระดับชั้น --</option>
+          {% for gl in grade_levels %}
+            <option value="{{ gl }}" {% if grade_level == gl %}selected{% endif %}>ม.{{ gl }}</option>
+          {% endfor %}
+        </select>
+        {% elif scope == 'room' %}
+        <select name="room" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()">
+          <option value="">-- เลือกห้องเรียน --</option>
+          {% for c in classrooms %}
+            <option value="{{ c.code }}" {% if room_code == c.code %}selected{% endif %}>{{ c.name }}</option>
+          {% endfor %}
+        </select>
+        {% endif %}
+      </form>
+
+      <div class="d-flex flex-wrap gap-2">
+        <a href="{% url 'core:teacher_vote_summary_export' report.id 'docx' %}?scope={{ scope }}&grade={{ grade_level }}&room={{ room_code }}"
+           class="btn btn-sm btn-primary fw-bold">
+          <i class="bi bi-file-earmark-word-fill me-1"></i>สร้างไฟล์ Word (.docx)
+        </a>
+        <a href="{% url 'core:teacher_vote_summary_export' report.id 'pdf' %}?scope={{ scope }}&grade={{ grade_level }}&room={{ room_code }}"
+           class="btn btn-sm btn-danger fw-bold">
+          <i class="bi bi-file-earmark-pdf-fill me-1"></i>สร้างไฟล์ PDF (.pdf)
+        </a>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- KPI สถิติผู้ตอบและการตรวจเช็ค DB -->
+<div class="row g-3 mb-3">
+  <div class="col-md-3">
+    <div class="card border-primary-subtle bg-primary-subtle bg-opacity-25 h-100">
+      <div class="card-body py-2">
+        <div class="small text-muted">คำตอบในช่วงที่เลือก ({{ analysis.scope_label }})</div>
+        <div class="fs-3 fw-bold text-primary">{{ analysis.total_filtered_rows }} <span class="fs-6 fw-normal">รายการ</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-3">
+    <div class="card border-secondary-subtle h-100">
+      <div class="card-body py-2">
+        <div class="small text-muted">นักเรียนเป้าหมายใน DB ({{ report.academic_year }})</div>
+        <div class="fs-3 fw-bold text-dark">{{ analysis.target_students_count }} <span class="fs-6 fw-normal">คน</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-3">
+    <div class="card border-success-subtle bg-success-subtle bg-opacity-25 h-100">
+      <div class="card-body py-2">
+        <div class="small text-muted">ยืนยันตัวตนลงคะแนนแล้ว</div>
+        <div class="fs-3 fw-bold text-success">{{ analysis.voted_count }} <span class="fs-6 fw-normal">คน ({{ analysis.participation_percent }}%)</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-3">
+    <div class="card border-danger-subtle bg-danger-subtle bg-opacity-25 h-100">
+      <div class="card-body py-2">
+        <div class="small text-muted">ยังไม่ลงคะแนน</div>
+        <div class="fs-3 fw-bold text-danger">{{ analysis.not_voted_count }} <span class="fs-6 fw-normal">คน</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Tabs หลัก -->
+<ul class="nav nav-tabs fw-bold mb-3" role="tablist">
+  <li class="nav-item">
+    <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tabPreviewPane" type="button">
+      <i class="bi bi-bar-chart-fill me-1"></i>1. ผลสรุป &amp; รายชื่อ
+    </button>
+  </li>
+  <li class="nav-item">
+    <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabQuestionsPane" type="button">
+      <i class="bi bi-ui-checks-grid me-1"></i>2. ข้อมูล &amp; หัวข้อ ({{ questions|length }})
+    </button>
+  </li>
+  <li class="nav-item">
+    <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabCoverPane" type="button">
+      <i class="bi bi-image-fill me-1"></i>3. หน้าปก ({{ cover_images|length }})
+    </button>
+  </li>
+</ul>
+
+<div class="tab-content">
+  <!-- TAB 1: พรีวิวผลสรุปและเช็ครายชื่อ -->
+  <div class="tab-pane fade show active" id="tabPreviewPane">
+    {% if analysis.has_rating %}
+    <div class="card shadow-sm mb-3">
+      <div class="card-header bg-light fw-bold"><i class="bi bi-table me-1"></i>เกณฑ์การให้คะแนนและระดับการประเมิน</div>
+      <div class="card-body p-2">
+        <table class="table table-sm table-bordered text-center mb-0">
+          <thead class="table-light">
+            <tr><th>เกณฑ์การให้คะแนน</th><th>ระดับคะแนน</th><th>ระดับการประเมิน</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>มากที่สุด</td><td>5</td><td>4.21 - 5.00</td></tr>
+            <tr><td>มาก</td><td>4</td><td>3.41 - 4.20</td></tr>
+            <tr><td>ปานกลาง</td><td>3</td><td>2.61 - 3.40</td></tr>
+            <tr><td>น้อย</td><td>2</td><td>1.81 - 2.60</td></tr>
+            <tr><td>น้อยที่สุด</td><td>1</td><td>1.00 - 1.80</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endif %}
+
+    {% for q in analysis.questions %}
+    <div class="card shadow-sm mb-3">
+      <div class="card-header bg-white d-flex justify-content-between align-items-center">
+        <span class="fw-bold">{{ q.title }}</span>
+        <span class="badge bg-light text-dark border">{{ q.type_label|default:q.type|upper }} · คำตอบ {{ q.n }} ข้อ</span>
+      </div>
+      <div class="card-body">
+        {% if q.type == 'rating' %}
+          <div class="row g-2 align-items-center mb-2">
+            {% for lvl, cnt in q.counts.items %}
+            <div class="col">
+              <div class="border rounded p-2 text-center bg-light">
+                <div class="small text-muted">ระดับ {{ lvl }}</div>
+                <div class="fw-bold fs-5">{{ cnt }}</div>
+              </div>
+            </div>
+            {% endfor %}
+          </div>
+          <div class="alert alert-secondary py-2 mb-0 text-center fw-bold">
+            ค่าเฉลี่ย {{ q.mean }} · ระดับ {{ q.level_label }} · ส่วนเบี่ยงเบนมาตรฐาน {{ q.sd }} · มีการเลือกที่ {{ q.sd_interpretation }}
+          </div>
+        {% elif q.type == 'radio' or q.type == 'dropdown' or q.type == 'checkbox' or q.type == 'mc_grid' or q.type == 'cb_grid' or q.type == 'date' or q.type == 'time' %}
+          {% for it in q.items %}
+          <div class="mb-2">
+            <div class="d-flex justify-content-between small fw-semibold">
+              <span>{{ it.label }}</span>
+              <span>{{ it.count }} ({{ it.percent }}%)</span>
+            </div>
+            <div class="progress" style="height:10px;">
+              <div class="progress-bar" style="width:{{ it.percent }}%; background-color:{{ report.chart_color_hex }};"></div>
+            </div>
+          </div>
+          {% empty %}
+          <div class="text-muted small">ยังไม่มีคำตอบ</div>
+          {% endfor %}
+        {% else %}
+          <div style="max-height:200px; overflow-y:auto;">
+            {% for txt in q.responses %}
+              <div class="small border-bottom py-1">• {{ txt }}</div>
+            {% empty %}
+              <div class="text-muted small">ยังไม่มีข้อความ</div>
+            {% endfor %}
+          </div>
+        {% endif %}
+      </div>
+    </div>
+    {% empty %}
+    <div class="alert alert-info">ยังไม่มีหัวข้อคำถาม — ไปที่แท็บ <b>ดึงข้อมูล Sheet · หัวข้อโหวต</b> เพื่อดึงข้อมูลหรือเพิ่มหัวข้อโหวต</div>
+    {% endfor %}
+
+    {% if analysis.rating_top3 %}
+    <div class="card shadow-sm border-success mb-3">
+      <div class="card-header bg-success-subtle fw-bold text-success-emphasis">สรุปความพึงพอใจอัตโนมัติ (Top 3)</div>
+      <div class="card-body">
+        <div class="mb-2">
+          <strong>ความพึงพอใจที่ผู้ตอบพอใจมากที่สุด:</strong>
+          {% for item in analysis.rating_top3 %}
+            <div>ลำดับที่ {{ item.rank }} {{ item.titles|join:", " }} (เฉลี่ย {{ item.mean }})</div>
+          {% endfor %}
+        </div>
+        <p class="mb-0">
+          <strong>ความพึงพอใจที่ผู้ตอบพอใจน้อยที่สุด:</strong>
+          {% if analysis.rating_lowest %}{{ analysis.rating_lowest|join:", " }}{% else %}-{% endif %}
+        </p>
+      </div>
+    </div>
+    {% endif %}
+
+    <!-- สรุปคำชื่นชม ข้อเสนอแนะ อุปสรรค -->
+    <div class="card shadow-sm mb-3">
+      <div class="card-header bg-light d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span class="fw-bold"><i class="bi bi-chat-quote-fill text-primary me-1"></i>สรุป คำชื่นชม ข้อเสนอแนะ อุปสรรค และปัญหา</span>
+        <form method="post" class="d-inline">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="generate_qualitative_summary">
+          <button type="submit" class="btn btn-sm btn-outline-primary fw-bold">
+            <i class="bi bi-magic me-1"></i>สังเคราะห์สรุปอัตโนมัติ / AI
+          </button>
+        </form>
+      </div>
+      <div class="card-body">
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="save_qualitative_summary">
+          <textarea name="qualitative_summary_text" rows="6" class="form-control mb-2">{{ report.qualitative_summary_text|default:analysis.effective_qualitative_summary }}</textarea>
+          <button type="submit" class="btn btn-sm btn-primary fw-bold"><i class="bi bi-save me-1"></i>บันทึกข้อความสรุป</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- ตรวจสอบรายชื่อนักเรียนกับ DB -->
+    <div class="card shadow-sm">
+      <div class="card-header bg-dark text-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span class="fw-bold"><i class="bi bi-person-check-fill text-warning me-2"></i>ตรวจสอบรายชื่อกับฐานข้อมูลนักเรียน ({{ analysis.scope_label }})</span>
+        {% if analysis.non_voters %}
+        <button type="button" class="btn btn-sm btn-warning text-dark fw-bold" onclick="copyNonVotersList()">
+          <i class="bi bi-clipboard me-1"></i>คัดลอกรายชื่อคนยังไม่ลงคะแนน
+        </button>
+        {% endif %}
+      </div>
+      <div class="card-body">
+        {% if not analysis.has_identity_cols %}
+          <div class="alert alert-warning mb-0">
+            ยังไม่ได้จับคู่คอลัมน์ระบุตัวตน (เลขประจำตัว / ห้อง / เลขที่ / อีเมล) — กรุณาตั้งค่าในแท็บ <b>ดึงข้อมูล Sheet · หัวข้อโหวต · จับคู่ DB</b>
+          </div>
+        {% else %}
+          <div class="row g-3">
+            <div class="col-lg-6">
+              <h6 class="fw-bold text-danger"><i class="bi bi-x-circle-fill me-1"></i>ยังไม่ลงคะแนน ({{ analysis.not_voted_count }} คน)</h6>
+              <div class="table-responsive" style="max-height:360px;">
+                <table class="table table-sm table-hover table-bordered align-middle mb-0" id="nonVotersTable">
+                  <thead class="table-danger">
+                    <tr><th>รหัส</th><th>ห้อง</th><th>เลขที่</th><th>ชื่อ - สกุล</th></tr>
+                  </thead>
+                  <tbody>
+                    {% for stu in analysis.non_voters %}
+                    <tr>
+                      <td class="font-monospace">{{ stu.student_id }}</td>
+                      <td>{{ stu.room_display }}</td>
+                      <td class="text-center">{{ stu.class_number }}</td>
+                      <td>{{ stu.get_full_name }}</td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="4" class="text-center text-success fw-bold">ลงคะแนนครบทุกคนแล้ว!</td></tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+            <div class="col-lg-6">
+              <h6 class="fw-bold text-success"><i class="bi bi-check-circle-fill me-1"></i>ลงคะแนนแล้ว ({{ analysis.voted_count }} คน)</h6>
+              <div class="table-responsive" style="max-height:360px;">
+                <table class="table table-sm table-hover table-bordered align-middle mb-0">
+                  <thead class="table-success">
+                    <tr><th>รหัส</th><th>ห้อง</th><th>เลขที่</th><th>ชื่อ - สกุล</th></tr>
+                  </thead>
+                  <tbody>
+                    {% for stu in analysis.matched_voters %}
+                    <tr>
+                      <td class="font-monospace">{{ stu.student_id }}</td>
+                      <td>{{ stu.room_display }}</td>
+                      <td class="text-center">{{ stu.class_number }}</td>
+                      <td>{{ stu.get_full_name }}</td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="4" class="text-center text-muted">ยังไม่มีรายชื่อที่ตรงกับ DB</td></tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 2: Sync Sheet + DB Mapping + กำหนดหัวข้อโหวต -->
+  <div class="tab-pane fade" id="tabQuestionsPane">
+    <div class="row g-3 mb-3">
+      <div class="col-lg-6">
+        <div class="card shadow-sm h-100">
+          <div class="card-header bg-light fw-bold d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <span><i class="bi bi-cloud-download-fill text-success me-1"></i>1. ดึงข้อมูล (Sheet / Excel / CSV)</span>
+            <div class="d-flex gap-1">
+              <a href="{% url 'core:teacher_vote_summary_report_template' report.id %}" class="btn btn-outline-success btn-sm fw-semibold py-0 px-2">
+                <i class="bi bi-file-earmark-arrow-down me-1"></i>Template (.xlsx)
+              </a>
+              <a href="{% url 'core:teacher_vote_summary_report_template' report.id %}?fmt=csv" class="btn btn-outline-secondary btn-sm py-0 px-2">CSV</a>
+            </div>
+          </div>
+          <div class="card-body">
+            {% if sheet_headers %}
+            <form method="post" id="autoDetectQForm" class="d-none">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="auto_detect_questions">
+            </form>
+            {% endif %}
+            <form method="post" enctype="multipart/form-data">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="sync_sheet">
+              <div class="mb-2">
+                <label class="form-label small fw-bold">ลิงก์ Google Sheet</label>
+                <input type="url" name="google_sheet_url" class="form-control form-control-sm" value="{{ report.google_sheet_url }}" placeholder="https://docs.google.com/spreadsheets/d/...">
+              </div>
+              <div class="mb-2">
+                <label class="form-label small fw-bold">หรืออัปโหลดไฟล์ (.xlsx / .xlsm / .csv)</label>
+                <input type="file" name="uploaded_data_file" accept=".xlsx,.xlsm,.csv" class="form-control form-control-sm">
+                <div class="text-muted" style="font-size:0.74rem;">สลับลำดับคอลัมน์ได้ ระบบจับคู่ตามชื่อหัวข้อ</div>
+              </div>
+              <div class="form-check small mb-3">
+                <input class="form-check-input" type="checkbox" name="replace_questions" value="1" id="chkReplaceQ">
+                <label class="form-check-label" for="chkReplaceQ">ล้างหัวข้อเดิมแล้วสร้างใหม่จาก Sheet</label>
+              </div>
+              <div class="d-flex flex-wrap gap-2">
+                <button type="submit" class="btn btn-sm btn-success fw-bold"><i class="bi bi-arrow-repeat me-1"></i>ดึงข้อมูลล่าสุด</button>
+                {% if sheet_headers %}
+                <button type="submit" form="autoDetectQForm" class="btn btn-sm btn-outline-primary fw-bold">
+                  <i class="bi bi-stars me-1"></i>ตรวจจับหัวข้อเพิ่ม
+                </button>
+                {% endif %}
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-lg-6">
+        <div class="card shadow-sm h-100">
+          <div class="card-header bg-light fw-bold"><i class="bi bi-database-check text-primary me-1"></i>2. จับคู่คอลัมน์ตรวจสอบตัวตน (DB)</div>
+          <div class="card-body">
+            <form method="post" class="row g-2">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="save_db_columns">
+              <div class="col-md-6">
+                <label class="form-label small fw-bold">เลขประจำตัว</label>
+                <select name="id_column_name" class="form-select form-select-sm">
+                  <option value="">-- ไม่ใช้ --</option>
+                  {% for h in sheet_headers %}
+                    <option value="{{ h }}" {% if report.id_column_name == h %}selected{% endif %}>{{ h }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+              <div class="col-md-6">
+                <label class="form-label small fw-bold">อีเมล</label>
+                <select name="email_column_name" class="form-select form-select-sm">
+                  <option value="">-- ไม่ใช้ --</option>
+                  {% for h in sheet_headers %}
+                    <option value="{{ h }}" {% if report.email_column_name == h %}selected{% endif %}>{{ h }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+              <div class="col-md-6">
+                <label class="form-label small fw-bold">ห้องเรียน</label>
+                <select name="room_column_name" class="form-select form-select-sm">
+                  <option value="">-- ไม่ใช้ --</option>
+                  {% for h in sheet_headers %}
+                    <option value="{{ h }}" {% if report.room_column_name == h %}selected{% endif %}>{{ h }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+              <div class="col-md-6">
+                <label class="form-label small fw-bold">เลขที่</label>
+                <select name="number_column_name" class="form-select form-select-sm">
+                  <option value="">-- ไม่ใช้ --</option>
+                  {% for h in sheet_headers %}
+                    <option value="{{ h }}" {% if report.number_column_name == h %}selected{% endif %}>{{ h }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+              <div class="col-12 mt-2">
+                <button type="submit" class="btn btn-sm btn-primary fw-bold"><i class="bi bi-save me-1"></i>บันทึกการจับคู่ DB</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <datalist id="sheetHeadersDatalist">
+      {% for h in sheet_headers %}<option value="{{ h }}">{% endfor %}
+    </datalist>
+
+    <!-- รายการหัวข้อทั้งหมด + แผงพับเพิ่มหัวข้อ -->
+    <div class="card shadow-sm">
+      <div class="card-header bg-light fw-bold d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span><i class="bi bi-list-ul text-primary me-1"></i>3. รายการหัวข้อในรายงาน ({{ questions|length }} ข้อ)</span>
+        <button type="button" class="btn btn-sm btn-primary fw-bold py-0 px-2" data-bs-toggle="collapse" data-bs-target="#addVoteQuestionCollapse" aria-expanded="false">
+          <i class="bi bi-plus-lg me-1"></i>เพิ่มหัวข้อ
+        </button>
+      </div>
+      <div class="collapse border-bottom bg-light" id="addVoteQuestionCollapse">
+        <div class="card-body">
+          <form method="post" class="row g-2 align-items-end">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="add_question">
+            <div class="col-md-1">
+              <label class="form-label small fw-bold">ข้อที่</label>
+              <input type="number" name="order_no" class="form-control form-control-sm" value="{{ questions|length|add:1 }}">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-bold">หัวข้อคำถาม</label>
+              <input type="text" name="title" class="form-control form-control-sm" placeholder="เช่น 1. วันเวลาที่จัดโครงการ" required>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label small fw-bold">คอลัมน์ใน Sheet</label>
+              <input type="text" name="sheet_column_name" list="sheetHeadersDatalist" class="form-control form-control-sm" placeholder="ปล่อยว่าง=ใช้ชื่อหัวข้อ">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-bold">รูปแบบคำถาม</label>
+              <select name="question_type" class="form-select form-select-sm">
+                {% for val, lbl in question_types %}
+                  <option value="{{ val }}">{{ lbl }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-md-9">
+              <label class="form-label small fw-bold">ตัวเลือก (1 บรรทัดต่อ 1 ข้อ)</label>
+              <textarea name="options_text" rows="2" class="form-control form-control-sm" placeholder="ตัวเลือกที่ 1&#10;ตัวเลือกที่ 2"></textarea>
+            </div>
+            <div class="col-md-3 d-grid">
+              <button type="submit" class="btn btn-sm btn-success fw-bold"><i class="bi bi-plus-lg me-1"></i>บันทึกหัวข้อใหม่</button>
+            </div>
+          </form>
+        </div>
+      </div>
+      <div class="card-body">
+        {% for qm in questions %}
+        <div class="border rounded p-2 mb-2 bg-white">
+          <form method="post" class="row g-2 align-items-center">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="update_question">
+            <input type="hidden" name="question_id" value="{{ qm.id }}">
+            <div class="col-md-1">
+              <input type="number" name="order_no" class="form-control form-control-sm text-center" value="{{ qm.order_no }}">
+            </div>
+            <div class="col-md-3">
+              <input type="text" name="title" class="form-control form-control-sm fw-bold" value="{{ qm.title }}">
+            </div>
+            <div class="col-md-2">
+              <input type="text" name="sheet_column_name" list="sheetHeadersDatalist" class="form-control form-control-sm" value="{{ qm.sheet_column_name }}">
+            </div>
+            <div class="col-md-3">
+              <select name="question_type" class="form-select form-select-sm">
+                {% for val, lbl in question_types %}
+                  <option value="{{ val }}" {% if qm.question_type == val %}selected{% endif %}>{{ lbl }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-md-1 text-center">
+              <label class="form-check form-check-inline small m-0">
+                <input type="checkbox" class="form-check-input" name="include_in_report" value="1" {% if qm.include_in_report %}checked{% endif %}>
+                <span>รวม</span>
+              </label>
+            </div>
+            <div class="col-md-2 d-flex gap-1 justify-content-end">
+              <button type="submit" class="btn btn-sm btn-outline-primary fw-bold">บันทึก</button>
+              <button type="submit" class="btn btn-sm btn-outline-danger" name="action" value="delete_question" onclick="return confirm('ลบหัวข้อนี้?')"><i class="bi bi-trash"></i></button>
+            </div>
+            <div class="col-12">
+              <textarea name="options_text" rows="1" class="form-control form-control-sm text-muted" placeholder="ตัวเลือก (1 บรรทัดต่อ 1 ข้อ)">{{ qm.options_text }}</textarea>
+            </div>
+          </form>
+        </div>
+        {% empty %}
+        <div class="text-muted small">ยังไม่มีหัวข้อ</div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 3: หน้าปกและรูปภาพประกอบ (จัดเรียงอัตโนมัติ) -->
+  <div class="tab-pane fade" id="tabCoverPane">
+    <div class="row g-3">
+      <div class="col-lg-6">
+        <div class="card shadow-sm mb-3">
+          <div class="card-header bg-light fw-bold">ข้อมูลหน้าปก &amp; ลิงก์</div>
+          <div class="card-body">
+            <form method="post" enctype="multipart/form-data" class="row g-2">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="save_report_meta">
+              <div class="col-12">
+                <label class="form-label small fw-bold">ชื่อรายงาน</label>
+                <input type="text" name="title" class="form-control form-control-sm fw-bold" value="{{ report.title }}" required>
+              </div>
+              <div class="col-md-6">
+                <label class="form-label small fw-bold">คำอธิบายย่อย</label>
+                <input type="text" name="subtitle" class="form-control form-control-sm" value="{{ report.subtitle }}">
+              </div>
+              <div class="col-md-6">
+                <label class="form-label small fw-bold">วันที่จัดกิจกรรม</label>
+                <input type="text" name="event_date_text" class="form-control form-control-sm" value="{{ report.event_date_text }}">
+              </div>
+              <div class="col-md-6">
+                <label class="form-label small fw-bold">หน่วยงาน</label>
+                <input type="text" name="organization_name" class="form-control form-control-sm" value="{{ report.organization_name }}">
+              </div>
+              <div class="col-md-6">
+                <label class="form-label small fw-bold">จัดทำโดย</label>
+                <input type="text" name="prepared_by" class="form-control form-control-sm" value="{{ report.prepared_by }}">
+              </div>
+              <div class="col-md-6">
+                <label class="form-label small fw-bold">ปีการศึกษา (เช็ครายชื่อ DB)</label>
+                <select name="academic_year" class="form-select form-select-sm">
+                  {% for y in academic_years %}
+                    <option value="{{ y }}" {% if y == report.academic_year %}selected{% endif %}>{{ y }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+              <div class="col-md-6">
+                <label class="form-label small fw-bold">สีกราฟแท่ง</label>
+                <input type="color" name="chart_color_hex" class="form-control form-control-color w-100" value="{{ report.chart_color_hex }}">
+              </div>
+              <div class="col-12">
+                <label class="form-label small fw-bold">ลิงก์ Google Form</label>
+                <input type="url" name="google_form_url" class="form-control form-control-sm" value="{{ report.google_form_url }}">
+              </div>
+              <div class="col-12">
+                <label class="form-label small fw-bold">ลิงก์ Google Sheet</label>
+                <input type="url" name="google_sheet_url" class="form-control form-control-sm" value="{{ report.google_sheet_url }}">
+              </div>
+              <div class="col-12">
+                <label class="form-label small fw-bold">โลโก้หน้าปก</label>
+                <input type="file" name="logo_image" accept="image/*" class="form-control form-control-sm">
+                {% if report.logo_image %}
+                <label class="small text-danger mt-1"><input type="checkbox" name="clear_logo" value="1"> ลบโลโก้ปัจจุบัน</label>
+                {% endif %}
+              </div>
+              <div class="col-12 mt-2">
+                <button type="submit" class="btn btn-sm btn-primary fw-bold"><i class="bi bi-save me-1"></i>บันทึกข้อมูลหน้าปก</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-lg-6">
+        <div class="card shadow-sm mb-3">
+          <div class="card-header bg-light fw-bold">รูปภาพหน้าปก (จัดเรียงอัตโนมัติ)</div>
+          <div class="card-body">
+            <form method="post" enctype="multipart/form-data" class="d-flex gap-2 mb-3">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="upload_cover_images">
+              <input type="file" name="cover_images" accept="image/*" multiple class="form-control form-control-sm" required>
+              <button type="submit" class="btn btn-sm btn-success fw-bold text-nowrap"><i class="bi bi-upload me-1"></i>อัปโหลดรูปภาพ</button>
+            </form>
+
+            <!-- ตัวอย่างหน้าปกที่จัดเรียงอัตโนมัติ -->
+            <div class="border rounded-3 p-3 bg-white text-center mb-3">
+              {% if report.logo_image %}
+                <img src="{{ report.logo_image.url }}" style="height:64px; object-fit:contain;" class="mb-2" alt="logo">
+              {% else %}
+                <img src="/media/system/ตราโรงเรยนเทพศรนทร.svg.png" style="height:64px; object-fit:contain;" class="mb-2" alt="ตราโรงเรียนเทพศิรินทร์">
+              {% endif %}
+              <div class="fw-bold text-success">รายงานผลการประเมิน</div>
+              <div class="fw-bold fs-6">{{ report.title }} {% if report.subtitle %}<span class="text-primary">{{ report.subtitle }}</span>{% endif %}</div>
+              <div class="row g-2 my-2">
+                {% for ci in cover_images %}
+                  {% if cover_images|length == 1 %}
+                    <div class="col-12"><img src="{{ ci.image.url }}" class="img-fluid rounded border" style="max-height:190px; width:100%; object-fit:cover;"></div>
+                  {% elif cover_images|length == 3 and forloop.first %}
+                    <div class="col-12"><img src="{{ ci.image.url }}" class="img-fluid rounded border" style="max-height:160px; width:100%; object-fit:cover;"></div>
+                  {% else %}
+                    <div class="col-6"><img src="{{ ci.image.url }}" class="img-fluid rounded border" style="height:120px; width:100%; object-fit:cover;"></div>
+                  {% endif %}
+                {% empty %}
+                  <div class="col-12 small text-muted py-3 border rounded bg-light">ยังไม่มีรูปภาพหน้าปก</div>
+                {% endfor %}
+              </div>
+              <div class="small fw-bold">{{ report.event_date_text }}</div>
+              <div class="small fw-bold">{{ report.organization_name }}</div>
+              <div class="small text-muted">{{ report.prepared_by }}</div>
+            </div>
+
+            {% for ci in cover_images %}
+            <div class="d-flex align-items-center gap-2 border rounded p-2 mb-2 bg-light">
+              <img src="{{ ci.image.url }}" style="width:56px;height:42px;object-fit:cover;" class="rounded border">
+              <span class="badge bg-primary">ภาพที่ {{ ci.order_no }}</span>
+              <div class="ms-auto d-flex gap-1">
+                <form method="post" class="d-inline">
+                  {% csrf_token %}
+                  <input type="hidden" name="action" value="move_cover_image">
+                  <input type="hidden" name="cover_id" value="{{ ci.id }}">
+                  <input type="hidden" name="direction" value="up">
+                  <button type="submit" class="btn btn-xs btn-outline-dark py-0 px-2"><i class="bi bi-arrow-up"></i></button>
+                </form>
+                <form method="post" class="d-inline">
+                  {% csrf_token %}
+                  <input type="hidden" name="action" value="move_cover_image">
+                  <input type="hidden" name="cover_id" value="{{ ci.id }}">
+                  <input type="hidden" name="direction" value="down">
+                  <button type="submit" class="btn btn-xs btn-outline-dark py-0 px-2"><i class="bi bi-arrow-down"></i></button>
+                </form>
+                <form method="post" class="d-inline" onsubmit="return confirm('ลบรูปภาพนี้?');">
+                  {% csrf_token %}
+                  <input type="hidden" name="action" value="delete_cover_image">
+                  <input type="hidden" name="cover_id" value="{{ ci.id }}">
+                  <button type="submit" class="btn btn-xs btn-outline-danger py-0 px-2"><i class="bi bi-trash"></i></button>
+                </form>
+              </div>
+            </div>
+            {% endfor %}
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+function copyNonVotersList() {
+  const rows = [];
+  document.querySelectorAll('#nonVotersTable tbody tr').forEach(tr => {
+    const tds = tr.querySelectorAll('td');
+    if (tds.length === 4) {
+      rows.push(`${tds[0].textContent.trim()}\t${tds[1].textContent.trim()}\tเลขที่ ${tds[2].textContent.trim()}\t${tds[3].textContent.trim()}`);
+    }
+  });
+  if (rows.length && navigator.clipboard) {
+    navigator.clipboard.writeText(rows.join('\n'));
+    alert('คัดลอกรายชื่อผู้ยังไม่ลงคะแนน ' + rows.length + ' คนเรียบร้อยแล้ว');
+  }
+}
+</script>
+{% endblock %}

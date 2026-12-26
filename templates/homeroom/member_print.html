@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block title %}ใบระเบียนข้อมูลส่วนตัว - {{ student.get_full_name }}{% endblock %}
+{% block extra_css %}
+<style>
+  .mp-sheet {
+    background: #fff;
+    border: 1px solid #cbd5e1;
+    border-radius: .5rem;
+    padding: 1rem 1.25rem;
+  }
+  .mp-photo {
+    width: 110px;
+    height: 110px;
+    object-fit: cover;
+    border: 2px solid #334155;
+    border-radius: .35rem;
+  }
+  .mp-sec-title {
+    background: #e2e8f0;
+    font-weight: 700;
+    font-size: .82rem;
+    padding: .25rem .5rem;
+    border: 1px solid #64748b;
+    border-bottom: 0;
+  }
+  .mp-table {
+    font-size: .78rem;
+    margin-bottom: .6rem;
+  }
+  .mp-table td, .mp-table th {
+    padding: .22rem .4rem;
+    border-color: #64748b !important;
+  }
+  @media print {
+    @page { size: A4 portrait; margin: 9mm; }
+    .sidebar, .top-bar, .no-print { display: none !important; }
+    .main-content { margin-left: 0 !important; padding: 0 !important; width: 100% !important; }
+    .mp-sheet { border: none !important; box-shadow: none !important; padding: 0 !important; }
+    .mp-sec-title { padding: 2px 6px !important; font-size: 10.5px !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .mp-table { font-size: 10px !important; margin-bottom: 6px !important; }
+    .mp-table td, .mp-table th { padding: 2px 4px !important; }
+  }
+</style>
+{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3 no-print">
+  <h4 class="mb-0"><i class="bi bi-file-earmark-person me-2 text-primary"></i>ใบระเบียนข้อมูลส่วนตัวนักเรียน (พิมพ์ A4)</h4>
+  <div class="d-flex gap-2">
+    <button type="button" class="btn btn-primary btn-sm" onclick="window.print()">
+      <i class="bi bi-printer me-1"></i>พิมพ์ใบระเบียน (A4)
+    </button>
+    <a href="{% url 'core:homeroom_members' %}" class="btn btn-outline-secondary btn-sm">
+      <i class="bi bi-arrow-left me-1"></i>กลับหน้าสมาชิก
+    </a>
+  </div>
+</div>
+
+<div class="card shadow-sm mp-sheet">
+  <div class="text-center border-bottom pb-2 mb-3">
+    <h5 class="mb-1 fw-bold">ใบระเบียนข้อมูลส่วนตัวนักเรียน ห้อง {{ hr_cls.name|default:hr_code }} ปีการศึกษา {{ cur_yr }}</h5>
+    {% if advisors_line %}
+      <div class="small text-muted">{{ advisors_line }}</div>
+    {% endif %}
+  </div>
+
+  <div class="d-flex align-items-center gap-3 p-2 border rounded bg-light mb-3">
+    {% if student.avatar_url %}
+      <img src="{{ student.avatar_url }}" alt="{{ student.get_full_name }}" class="mp-photo flex-shrink-0">
+    {% else %}
+      <div class="mp-photo d-flex align-items-center justify-content-center bg-secondary bg-opacity-25 fw-bold fs-2 flex-shrink-0">{{ student.avatar_initial }}</div>
+    {% endif %}
+    <div class="row g-1 flex-grow-1 small">
+      <div class="col-md-6"><strong>ชื่อ-นามสกุล:</strong> {{ student.get_full_name }}</div>
+      <div class="col-md-6"><strong>ชื่อเล่น:</strong> {{ profile.nickname|default:"-" }}</div>
+      <div class="col-md-4"><strong>เลขที่:</strong> {{ student.class_number|default:"-" }}</div>
+      <div class="col-md-4"><strong>เลขประจำตัว:</strong> {{ student.student_id|default:"-" }}</div>
+      <div class="col-md-4"><strong>สถานะข้อมูล:</strong> {% if completed %}กรอกครบถ้วน{% else %}ยังไม่ครบ{% endif %}</div>
+      <div class="col-12"><strong>อีเมลโรงเรียน:</strong> {{ student.email|default:"-" }}</div>
+    </div>
+  </div>
+
+  <div class="row g-2">
+    {% for sec in detail_sections %}
+    <div class="col-md-6">
+      <div class="mp-sec-title">{{ sec.section }}</div>
+      <table class="table table-sm table-bordered mp-table">
+        <tbody>
+          {% for r in sec.rows %}
+          <tr>
+            <td class="bg-light fw-semibold" style="width:45%;">{{ r.label }}</td>
+            <td>{{ r.value }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endfor %}
+  </div>
+
+  <div class="text-end small text-muted mt-2 pt-2 border-top">
+    วันที่พิมพ์: {{ today|date:"d/m/Y" }} · ห้อง {{ hr_cls.name|default:hr_code }} ปีการศึกษา {{ cur_yr }}
+  </div>
+</div>
+{% endblock %}

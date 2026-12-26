@@ -1,0 +1,320 @@
+{% extends 'base.html' %}
+{% load static %}
+{% block title %}สรุปวิเคราะห์ลักษณะ (44 ข้อ) — {{ hr_cls.name|default:hr_code }}{% endblock %}
+
+{% block content %}
+{% include 'homeroom/_summary_section_tabs.html' %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <h4 class="mb-0 fw-bold">
+      <i class="bi bi-stars text-primary me-2"></i>สรุปวิเคราะห์ลักษณะ (Big 5 + MBTI + Grit 44 ข้อ) — ห้อง {{ hr_cls.name|default:hr_code }}
+    </h4>
+    <div class="text-muted small">ปีการศึกษา {{ cur_yr }} · วิเคราะห์บุคลิกภาพและความทรหดอดทนรายห้องเรียนสำหรับครูที่ปรึกษา</div>
+  </div>
+  <div class="d-flex flex-wrap gap-2 align-items-center">
+    {% if pending_count > 0 %}
+    <form method="post" class="d-inline">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="push_personality_pending_waitlist">
+      <button type="submit" class="btn-waitlist-star" title="ส่งนักเรียนที่ยังไม่ทำแบบวิเคราะห์ลักษณะเข้าว่าที่">
+        <span>✪</span><span class="wl-star-label">ค้างทำ ({{ pending_count }})</span>
+      </button>
+    </form>
+    {% endif %}
+    <a href="{% url 'core:homeroom_settings' %}#hrSetPersonality" class="btn btn-outline-primary btn-sm">
+      <i class="bi bi-gear-fill me-1"></i>ตั้งค่าแบบประเมิน
+    </a>
+    <a href="?export=xlsx" class="btn btn-success btn-sm">
+      <i class="bi bi-file-earmark-excel me-1"></i>ส่งออก Excel
+    </a>
+  </div>
+</div>
+
+<!-- KPI Summary -->
+<div class="row g-3 mb-3">
+  <div class="col-sm-6 col-lg-3">
+    <div class="card shadow-sm h-100 border-primary border-opacity-25">
+      <div class="card-body py-2">
+        <div class="small text-muted">ส่งแบบประเมินแล้ว</div>
+        <div class="fs-4 fw-bold text-primary">{{ completed_count }} / {{ total_students }} คน</div>
+        <div class="small text-muted">ร้อยละ {{ completion_pct|floatformat:1 }}% · ยังไม่ทำ {{ pending_count }} คน</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-sm-6 col-lg-3">
+    <div class="card shadow-sm h-100 border-success border-opacity-25">
+      <div class="card-body py-2">
+        <div class="small text-muted">ความทรหดอดทน (Grit เฉลี่ย)</div>
+        <div class="fs-4 fw-bold text-success">{{ avg_grit|floatformat:2 }} / 5.00</div>
+        <div class="small text-muted">CI {{ avg_ci|floatformat:2 }} · ความเพียร PE {{ avg_pe|floatformat:2 }}</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-sm-6 col-lg-3">
+    <div class="card shadow-sm h-100 border-info border-opacity-25">
+      <div class="card-body py-2">
+        <div class="small text-muted">บุคลิกภาพ MBTI ที่พบมากที่สุด</div>
+        <div class="fs-4 fw-bold text-info-emphasis">{{ top_mbti }}</div>
+        <div class="small text-muted">จำนวน {{ top_mbti_count }} คน</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-sm-6 col-lg-3">
+    <div class="card shadow-sm h-100 border-warning border-opacity-25">
+      <div class="card-body py-2">
+        <div class="small text-muted">กลุ่มควรดูแลเป็นพิเศษ</div>
+        <div class="fs-5 fw-bold text-danger">N สูง {{ stress_watch|length }} · Grit ต่ำ {{ grit_coaching|length }}</div>
+        <div class="small text-muted">แนะนำพูดคุย/โค้ชรายบุคคล</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Advisor Insights Card -->
+<div class="card shadow-sm mb-3 border-primary border-opacity-25">
+  <div class="card-header bg-primary bg-opacity-10 d-flex justify-content-between align-items-center py-2">
+    <strong class="text-primary"><i class="bi bi-lightbulb-fill me-1"></i>ข้อค้นพบเชิงลึกสำหรับครูที่ปรึกษา</strong>
+    <div>
+      <textarea id="pCopySummaryText" class="d-none">{{ copy_text }}</textarea>
+      <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" onclick="copyPersonalitySummary(this)">
+        <i class="bi bi-clipboard me-1"></i>คัดลอกสรุป
+      </button>
+    </div>
+  </div>
+  <div class="card-body py-2 small">
+    <div class="row g-2">
+      <div class="col-md-4">
+        <div class="border rounded p-2 h-100 bg-light">
+          <div class="fw-bold text-danger mb-1">1) เฝ้าระวังความเครียด (N &ge; 3.75): {{ stress_watch|length }} คน</div>
+          <div class="text-muted">{% if stress_watch %}{{ stress_watch|join:", " }}{% else %}ยังไม่มีนักเรียนในกลุ่มเสี่ยง{% endif %}</div>
+        </div>
+      </div>
+      <div class="col-md-4">
+        <div class="border rounded p-2 h-100 bg-light">
+          <div class="fw-bold text-warning-emphasis mb-1">2) เสริมวินัย &amp; ความทรหด (Grit &lt; 2.60 / C &lt; 2.75): {{ grit_coaching|length }} คน</div>
+          <div class="text-muted">{% if grit_coaching %}{{ grit_coaching|join:", " }}{% else %}ภาพรวมความมุ่งมั่นอยู่ในเกณฑ์ดี{% endif %}</div>
+        </div>
+      </div>
+      <div class="col-md-4">
+        <div class="border rounded p-2 h-100 bg-light">
+          <div class="fw-bold text-success mb-1">3) แกนนำสร้างสรรค์ &amp; สื่อสาร (O &ge; 3.75 &amp; E &ge; 3.75): {{ creative_leaders|length }} คน</div>
+          <div class="text-muted">{% if creative_leaders %}{{ creative_leaders|join:", " }}{% else %}-{% endif %}</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Charts Row -->
+<div class="row g-3 mb-3">
+  <div class="col-lg-4">
+    <div class="card shadow-sm h-100">
+      <div class="card-header bg-light fw-bold small">ค่าเฉลี่ย Big Five ระดับห้องเรียน</div>
+      <div class="card-body" style="height:240px;">
+        <canvas id="roomBig5RadarChart" data-labels="{{ big5_radar_labels_json }}" data-values="{{ big5_radar_values_json }}"></canvas>
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-4">
+    <div class="card shadow-sm h-100">
+      <div class="card-header bg-light fw-bold small">การกระจายบุคลิกภาพ MBTI</div>
+      <div class="card-body" style="height:240px;">
+        <canvas id="roomMbtiBarChart" data-labels="{{ mbti_chart_labels_json }}" data-counts="{{ mbti_chart_counts_json }}"></canvas>
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-4">
+    <div class="card shadow-sm h-100">
+      <div class="card-header bg-light fw-bold small">ระดับความทรหดอดทน (Grit)</div>
+      <div class="card-body" style="height:240px;">
+        <canvas id="roomGritBarChart" data-labels="{{ grit_chart_labels_json }}" data-counts="{{ grit_chart_counts_json }}"></canvas>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Filter & Table -->
+<div class="card shadow-sm">
+  <div class="card-header bg-light">
+    <form method="get" class="row g-2 align-items-center">
+      <div class="col-md-4">
+        <input type="text" name="q" value="{{ q }}" class="form-control form-control-sm" placeholder="ค้นหาชื่อ / รหัสนักเรียน / MBTI...">
+      </div>
+      <div class="col-md-3">
+        <select name="mbti" class="form-select form-select-sm">
+          <option value="">MBTI ทั้งหมด</option>
+          {% for m_code, m_cnt in mbti_counts %}
+            <option value="{{ m_code }}" {% if mbti_filter == m_code %}selected{% endif %}>{{ m_code }} ({{ m_cnt }})</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3">
+        <select name="grit" class="form-select form-select-sm">
+          <option value="">ระดับ Grit ทั้งหมด</option>
+          <option value="สูงมาก" {% if grit_filter == 'สูงมาก' %}selected{% endif %}>สูงมาก</option>
+          <option value="สูง" {% if grit_filter == 'สูง' %}selected{% endif %}>สูง</option>
+          <option value="ปานกลาง" {% if grit_filter == 'ปานกลาง' %}selected{% endif %}>ปานกลาง</option>
+          <option value="ควรพัฒนา" {% if grit_filter == 'ควรพัฒนา' %}selected{% endif %}>ควรพัฒนา</option>
+          <option value="pending" {% if grit_filter == 'pending' %}selected{% endif %}>ยังไม่ทำแบบประเมิน</option>
+        </select>
+      </div>
+      <div class="col-md-2 d-flex gap-1">
+        <button type="submit" class="btn btn-primary btn-sm flex-grow-1">กรอง</button>
+        <a href="{% url 'core:homeroom_personality_summary' %}" class="btn btn-outline-secondary btn-sm">ล้าง</a>
+      </div>
+    </form>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-sm table-hover align-middle mb-0 small">
+      <thead class="table-light">
+        <tr>
+          <th class="text-center">เลขที่</th>
+          <th>รหัส · ชื่อ - นามสกุล</th>
+          <th class="text-center">MBTI</th>
+          <th class="text-center">O</th>
+          <th class="text-center">C</th>
+          <th class="text-center">E</th>
+          <th class="text-center">A</th>
+          <th class="text-center">N</th>
+          <th class="text-center">CI / PE</th>
+          <th class="text-center">Grit</th>
+          <th class="text-end">รายละเอียด</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        <tr>
+          <td class="text-center">{{ row.student.class_number|default:"-" }}</td>
+          <td><b>{{ row.student.get_full_name }}</b> <span class="text-muted">({{ row.student.student_id }})</span></td>
+          <td class="text-center">
+            {% if row.has_done %}<span class="badge bg-primary">{{ row.mbti_type }}</span>{% else %}-{% endif %}
+          </td>
+          <td class="text-center">{% if row.has_done %}{{ row.big5_o|floatformat:2 }}{% else %}-{% endif %}</td>
+          <td class="text-center">{% if row.has_done %}{{ row.big5_c|floatformat:2 }}{% else %}-{% endif %}</td>
+          <td class="text-center">{% if row.has_done %}{{ row.big5_e|floatformat:2 }}{% else %}-{% endif %}</td>
+          <td class="text-center">{% if row.has_done %}{{ row.big5_a|floatformat:2 }}{% else %}-{% endif %}</td>
+          <td class="text-center">{% if row.has_done %}<span class="{% if row.big5_n >= 3.75 %}text-danger fw-bold{% endif %}">{{ row.big5_n|floatformat:2 }}</span>{% else %}-{% endif %}</td>
+          <td class="text-center">{% if row.has_done %}{{ row.grit_ci|floatformat:2 }} / {{ row.grit_pe|floatformat:2 }}{% else %}-{% endif %}</td>
+          <td class="text-center">
+            {% if row.has_done %}
+              <span class="badge bg-{{ row.grit_badge }}">{{ row.grit_score|floatformat:2 }} ({{ row.grit_level }})</span>
+            {% else %}
+              <span class="badge bg-secondary">ยังไม่ทำ</span>
+            {% endif %}
+          </td>
+          <td class="text-end">
+            {% if row.has_done %}
+              <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2"
+                      onclick='openStuPersonalityModal("{{ row.student.get_full_name|escapejs }}", {{ row.result_json|safe }})'>
+                ดูละเอียด
+              </button>
+            {% else %}
+              <form method="post" class="d-inline">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="push_personality_student_waitlist">
+                <input type="hidden" name="student_id" value="{{ row.student.id }}">
+                <button type="submit" class="btn-waitlist-star" title="ส่ง {{ row.student.get_full_name }} เข้าว่าที่">
+                  <span>✪</span>
+                </button>
+              </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="11" class="text-center text-muted py-4">ไม่พบนักเรียนที่ตรงกับตัวกรอง</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Modal ดูผลรายคน -->
+<div class="modal fade" id="stuPersonalityModal" tabindex="-1">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content">
+      <div class="modal-header py-2">
+        <h6 class="modal-title fw-bold" id="stuModalTitle">ผลวิเคราะห์ลักษณะรายบุคคล</h6>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body small" id="stuModalBody"></div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/chart.umd.min.js' %}"></script>
+<script>
+function copyPersonalitySummary(btn) {
+  const el = document.getElementById('pCopySummaryText');
+  if (!el) return;
+  navigator.clipboard.writeText(el.value).then(() => {
+    const orig = btn.innerHTML;
+    btn.innerHTML = '<i class="bi bi-check2 me-1"></i>คัดลอกแล้ว';
+    setTimeout(() => btn.innerHTML = orig, 1800);
+  });
+}
+
+function openStuPersonalityModal(name, res) {
+  document.getElementById('stuModalTitle').textContent = 'ผลวิเคราะห์ลักษณะ: ' + name;
+  const b5 = ['O', 'C', 'E', 'A', 'N'].map(k => {
+    const it = res.big5[k];
+    return `<li><b>${it.label}:</b> ${it.avg.toFixed(2)} (${it.level}) — ${it.description}</li>`;
+  }).join('');
+  document.getElementById('stuModalBody').innerHTML = `
+    <div class="alert alert-primary py-2 mb-2">
+      <b>MBTI: ${res.mbti.type} (${res.mbti.title})</b><br>${res.mbti.description}<br>
+      <span class="text-success"><b>แนวทางสนับสนุน:</b> ${res.mbti.tip}</span>
+    </div>
+    <div class="alert alert-${res.grit.badge} py-2 mb-2">
+      <b>Grit รวม: ${Number(res.grit.overall).toFixed(2)}/5.00 (${res.grit.level})</b> · CI=${Number(res.grit.ci).toFixed(2)} · PE=${Number(res.grit.pe).toFixed(2)}<br>${res.grit.description}
+    </div>
+    <ul class="mb-0 ps-3">${b5}</ul>
+  `;
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('stuPersonalityModal')).show();
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  if (typeof Chart === 'undefined') return;
+  const rCanvas = document.getElementById('roomBig5RadarChart');
+  if (rCanvas) {
+    new Chart(rCanvas.getContext('2d'), {
+      type: 'radar',
+      data: {
+        labels: JSON.parse(rCanvas.dataset.labels || '[]'),
+        datasets: [{
+          label: 'ค่าเฉลี่ยห้อง (เต็ม 5)',
+          data: JSON.parse(rCanvas.dataset.values || '[]'),
+          backgroundColor: 'rgba(37, 99, 235, 0.2)',
+          borderColor: '#2563eb',
+          borderWidth: 2,
+        }]
+      },
+      options: { responsive: true, maintainAspectRatio: false, scales: { r: { min: 0, max: 5, ticks: { stepSize: 1 } } }, plugins: { legend: { display: false } } }
+    });
+  }
+  const mCanvas = document.getElementById('roomMbtiBarChart');
+  if (mCanvas) {
+    new Chart(mCanvas.getContext('2d'), {
+      type: 'bar',
+      data: {
+        labels: JSON.parse(mCanvas.dataset.labels || '[]'),
+        datasets: [{ label: 'จำนวน (คน)', data: JSON.parse(mCanvas.dataset.counts || '[]'), backgroundColor: '#0891b2', borderRadius: 6 }]
+      },
+      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } } }
+    });
+  }
+  const gCanvas = document.getElementById('roomGritBarChart');
+  if (gCanvas) {
+    new Chart(gCanvas.getContext('2d'), {
+      type: 'doughnut',
+      data: {
+        labels: JSON.parse(gCanvas.dataset.labels || '[]'),
+        datasets: [{ data: JSON.parse(gCanvas.dataset.counts || '[]'), backgroundColor: ['#16a34a', '#2563eb', '#0891b2', '#f59e0b'] }]
+      },
+      options: { responsive: true, maintainAspectRatio: false }
+    });
+  }
+});
+</script>
+{% endblock %}

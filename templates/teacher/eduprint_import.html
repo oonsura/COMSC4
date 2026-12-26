@@ -1,0 +1,1005 @@
+{% extends 'base.html' %}
+{% block title %}นำเข้าจาก EDUPRINT API - {{ effective_site_title|default:site_setting.site_title }}{% endblock %}
+{% block page_header %}เชื่อม API ระบบกลาง EDUPRINT (เลือกชั้น / ห้อง){% endblock %}
+
+{% block extra_css %}
+<style>
+  .ep-level-box {
+    border: 1.5px solid #cbd5e1;
+    border-radius: 12px;
+    background-color: #f8fafc;
+    overflow: hidden;
+    transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+  }
+  .ep-level-header {
+    background-color: #f1f5f9;
+    padding: 0.7rem 1rem;
+    cursor: pointer;
+    user-select: none;
+    transition: background-color 0.16s ease, color 0.16s ease;
+  }
+  .ep-level-header:hover {
+    background-color: #e2e8f0;
+  }
+  .ep-level-chevron {
+    display: inline-block;
+    transition: transform 0.18s ease;
+  }
+  .ep-level-header[aria-expanded="true"] .ep-level-chevron {
+    transform: rotate(180deg);
+  }
+  .ep-level-body {
+    padding: 0.85rem 1rem;
+    border-top: 1px solid #e2e8f0;
+    background-color: #f8fafc;
+    transition: background-color 0.16s ease;
+  }
+  /* เมื่อมีบางห้องในชั้นนั้นถูกเลือก */
+  .ep-level-box.has-selected {
+    border-color: #2563eb;
+    box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.14);
+  }
+  .ep-level-box.has-selected > .ep-level-header {
+    background-color: #dbeafe;
+    color: #1e3a8a;
+  }
+  .ep-level-box.has-selected > .ep-level-header:hover {
+    background-color: #bfdbfe;
+  }
+  .ep-level-box.has-selected .ep-level-body {
+    background-color: #eff6ff;
+    border-top-color: #bfdbfe;
+  }
+  /* เมื่อเลือกครบทั้งชั้น */
+  .ep-level-box.is-all-selected {
+    border-color: #16a34a;
+    box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.16);
+  }
+  .ep-level-box.is-all-selected > .ep-level-header {
+    background-color: #dcfce7;
+    color: #14532d;
+  }
+  .ep-level-box.is-all-selected > .ep-level-header:hover {
+    background-color: #bbf7d0;
+  }
+  .ep-level-box.is-all-selected .ep-level-body {
+    background-color: #f0fdf4;
+    border-top-color: #bbf7d0;
+  }
+  /* การ์ดห้องเรียน (ไม่ใช้ .bg-white เพื่อให้เปลี่ยนสีพื้นหลังได้ชัดเจน) */
+  .ep-room-card {
+    display: block;
+    background-color: #ffffff;
+    border: 1.5px solid #cbd5e1;
+    border-radius: 10px;
+    padding: 0.55rem 0.7rem;
+    height: 100%;
+    cursor: pointer;
+    transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+  }
+  .ep-room-card:hover {
+    background-color: #f0f9ff;
+    border-color: #93c5fd;
+  }
+  .ep-room-card.is-selected {
+    background-color: #dbeafe;
+    border-color: #2563eb;
+    box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.2);
+  }
+  .ep-room-card.is-selected .ep-room-title {
+    color: #1d4ed8;
+  }
+  .ep-level-box.is-all-selected .ep-room-card.is-selected {
+    background-color: #dcfce7;
+    border-color: #16a34a;
+    box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.2);
+  }
+  .ep-level-box.is-all-selected .ep-room-card.is-selected .ep-room-title {
+    color: #15803d;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<ul class="nav nav-pills mb-3 gap-2">
+  <li class="nav-item">
+    <a class="nav-link bg-white border fw-bold" href="{% url 'core:teacher_students' %}?year={{ selected_year|urlencode }}">
+      <i class="bi bi-people-fill text-primary me-1"></i>รายชื่อนักเรียน
+    </a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link bg-white border fw-bold" href="{% url 'core:teacher_import_students' %}?year={{ selected_year|urlencode }}">
+      <i class="bi bi-file-earmark-arrow-up-fill text-success me-1"></i>นำเข้ารายชื่อนักเรียน (CSV / Excel)
+    </a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link active fw-bold" href="{% url 'core:teacher_eduprint_import' %}?year={{ selected_year|urlencode }}">
+      <i class="bi bi-cloud-download-fill me-1"></i>นำเข้าจาก EDUPRINT API
+    </a>
+  </li>
+</ul>
+
+<!-- ส่วนหัวและเลือกปีการศึกษา -->
+<div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3">
+  <div>
+    <h5 class="mb-0 fw-bold">
+      <i class="bi bi-cloud-arrow-down-fill me-2 text-primary"></i>ดึงรายชื่อนักเรียนจาก EDUPRINT Directory API
+      <span class="badge bg-primary ms-1">ปีการศึกษา {{ selected_year }}</span>
+    </h5>
+    <div class="small text-muted">หน้านี้จะใช้ข้อมูลแคชในเครื่องเท่านั้น และจะติดต่อไปยัง EDUPRINT เฉพาะเมื่อกดปุ่ม <b>"Update รายชื่อจาก EDUPRINT"</b></div>
+  </div>
+  <div class="d-flex gap-2 flex-wrap align-items-center">
+    <span class="small fw-bold text-muted">ปีการศึกษาที่นำเข้า:</span>
+    <select class="form-select form-select-sm fw-bold border-primary" style="width:auto;"
+            onchange="window.location.href='?year=' + encodeURIComponent(this.value);">
+      {% for y in all_years %}
+      <option value="{{ y }}" {% if y == selected_year %}selected{% endif %}>{{ y }}</option>
+      {% endfor %}
+    </select>
+    <a class="btn btn-outline-primary btn-sm" href="{% url 'core:teacher_students' %}?year={{ selected_year|urlencode }}">
+      <i class="bi bi-people me-1"></i>หน้ารายชื่อ
+    </a>
+    {% if user.is_admin_role %}
+    <a class="btn btn-outline-secondary btn-sm fw-bold" href="{% url 'core:admin_oauth_settings' %}#setTabEduprint">
+      <i class="bi bi-key-fill me-1"></i>ตั้งค่า API Key
+    </a>
+    {% endif %}
+  </div>
+</div>
+
+<!-- การ์ดสถานะแคชในเครื่อง + ปุ่ม Update รายชื่อจาก EDUPRINT -->
+<div class="card mb-3 {% if ep_status.is_offline_fallback %}border-warning border-2{% elif ep_status.source == 'online' %}border-success{% elif ep_status.source == 'local_cache' %}border-info{% endif %}">
+  <div class="card-body py-3">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+      <div class="d-flex flex-wrap align-items-center gap-3">
+        <div>
+          {% if ep_status.is_offline_fallback %}
+            <span class="badge bg-warning text-dark fs-6 px-3 py-2">
+              <i class="bi bi-wifi-off me-1"></i>แคชสำรองออฟไลน์
+            </span>
+          {% elif ep_status.source == 'local_cache' %}
+            <span class="badge bg-info text-dark fs-6 px-3 py-2">
+              <i class="bi bi-hdd-fill me-1"></i>ใช้แคชในเครื่อง (ยังไม่ติดต่อ EDUPRINT)
+            </span>
+          {% elif ep_status.source == 'online' or ep_status.source == 'memory_cache' %}
+            <span class="badge bg-success fs-6 px-3 py-2">
+              <i class="bi bi-check-circle-fill me-1"></i>อัปเดตออนไลน์แล้ว
+            </span>
+          {% elif not ep_status.configured %}
+            <span class="badge bg-secondary fs-6 px-3 py-2">
+              <i class="bi bi-gear-fill me-1"></i>ยังไม่ได้ตั้งค่า .env
+            </span>
+          {% elif ep_status.source == 'empty_cache' %}
+            <span class="badge bg-secondary fs-6 px-3 py-2">
+              <i class="bi bi-cloud-slash me-1"></i>ยังไม่มีข้อมูลแคชในเครื่อง
+            </span>
+          {% else %}
+            <span class="badge bg-danger fs-6 px-3 py-2">
+              <i class="bi bi-exclamation-triangle-fill me-1"></i>เชื่อมต่อไม่ได้
+            </span>
+          {% endif %}
+        </div>
+        <div class="small">
+          <div class="d-flex flex-wrap gap-3">
+            <span><strong>ปีข้อมูล EDUPRINT:</strong> {{ ep_status.academic_year|default:"-" }}</span>
+            <span><strong>data_version:</strong> <code>{{ ep_status.data_version|default:"-" }}</code></span>
+            <span><strong>นักเรียน:</strong> {{ ep_status.student_count|default:0 }} คน</span>
+            <span><strong>ห้อง:</strong> {{ ep_status.room_count|default:0 }} ห้อง</span>
+          </div>
+          <div class="text-muted mt-1">
+            {% if ep_status.base_url_host %}<span>เซิร์ฟเวอร์: <code>{{ ep_status.base_url_host }}</code> · </span>{% endif %}
+            <span>Update ล่าสุด: {{ ep_status.last_sync_at|default:"-" }}</span>
+            {% if ep_status.cache_file_exists %} · <span class="text-success"><i class="bi bi-hdd-fill me-1"></i>แคช: <code>{{ ep_status.cache_file_name }}</code></span>{% endif %}
+          </div>
+        </div>
+      </div>
+      <form method="post" class="m-0">
+        {% csrf_token %}
+        <input type="hidden" name="year" value="{{ selected_year }}">
+        <input type="hidden" name="action" value="update_roster">
+        <button type="submit" class="btn btn-primary fw-bold px-3">
+          <i class="bi bi-arrow-repeat me-1"></i>Update รายชื่อจาก EDUPRINT
+        </button>
+      </form>
+    </div>
+
+    {% if ep_status.last_error %}
+      <div class="alert alert-{% if ep_status.is_offline_fallback %}warning{% else %}secondary{% endif %} small py-2 px-3 mt-2 mb-0">
+        <i class="bi bi-info-circle-fill me-1"></i>{{ ep_status.last_error }}
+      </div>
+    {% endif %}
+  </div>
+</div>
+
+<!-- รายงานการเปลี่ยนแปลงทั้งหมด (แสดงเมื่อกดปุ่ม Update รายชื่อจาก EDUPRINT) -->
+{% if roster_diff %}
+<div class="card mb-3 {% if roster_diff.has_changes %}border-warning border-2{% else %}border-success{% endif %}">
+  <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2 {% if roster_diff.has_changes %}bg-warning bg-opacity-10{% else %}bg-success bg-opacity-10{% endif %}">
+    <span class="fw-bold">
+      <i class="bi bi-git me-2"></i>ผลการตรวจสอบการเปลี่ยนแปลง (ปีการศึกษา {{ roster_diff.academic_year }} · เทียบนักเรียนในระบบ {{ roster_diff.existing_total }} คน / {{ roster_diff.imported_rooms_count }} ห้อง)
+    </span>
+    <div class="d-flex flex-wrap gap-1">
+      <span class="badge bg-primary">ย้ายห้อง: {{ roster_diff.moved_room|length }}</span>
+      <span class="badge bg-info text-dark">เปลี่ยนเลขที่: {{ roster_diff.changed_number|length }}</span>
+      <span class="badge bg-secondary">เปลี่ยนชื่อ: {{ roster_diff.changed_name|length }}</span>
+      <span class="badge bg-success">เข้าใหม่: {{ roster_diff.new_in_imported_rooms|length }}</span>
+      <span class="badge bg-danger">ไม่พบใน EDUPRINT: {{ roster_diff.missing_from_eduprint|length }}</span>
+    </div>
+  </div>
+  <div class="card-body">
+    {% if not roster_diff.has_changes %}
+      <div class="alert alert-success mb-0">
+        <i class="bi bi-check-circle-fill me-2"></i><strong>ไม่พบการเปลี่ยนแปลงใดๆ</strong> รายชื่อนักเรียนในปีการศึกษา {{ roster_diff.academic_year }} ตรงกับข้อมูล EDUPRINT ล่าสุดครบถ้วน
+      </div>
+    {% else %}
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="year" value="{{ roster_diff.academic_year }}">
+        <input type="hidden" name="action" value="apply_diff">
+
+        {% if roster_diff.moved_room %}
+        <div class="mb-3">
+          <h6 class="fw-bold text-primary mb-2"><i class="bi bi-arrow-left-right me-1"></i>ย้ายห้อง ({{ roster_diff.moved_room|length }} คน)</h6>
+          <div class="table-responsive border rounded">
+            <table class="table table-sm table-hover mb-0 align-middle" style="font-size:0.84rem;">
+              <thead class="table-light">
+                <tr>
+                  <th style="width:40px;" class="text-center">เลือก</th>
+                  <th>เลขประจำตัว</th>
+                  <th>ชื่อ-นามสกุล</th>
+                  <th>ห้องเดิม / เลขที่เดิม</th>
+                  <th></th>
+                  <th>ห้องใหม่ / เลขที่ใหม่</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for d in roster_diff.moved_room %}
+                <tr>
+                  <td class="text-center"><input type="checkbox" class="form-check-input" name="apply_update_sids" value="{{ d.student_id }}" checked></td>
+                  <td class="font-monospace fw-bold">{{ d.student_id }}</td>
+                  <td>
+                    {{ d.new_name }}
+                    {% if d.name_changed %}<div class="small text-muted">เดิม: {{ d.old_name }}</div>{% endif %}
+                  </td>
+                  <td><span class="badge bg-light text-dark border">{{ d.old_room_display }} · เลขที่ {{ d.old_no }}</span></td>
+                  <td class="text-center text-primary"><i class="bi bi-arrow-right"></i></td>
+                  <td><span class="badge bg-primary">{{ d.new_room_display }} · เลขที่ {{ d.new_no }}</span></td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        {% endif %}
+
+        {% if roster_diff.changed_number %}
+        <div class="mb-3">
+          <h6 class="fw-bold text-info mb-2"><i class="bi bi-123 me-1"></i>เปลี่ยนเลขที่ ({{ roster_diff.changed_number|length }} คน)</h6>
+          <div class="table-responsive border rounded">
+            <table class="table table-sm table-hover mb-0 align-middle" style="font-size:0.84rem;">
+              <thead class="table-light">
+                <tr>
+                  <th style="width:40px;" class="text-center">เลือก</th>
+                  <th>เลขประจำตัว</th>
+                  <th>ชื่อ-นามสกุล</th>
+                  <th>ห้อง</th>
+                  <th>เลขที่เดิม &rarr; ใหม่</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for d in roster_diff.changed_number %}
+                <tr>
+                  <td class="text-center"><input type="checkbox" class="form-check-input" name="apply_update_sids" value="{{ d.student_id }}" checked></td>
+                  <td class="font-monospace fw-bold">{{ d.student_id }}</td>
+                  <td>
+                    {{ d.new_name }}
+                    {% if d.name_changed %}<div class="small text-muted">เดิม: {{ d.old_name }}</div>{% endif %}
+                  </td>
+                  <td>{{ d.room_display }}</td>
+                  <td>
+                    <span class="badge bg-light text-dark border">เลขที่ {{ d.old_no }}</span>
+                    <i class="bi bi-arrow-right mx-1 text-primary"></i>
+                    <span class="badge bg-info text-dark">เลขที่ {{ d.new_no }}</span>
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        {% endif %}
+
+        {% if roster_diff.changed_name %}
+        <div class="mb-3">
+          <h6 class="fw-bold text-secondary mb-2"><i class="bi bi-pencil-square me-1"></i>เปลี่ยนคำนำหน้า / ชื่อ-นามสกุล ({{ roster_diff.changed_name|length }} คน)</h6>
+          <div class="table-responsive border rounded">
+            <table class="table table-sm table-hover mb-0 align-middle" style="font-size:0.84rem;">
+              <thead class="table-light">
+                <tr>
+                  <th style="width:40px;" class="text-center">เลือก</th>
+                  <th>เลขประจำตัว</th>
+                  <th>ห้อง / เลขที่</th>
+                  <th>ชื่อเดิม &rarr; ชื่อใหม่</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for d in roster_diff.changed_name %}
+                <tr>
+                  <td class="text-center"><input type="checkbox" class="form-check-input" name="apply_update_sids" value="{{ d.student_id }}" checked></td>
+                  <td class="font-monospace fw-bold">{{ d.student_id }}</td>
+                  <td>{{ d.room_display }} · เลขที่ {{ d.class_number }}</td>
+                  <td>
+                    <span class="text-muted text-decoration-line-through">{{ d.old_name }}</span>
+                    <i class="bi bi-arrow-right mx-1 text-primary"></i>
+                    <strong>{{ d.new_name }}</strong>
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        {% endif %}
+
+        {% if roster_diff.new_in_imported_rooms %}
+        <div class="mb-3">
+          <h6 class="fw-bold text-success mb-2"><i class="bi bi-person-plus-fill me-1"></i>นักเรียนเข้าใหม่ในห้องที่นำเข้าแล้ว ({{ roster_diff.new_in_imported_rooms|length }} คน)</h6>
+          <div class="table-responsive border rounded">
+            <table class="table table-sm table-hover mb-0 align-middle" style="font-size:0.84rem;">
+              <thead class="table-light">
+                <tr>
+                  <th style="width:40px;" class="text-center">เลือก</th>
+                  <th>เลขประจำตัว</th>
+                  <th>ชั้น/ห้อง</th>
+                  <th>เลขที่</th>
+                  <th>ชื่อ-นามสกุล</th>
+                  <th>วิชาเลือก</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for d in roster_diff.new_in_imported_rooms %}
+                <tr>
+                  <td class="text-center"><input type="checkbox" class="form-check-input" name="apply_update_sids" value="{{ d.student_id }}" checked></td>
+                  <td class="font-monospace fw-bold">{{ d.student_id }}</td>
+                  <td>{{ d.room_display }}</td>
+                  <td>{{ d.class_number }}</td>
+                  <td><strong>{{ d.full_name }}</strong></td>
+                  <td class="small">{{ d.elective|default:"-" }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        {% endif %}
+
+        {% if roster_diff.missing_from_eduprint %}
+        <div class="mb-3">
+          <h6 class="fw-bold text-danger mb-2"><i class="bi bi-person-dash-fill me-1"></i>ไม่พบใน EDUPRINT แล้ว — อาจย้ายโรงเรียน/ลาออก ({{ roster_diff.missing_from_eduprint|length }} คน)</h6>
+          <div class="small text-muted mb-1">ค่าเริ่มต้นจะยังไม่ติ๊กเพื่อความปลอดภัย หากติ๊กเลือก ระบบจะ <b>ปิดการใช้งานบัญชี (is_active=False)</b> โดยไม่ลบประวัติคะแนน</div>
+          <div class="table-responsive border rounded">
+            <table class="table table-sm table-hover mb-0 align-middle" style="font-size:0.84rem;">
+              <thead class="table-light">
+                <tr>
+                  <th style="width:40px;" class="text-center">ปิดใช้งาน</th>
+                  <th>เลขประจำตัว</th>
+                  <th>ชั้น/ห้องเดิม</th>
+                  <th>เลขที่</th>
+                  <th>ชื่อ-นามสกุล</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for d in roster_diff.missing_from_eduprint %}
+                <tr class="table-danger bg-opacity-10">
+                  <td class="text-center"><input type="checkbox" class="form-check-input" name="deactivate_missing_sids" value="{{ d.student_id }}"></td>
+                  <td class="font-monospace fw-bold">{{ d.student_id }}</td>
+                  <td>{{ d.room_display }}</td>
+                  <td>{{ d.class_number }}</td>
+                  <td>{{ d.full_name }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        {% endif %}
+
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pt-2 border-top">
+          <span class="small text-muted">การอัปเดตจะยังคงคะแนน ผลงานส่งงาน รูปประจำตัว และกลุ่มเรียนเดิมของนักเรียนไว้ครบถ้วน</span>
+          <button type="submit" class="btn btn-success fw-bold">
+            <i class="bi bi-check2-circle me-1"></i>ยืนยันอัปเดตการเปลี่ยนแปลงที่เลือก
+          </button>
+        </div>
+      </form>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+
+{% if result %}
+<div class="card mb-3 border-success">
+  <div class="card-header bg-success bg-opacity-10">
+    <span class="fw-bold"><i class="bi bi-check-circle-fill text-success me-2"></i>ผลการนำเข้า / อัปเดตจาก EDUPRINT (ทั้งหมด {{ result.total }} รายการ)</span>
+  </div>
+  <div class="card-body">
+    <div class="d-flex flex-wrap gap-2 mb-2">
+      <span class="badge bg-success fs-6">สร้างใหม่ {{ result.created }} คน</span>
+      <span class="badge bg-primary fs-6">อัปเดตข้อมูลเดิม {{ result.updated }} คน</span>
+      {% if result.deactivated %}<span class="badge bg-warning text-dark fs-6">ปิดใช้งาน {{ result.deactivated }} คน</span>{% endif %}
+      <span class="badge {% if result.errors %}bg-danger{% else %}bg-secondary{% endif %} fs-6">
+        ข้อผิดพลาด {{ result.errors|length }} รายการ
+      </span>
+    </div>
+    {% if result.errors %}
+    <div class="table-responsive" style="max-height:260px; overflow-y:auto;">
+      <table class="table table-sm table-bordered mb-0">
+        <thead class="table-light"><tr><th style="width:80px;">แถวที่</th><th>รายละเอียดปัญหา</th></tr></thead>
+        <tbody>
+          {% for r, m in result.errors %}
+          <tr><td class="text-center fw-bold">{{ r }}</td><td class="text-danger">{{ m }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="alert alert-success py-2 mb-0 small">ดำเนินการครบทุกแถวโดยไม่มีข้อผิดพลาด (ยังคงกลุ่มเรียนเดิมของนักเรียนที่มีอยู่แล้ว)</div>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+
+{% if preview %}
+<div class="card mb-3 border-primary">
+  <div class="card-header d-flex flex-wrap gap-2 justify-content-between align-items-center bg-primary bg-opacity-10">
+    <span class="fw-bold"><i class="bi bi-list-check me-2 text-primary"></i>ตรวจสอบรายชื่อก่อนนำเข้าจริง ({{ preview.total }} คน · ปีการศึกษา {{ preview.academic_year }})</span>
+    <div>
+      <span class="badge bg-success me-1">ถูกต้อง: {{ preview.valid_count }}</span>
+      <span class="badge bg-danger">ผิดพลาด: {{ preview.invalid_count }}</span>
+    </div>
+  </div>
+  <div class="card-body p-0">
+    <div class="table-responsive" style="max-height:420px; overflow-y:auto;">
+      <table class="table table-sm table-hover mb-0 text-nowrap" style="font-size:0.82rem;">
+        <thead class="table-light sticky-top">
+          <tr>
+            <th>#</th>
+            <th>ชั้น/ห้อง</th>
+            <th>เลขที่</th>
+            <th>เลขประจำตัว</th>
+            <th>ชื่อ-นามสกุล</th>
+            <th>อีเมลโรงเรียน</th>
+            <th>วิชาเลือก</th>
+            <th>ครูที่ปรึกษา</th>
+            <th>สถานะ</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in preview.rows %}
+          <tr class="{% if not r.valid %}table-danger{% elif r.is_update %}table-warning{% endif %}">
+            <td>{{ r.rownum }}</td>
+            <td><span class="fw-semibold">{{ r.room_display }}</span></td>
+            <td>{{ r.class_number }}</td>
+            <td class="font-monospace fw-bold">{{ r.student_id }}</td>
+            <td>{{ r.full_name_display }}</td>
+            <td><code>{{ r.email }}</code></td>
+            <td>{{ r.elective|default:"-" }}</td>
+            <td class="small text-muted">{% if r.advisors %}{{ r.advisors|join:", " }}{% else %}-{% endif %}</td>
+            <td>
+              {% if r.valid %}
+                {% if r.is_update %}<span class="badge bg-warning text-dark">อัปเดตเดิม</span>
+                {% elif r.from_prev_year %}<span class="badge bg-info text-dark">สร้างใหม่ปีนี้</span>
+                {% else %}<span class="badge bg-success">สร้างใหม่</span>{% endif %}
+                {% if r.warnings %}<div class="text-warning small">{{ r.warnings|join:", " }}</div>{% endif %}
+              {% else %}
+                <span class="text-danger small">{{ r.errors|join:", " }}</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="card-footer d-flex flex-wrap gap-2 justify-content-between align-items-center bg-light">
+    <span class="small text-muted">หากข้อมูลถูกต้อง กดยืนยันนำเข้า (กลุ่มเรียนเดิมของนักเรียนที่มีอยู่แล้วจะไม่ถูกทับ)</span>
+    {% if preview.valid_count > 0 %}
+    <form method="post" class="m-0">
+      {% csrf_token %}
+      <input type="hidden" name="year" value="{{ preview.academic_year }}">
+      <input type="hidden" name="action" value="confirm_import">
+      <button type="submit" class="btn btn-success btn-sm fw-bold">
+        <i class="bi bi-check2-circle me-1"></i>ยืนยันนำเข้าข้อมูลที่ถูกต้อง ({{ preview.valid_count }} รายการ)
+      </button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+
+<!-- ส่วนที่ 1: เลือกชั้น / ห้องแบบ Dropdown ตามระบบ -->
+<div class="card mb-3">
+  <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <div>
+      <span class="fw-bold"><i class="bi bi-ui-checks-grid me-2 text-primary"></i>1. เลือกชั้น / ห้องที่ต้องการนำเข้ารายชื่อ</span>
+      <span class="badge bg-secondary ms-1">{{ total_ep_rooms }} ห้อง</span>
+    </div>
+    <div class="d-flex flex-wrap gap-2 align-items-center">
+      <span class="small fw-bold text-primary" id="selectedRoomsSummary">เลือกแล้ว 0 ห้อง · ประมาณ 0 คน</span>
+      <div class="btn-group btn-group-sm">
+        <button type="button" class="btn btn-outline-secondary py-0 px-2" onclick="toggleAllLevelCollapses(true)">กางทั้งหมด</button>
+        <button type="button" class="btn btn-outline-secondary py-0 px-2" onclick="toggleAllLevelCollapses(false)">พับทั้งหมด</button>
+      </div>
+      <div class="btn-group btn-group-sm">
+        <button type="button" class="btn btn-outline-primary py-0 px-2" onclick="toggleAllEpRooms(true)">เลือกทั้งหมด</button>
+        <button type="button" class="btn btn-outline-secondary py-0 px-2" onclick="toggleAllEpRooms(false)">ล้างการเลือก</button>
+      </div>
+    </div>
+  </div>
+  <div class="card-body">
+    {% if levels %}
+    <!-- แถบเลือกเร็วแบบ Dropdown -->
+    <div class="row g-2 align-items-end p-2 mb-3 rounded-3 border bg-light">
+      <div class="col-12 col-sm-4 col-md-3">
+        <label class="form-label small fw-bold mb-1">ระดับชั้น</label>
+        <select id="epQuickLevel" class="form-select form-select-sm" onchange="populateQuickRoomDropdown()">
+          <option value="">-- เลือกระดับชั้น --</option>
+          {% for lv in levels %}
+          <option value="{{ lv.level }}">{{ lv.level }} ({{ lv.room_count }} ห้อง · {{ lv.student_count }} คน)</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-12 col-sm-5 col-md-4">
+        <label class="form-label small fw-bold mb-1">ห้องเรียน</label>
+        <select id="epQuickRoom" class="form-select form-select-sm" disabled>
+          <option value="">-- เลือกชั้นก่อน --</option>
+        </select>
+      </div>
+      <div class="col-12 col-sm-3 col-md-3">
+        <button type="button" class="btn btn-primary btn-sm w-100 fw-bold" onclick="addQuickSelectedRoom()">
+          <i class="bi bi-plus-circle me-1"></i>เพิ่มห้องที่เลือก
+        </button>
+      </div>
+      <div class="col-12 col-md-2 small text-muted text-md-end">
+        <span class="d-inline-flex align-items-center gap-1"><span style="width:12px;height:12px;border-radius:3px;background:#dbeafe;border:1px solid #2563eb;display:inline-block;"></span>บางห้อง</span>
+        <span class="d-inline-flex align-items-center gap-1 ms-2"><span style="width:12px;height:12px;border-radius:3px;background:#dcfce7;border:1px solid #16a34a;display:inline-block;"></span>ทั้งชั้น</span>
+      </div>
+    </div>
+
+    <form method="post" id="epRoomsForm">
+      {% csrf_token %}
+      <input type="hidden" name="year" value="{{ selected_year }}">
+      <div class="d-flex flex-column gap-2">
+        {% for lv in levels %}
+        <div class="ep-level-box" data-level-box="{{ lv.level }}">
+          <div class="ep-level-header d-flex flex-wrap justify-content-between align-items-center gap-2"
+               data-bs-toggle="collapse"
+               data-bs-target="#epLevelCollapse_{{ forloop.counter }}"
+               aria-expanded="false"
+               aria-controls="epLevelCollapse_{{ forloop.counter }}">
+            <div class="d-flex flex-wrap align-items-center gap-2">
+              <i class="bi bi-chevron-down ep-level-chevron"></i>
+              <span class="fw-bold fs-6">{{ lv.level }}</span>
+              <span class="badge bg-white text-dark border">{{ lv.room_count }} ห้อง</span>
+              <span class="badge bg-primary bg-opacity-10 text-primary border border-primary-subtle">{{ lv.student_count }} คน</span>
+              <span class="badge bg-primary d-none ep-level-selected-badge" data-level-badge="{{ lv.level }}">เลือกแล้ว 0/{{ lv.room_count }}</span>
+            </div>
+            <div class="btn-group btn-group-sm" onclick="event.stopPropagation();">
+              <button type="button" class="btn btn-outline-primary py-0 px-2" onclick="toggleLevelRooms('{{ lv.level|escapejs }}', true, true)">เลือกทั้งชั้น</button>
+              <button type="button" class="btn btn-outline-secondary py-0 px-2" onclick="toggleLevelRooms('{{ lv.level|escapejs }}', false, false)">ล้างชั้นนี้</button>
+            </div>
+          </div>
+          <div class="collapse ep-level-collapse" id="epLevelCollapse_{{ forloop.counter }}" data-level="{{ lv.level }}">
+            <div class="ep-level-body">
+              <div class="row g-2">
+                {% for r in lv.rooms %}
+                <div class="col-12 col-sm-6 col-md-4 col-xl-3">
+                  <label class="ep-room-card">
+                    <div class="d-flex align-items-start gap-2">
+                      <input type="checkbox" class="form-check-input mt-1 ep-room-chk"
+                             name="selected_rooms" value="{{ r.key }}"
+                             data-level="{{ lv.level }}"
+                             data-room="{{ r.room }}"
+                             data-count="{{ r.student_count }}"
+                             {% if r.key in selected_rooms_set %}checked{% endif %}
+                             onchange="updateEpSelectedSummary()">
+                      <div class="flex-grow-1" style="min-width:0;">
+                        <div class="d-flex flex-wrap align-items-center gap-1">
+                          <strong class="ep-room-title">{{ r.label }}</strong>
+                          {% if r.short_label %}
+                            <span class="badge bg-info text-dark" style="font-size:0.68rem;">{{ r.short_label }}</span>
+                          {% endif %}
+                        </div>
+                        {% if r.program_name %}
+                          <div class="small text-muted text-truncate" title="{{ r.program_name }}">{{ r.program_name }}</div>
+                        {% endif %}
+                        <div class="d-flex flex-wrap gap-1 mt-1">
+                          <span class="badge bg-primary bg-opacity-10 text-primary border border-primary-subtle">{{ r.student_count }} คน</span>
+                          {% if r.imported_count > 0 %}
+                            <span class="badge bg-success bg-opacity-10 text-success border border-success-subtle">ในระบบแล้ว {{ r.imported_count }} คน</span>
+                          {% endif %}
+                        </div>
+                        {% if r.advisors %}
+                          <div class="text-muted mt-1 text-truncate" style="font-size:0.72rem;" title="{{ r.advisors|join:', ' }}">
+                            <i class="bi bi-person-badge me-1"></i>{{ r.advisors|join:", " }}
+                          </div>
+                        {% endif %}
+                      </div>
+                    </div>
+                  </label>
+                </div>
+                {% endfor %}
+              </div>
+            </div>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+
+      <div class="d-flex flex-wrap gap-2 mt-3 justify-content-end">
+        <button type="submit" name="action" value="preview_rooms" class="btn btn-outline-primary fw-bold">
+          <i class="bi bi-eye me-1"></i>ตรวจสอบรายชื่อ (Preview)
+        </button>
+        <button type="submit" name="action" value="import_rooms" class="btn btn-success fw-bold">
+          <i class="bi bi-cloud-arrow-down-fill me-1"></i>นำเข้าห้องที่เลือกทันที
+        </button>
+      </div>
+    </form>
+    {% else %}
+      <div class="text-center text-muted py-4">
+        <i class="bi bi-cloud-slash fs-2 d-block mb-2"></i>
+        {% if not ep_status.configured %}
+          ยังไม่ได้ตั้งค่า <code>EDUPRINT_API_BASE_URL</code> และ <code>EDUPRINT_API_KEY</code> ในไฟล์ <code>.env</code>
+        {% else %}
+          ยังไม่มีข้อมูลแคชห้องเรียนในเครื่อง กรุณากดปุ่ม <b>"Update รายชื่อจาก EDUPRINT"</b> ด้านบน
+        {% endif %}
+      </div>
+    {% endif %}
+  </div>
+</div>
+
+<!-- ส่วนที่ 2: ค้นหานักเรียนจากแคชในเครื่อง (ไม่ติดต่อ EDUPRINT จนกว่าจะกด Update) -->
+<div class="card mb-3">
+  <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <span class="fw-bold"><i class="bi bi-search me-2 text-success"></i>2. ค้นหานักเรียนจากแคช EDUPRINT ในเครื่อง</span>
+    <span class="badge bg-light text-dark border" id="epSearchSourceBadge">พร้อมค้นหา (ใช้แคชในเครื่อง)</span>
+  </div>
+  <div class="card-body">
+    <div class="row g-2 align-items-end mb-3">
+      <div class="col-6 col-md-2">
+        <label class="form-label small fw-bold mb-1">ระดับชั้น</label>
+        <select id="epSearchLevel" class="form-select form-select-sm" onchange="populateSearchRoomDropdown()">
+          <option value="">ทุกชั้น</option>
+          {% for lv in levels %}
+          <option value="{{ lv.level }}">{{ lv.level }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label small fw-bold mb-1">ห้อง</label>
+        <select id="epSearchRoom" class="form-select form-select-sm">
+          <option value="">ทุกห้อง</option>
+        </select>
+      </div>
+      <div class="col-12 col-md-5">
+        <label class="form-label small fw-bold mb-1">คำค้น (เลขประจำตัว / ชื่อ-นามสกุล / ครูที่ปรึกษา)</label>
+        <input type="text" id="epSearchQ" class="form-control form-control-sm" placeholder="พิมพ์อย่างน้อย 1 ตัวอักษร หรือเว้นว่างเพื่อดูทั้งหมด"
+               onkeydown="if(event.key==='Enter'){event.preventDefault(); searchEduprintStudents();}">
+      </div>
+      <div class="col-12 col-md-3">
+        <button type="button" class="btn btn-primary btn-sm w-100 fw-bold" onclick="searchEduprintStudents()">
+          <i class="bi bi-search me-1"></i>ค้นหาจากแคช
+        </button>
+      </div>
+    </div>
+
+    <div id="epSearchAlert" class="d-none alert small py-2 mb-2"></div>
+    <div class="table-responsive" style="max-height:380px; overflow-y:auto;">
+      <table class="table table-sm table-hover align-middle mb-0" style="font-size:0.84rem;">
+        <thead class="table-light sticky-top">
+          <tr>
+            <th>เลขประจำตัว</th>
+            <th>ชื่อ-นามสกุล</th>
+            <th>ชั้น/ห้อง</th>
+            <th>เลขที่</th>
+            <th>วิชาเลือก</th>
+            <th>ครูที่ปรึกษา</th>
+            <th>สถานะ</th>
+            <th class="text-end">จัดการ</th>
+          </tr>
+        </thead>
+        <tbody id="epSearchTbody">
+          <tr><td colspan="8" class="text-center text-muted py-3">กรอกคำค้นแล้วกด "ค้นหาจากแคช"</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="small text-muted mt-2" id="epSearchMetaText"></div>
+  </div>
+</div>
+
+<!-- Modal รายละเอียดนักเรียนรายคนจากแคช EDUPRINT -->
+<div class="modal fade" id="epStudentDetailModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header bg-primary text-white">
+        <h6 class="modal-title fw-bold"><i class="bi bi-person-vcard-fill me-2"></i>รายละเอียดนักเรียนจาก EDUPRINT</h6>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" id="epStudentDetailBody">
+        <div class="text-center text-muted py-3">กำลังโหลด...</div>
+      </div>
+      <div class="modal-footer bg-light d-flex justify-content-between">
+        <span class="small text-muted" id="epStudentDetailSource"></span>
+        <form method="post" class="m-0" id="epModalImportForm">
+          {% csrf_token %}
+          <input type="hidden" name="year" value="{{ selected_year }}">
+          <input type="hidden" name="action" value="import_single">
+          <input type="hidden" name="student_id" id="epModalStudentId" value="">
+          <button type="submit" class="btn btn-success btn-sm fw-bold">
+            <i class="bi bi-person-plus-fill me-1"></i>นำเข้ารายคนนี้เข้าปี {{ selected_year }}
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+const EP_SELECTED_YEAR = "{{ selected_year|escapejs }}";
+const EP_CSRF_TOKEN = "{{ csrf_token|escapejs }}";
+const EP_STUDENTS_API = "{% url 'core:api_eduprint_students' %}";
+const EP_STUDENT_DETAIL_PREFIX = "/api/eduprint/students/";
+const EP_LEVELS_ROOMS = {{ levels_rooms_json|safe }};
+
+function escapeHtml(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function populateQuickRoomDropdown() {
+  const lv = document.getElementById('epQuickLevel')?.value || '';
+  const rmSel = document.getElementById('epQuickRoom');
+  if (!rmSel) return;
+  if (!lv || !EP_LEVELS_ROOMS[lv]) {
+    rmSel.innerHTML = '<option value="">-- เลือกชั้นก่อน --</option>';
+    rmSel.disabled = true;
+    return;
+  }
+  const rooms = EP_LEVELS_ROOMS[lv];
+  rmSel.innerHTML = `<option value="__ALL__">ทั้งชั้น ${escapeHtml(lv)} (${rooms.length} ห้อง)</option>` +
+    rooms.map(r => {
+      const extra = r.short_label ? ` [${r.short_label}]` : '';
+      return `<option value="${escapeHtml(r.key)}">${escapeHtml(r.label)}${escapeHtml(extra)} (${r.student_count} คน)</option>`;
+    }).join('');
+  rmSel.disabled = false;
+}
+
+function addQuickSelectedRoom() {
+  const lv = document.getElementById('epQuickLevel')?.value || '';
+  const val = document.getElementById('epQuickRoom')?.value || '';
+  if (!lv) return;
+  if (val === '__ALL__') {
+    toggleLevelRooms(lv, true, true);
+    return;
+  }
+  const target = Array.from(document.querySelectorAll('.ep-room-chk')).find(c => c.value === val);
+  if (target) {
+    target.checked = true;
+    openLevelCollapse(lv);
+    updateEpSelectedSummary();
+  }
+}
+
+function populateSearchRoomDropdown() {
+  const lv = document.getElementById('epSearchLevel')?.value || '';
+  const rmSel = document.getElementById('epSearchRoom');
+  if (!rmSel) return;
+  if (!lv || !EP_LEVELS_ROOMS[lv]) {
+    rmSel.innerHTML = '<option value="">ทุกห้อง</option>';
+    return;
+  }
+  const rooms = EP_LEVELS_ROOMS[lv];
+  rmSel.innerHTML = '<option value="">ทุกห้อง</option>' +
+    rooms.map(r => `<option value="${escapeHtml(r.room)}">${escapeHtml(r.label)} (${r.student_count} คน)</option>`).join('');
+}
+
+function openLevelCollapse(level) {
+  document.querySelectorAll('.ep-level-collapse').forEach(el => {
+    if (el.dataset.level === level) {
+      bootstrap.Collapse.getOrCreateInstance(el, { toggle: false }).show();
+    }
+  });
+}
+
+function toggleAllLevelCollapses(show) {
+  document.querySelectorAll('.ep-level-collapse').forEach(el => {
+    const inst = bootstrap.Collapse.getOrCreateInstance(el, { toggle: false });
+    if (show) inst.show(); else inst.hide();
+  });
+}
+
+function updateEpSelectedSummary() {
+  const allChks = Array.from(document.querySelectorAll('.ep-room-chk'));
+  const checked = allChks.filter(c => c.checked);
+  let stuSum = 0;
+  checked.forEach(c => { stuSum += parseInt(c.dataset.count || '0', 10) || 0; });
+  const el = document.getElementById('selectedRoomsSummary');
+  if (el) el.textContent = `เลือกแล้ว ${checked.length} ห้อง · ประมาณ ${stuSum} คน`;
+
+  // อัปเดตสีพื้นหลังการ์ดแต่ละห้อง
+  document.querySelectorAll('.ep-room-card').forEach(card => {
+    const chk = card.querySelector('.ep-room-chk');
+    card.classList.toggle('is-selected', !!(chk && chk.checked));
+  });
+
+  // อัปเดตสีพื้นหลังกล่อง/หัวข้อแต่ละชั้น + ป้ายจำนวนห้องที่เลือก
+  document.querySelectorAll('.ep-level-box').forEach(box => {
+    const lv = box.dataset.levelBox || '';
+    const lvChks = allChks.filter(c => c.dataset.level === lv);
+    const lvChecked = lvChks.filter(c => c.checked);
+    const hasSome = lvChecked.length > 0 && lvChecked.length < lvChks.length;
+    const isAll = lvChks.length > 0 && lvChecked.length === lvChks.length;
+    box.classList.toggle('has-selected', hasSome);
+    box.classList.toggle('is-all-selected', isAll);
+    const badge = box.querySelector('.ep-level-selected-badge');
+    if (badge) {
+      if (lvChecked.length > 0) {
+        badge.classList.remove('d-none');
+        badge.classList.toggle('bg-success', isAll);
+        badge.classList.toggle('bg-primary', !isAll);
+        badge.textContent = `เลือกแล้ว ${lvChecked.length}/${lvChks.length} ห้อง`;
+      } else {
+        badge.classList.add('d-none');
+      }
+    }
+  });
+}
+
+function toggleAllEpRooms(state) {
+  document.querySelectorAll('.ep-room-chk').forEach(c => { c.checked = !!state; });
+  if (state) toggleAllLevelCollapses(true);
+  updateEpSelectedSummary();
+}
+
+function toggleLevelRooms(level, state, expand) {
+  document.querySelectorAll('.ep-room-chk').forEach(c => {
+    if (c.dataset.level === level) c.checked = !!state;
+  });
+  if (expand) openLevelCollapse(level);
+  updateEpSelectedSummary();
+}
+
+async function searchEduprintStudents() {
+  const level = document.getElementById('epSearchLevel').value.trim();
+  const room = document.getElementById('epSearchRoom').value.trim();
+  const q = document.getElementById('epSearchQ').value.trim();
+  const tbody = document.getElementById('epSearchTbody');
+  const badge = document.getElementById('epSearchSourceBadge');
+  const alertBox = document.getElementById('epSearchAlert');
+  const metaText = document.getElementById('epSearchMetaText');
+
+  tbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-3">กำลังค้นหาจากแคชในเครื่อง...</td></tr>';
+  alertBox.classList.add('d-none');
+
+  const params = new URLSearchParams({ year: EP_SELECTED_YEAR, limit: '100', cache_only: '1' });
+  if (level) params.set('level', level);
+  if (room) params.set('room', room);
+  if (q) params.set('q', q);
+
+  try {
+    const resp = await fetch(`${EP_STUDENTS_API}?${params.toString()}`, { credentials: 'same-origin' });
+    const data = await resp.json();
+    const st = data.status || {};
+    if (data.ok) {
+      badge.className = 'badge bg-info text-dark';
+      badge.innerHTML = '<i class="bi bi-hdd-fill me-1"></i>แคชในเครื่อง';
+    } else {
+      badge.className = 'badge bg-secondary';
+      badge.textContent = 'ยังไม่มีแคช';
+      alertBox.className = 'alert alert-warning small py-2 mb-2';
+      alertBox.textContent = st.error || data.error || 'ยังไม่มีข้อมูลแคช กรุณากดปุ่ม "Update รายชื่อจาก EDUPRINT"';
+      alertBox.classList.remove('d-none');
+    }
+
+    const items = data.items || [];
+    if (!items.length) {
+      tbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-3">ไม่พบรายชื่อนักเรียนตามเงื่อนไข</td></tr>';
+      metaText.textContent = '';
+      return;
+    }
+
+    tbody.innerHTML = items.map(it => {
+      const adv = (it.advisors || []).join(', ') || '-';
+      const statusBadge = it.already_in_comsc4
+        ? '<span class="badge bg-success bg-opacity-10 text-success border border-success-subtle">มีในระบบแล้ว</span>'
+        : '<span class="badge bg-secondary bg-opacity-10 text-secondary border">ยังไม่นำเข้า</span>';
+      const sidEsc = escapeHtml(it.student_id);
+      return `
+        <tr>
+          <td class="font-monospace fw-bold">${sidEsc}</td>
+          <td>${escapeHtml(it.full_name)}</td>
+          <td>${escapeHtml(it.level)}/${escapeHtml(it.room)}</td>
+          <td>${escapeHtml(it.no || '-')}</td>
+          <td class="small">${escapeHtml(it.elective || '-')}</td>
+          <td class="small text-muted" style="max-width:220px;">${escapeHtml(adv)}</td>
+          <td>${statusBadge}</td>
+          <td class="text-end text-nowrap">
+            <button type="button" class="btn btn-outline-info btn-sm py-0 px-2 me-1"
+                    onclick="openEduprintStudentDetail('${sidEsc}')">
+              <i class="bi bi-eye"></i>
+            </button>
+            <form method="post" class="d-inline m-0">
+              <input type="hidden" name="csrfmiddlewaretoken" value="${escapeHtml(EP_CSRF_TOKEN)}">
+              <input type="hidden" name="year" value="${escapeHtml(EP_SELECTED_YEAR)}">
+              <input type="hidden" name="action" value="import_single">
+              <input type="hidden" name="student_id" value="${sidEsc}">
+              <button type="submit" class="btn btn-outline-success btn-sm py-0 px-2 fw-bold">นำเข้า</button>
+            </form>
+          </td>
+        </tr>
+      `;
+    }).join('');
+    metaText.textContent = `แสดง ${data.count} จากทั้งหมด ${data.total} รายการ (อ่านจากแคชในเครื่อง)`;
+  } catch (err) {
+    badge.className = 'badge bg-danger';
+    badge.textContent = 'ผิดพลาด';
+    tbody.innerHTML = '<tr><td colspan="8" class="text-center text-danger py-3">เกิดข้อผิดพลาดระหว่างค้นหาข้อมูล</td></tr>';
+  }
+}
+
+async function openEduprintStudentDetail(studentId) {
+  const modalEl = document.getElementById('epStudentDetailModal');
+  const bodyEl = document.getElementById('epStudentDetailBody');
+  const srcEl = document.getElementById('epStudentDetailSource');
+  const idInput = document.getElementById('epModalStudentId');
+  idInput.value = studentId;
+  bodyEl.innerHTML = '<div class="text-center text-muted py-3">กำลังดึงข้อมูลรายคนจากแคชในเครื่อง...</div>';
+  srcEl.textContent = '';
+  bootstrap.Modal.getOrCreateInstance(modalEl).show();
+
+  try {
+    const resp = await fetch(`${EP_STUDENT_DETAIL_PREFIX}${encodeURIComponent(studentId)}/?year=${encodeURIComponent(EP_SELECTED_YEAR)}&cache_only=1`, {
+      credentials: 'same-origin',
+    });
+    const data = await resp.json();
+    if (!resp.ok || !data.ok || !data.item) {
+      bodyEl.innerHTML = `<div class="alert alert-danger mb-0">${escapeHtml(data.error || 'ไม่พบข้อมูลนักเรียน')}</div>`;
+      return;
+    }
+    const it = data.item;
+    const rm = data.room_meta || {};
+    const advisors = (it.advisors || rm.advisors || []).join(', ') || '-';
+    bodyEl.innerHTML = `
+      <dl class="row mb-0 small">
+        <dt class="col-4">เลขประจำตัว</dt><dd class="col-8 font-monospace fw-bold">${escapeHtml(it.student_id)}</dd>
+        <dt class="col-4">ชื่อ-นามสกุล</dt><dd class="col-8 fw-semibold">${escapeHtml(it.full_name)}</dd>
+        <dt class="col-4">ชั้น / ห้อง</dt><dd class="col-8">${escapeHtml(it.level)}/${escapeHtml(it.room)} ${rm.short_label ? `<span class="badge bg-info text-dark">${escapeHtml(rm.short_label)}</span>` : ''}</dd>
+        <dt class="col-4">เลขที่</dt><dd class="col-8">${escapeHtml(it.no || '-')}</dd>
+        <dt class="col-4">แผนการเรียน</dt><dd class="col-8">${escapeHtml(rm.program_name || '-')}</dd>
+        <dt class="col-4">วิชาเลือก</dt><dd class="col-8">${escapeHtml(it.elective || '-')}</dd>
+        <dt class="col-4">ครูที่ปรึกษา</dt><dd class="col-8">${escapeHtml(advisors)}</dd>
+        <dt class="col-4">สถานะในระบบ</dt><dd class="col-8">${data.already_in_comsc4 ? '<span class="badge bg-success">มีในระบบปีนี้แล้ว</span>' : '<span class="badge bg-secondary">ยังไม่นำเข้า</span>'}</dd>
+      </dl>
+    `;
+    srcEl.textContent = 'แหล่งข้อมูล: แคชในเครื่อง (ไม่ติดต่อ EDUPRINT)';
+  } catch (err) {
+    bodyEl.innerHTML = '<div class="alert alert-danger mb-0">เกิดข้อผิดพลาดในการดึงข้อมูลรายคน</div>';
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  // กางชั้นที่มีห้องถูกเลือกอยู่แล้วโดยอัตโนมัติ
+  document.querySelectorAll('.ep-room-chk:checked').forEach(c => {
+    openLevelCollapse(c.dataset.level);
+  });
+  updateEpSelectedSummary();
+  populateQuickRoomDropdown();
+  populateSearchRoomDropdown();
+});
+</script>
+{% endblock %}

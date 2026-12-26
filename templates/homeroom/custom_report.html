@@ -1,0 +1,368 @@
+{% extends 'base.html' %}
+{% block title %}{{ page_title }}{% endblock %}
+
+{% block extra_css %}
+<style>
+  .a4-preview-sheet {
+    background: #fff;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    box-shadow: 0 4px 16px rgba(15, 23, 42, .08);
+    padding: 18px 20px;
+    margin: 0 auto 20px auto;
+    max-width: 820px;
+  }
+  .a4-preview-sheet.is-landscape {
+    max-width: 1120px;
+  }
+  .order-pill {
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+    border-radius: 8px;
+    padding: 5px 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    cursor: grab;
+    font-size: .84rem;
+  }
+  .order-pill:hover { background: #dbeafe; }
+  .preview-photo-thumb {
+    width: 44px;
+    height: 52px;
+    object-fit: cover;
+    border-radius: 4px;
+    border: 1px solid #cbd5e1;
+  }
+  @media print {
+    .no-print, .sidebar, .topbar { display: none !important; }
+    .main-content { margin: 0 !important; padding: 0 !important; }
+    .a4-preview-sheet { box-shadow: none !important; border: none !important; page-break-after: always; max-width: 100% !important; }
+    .a4-preview-sheet:last-child { page-break-after: auto; }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 no-print">
+  <div>
+    <h4 class="mb-0 fw-bold"><i class="bi bi-file-earmark-spreadsheet-fill text-primary me-2"></i>{{ page_title }}</h4>
+    <div class="text-muted small">เลือกฟิลด์ข้อมูล จัดเรียงลำดับคอลัมน์ กำหนดจำนวนคนต่อ 1 หน้า A4 แสดงตัวอย่าง (Preview) แล้วดาวน์โหลดเป็น Excel</div>
+  </div>
+  <a href="{{ back_url }}" class="btn btn-outline-secondary btn-sm">
+    <i class="bi bi-arrow-left me-1"></i>{{ back_label }}
+  </a>
+</div>
+
+<form method="get" id="customReportForm" class="card shadow-sm mb-4 no-print">
+  <input type="hidden" name="fields" id="orderedFieldsInput" value="{{ selected_keys_csv }}">
+  <div class="card-header bg-light d-flex flex-wrap justify-content-between align-items-center gap-2 py-2">
+    <strong class="text-primary"><i class="bi bi-sliders me-1"></i>ตั้งค่ารายงาน &amp; เลือกข้อมูล</strong>
+    <div class="d-flex flex-wrap gap-1 align-items-center">
+      <span class="small text-muted me-1">ชุดข้อมูลด่วน:</span>
+      <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2" onclick="applyFieldPreset('photo,class_number,student_id,full_name,nickname,national_id', 10)">ทำเนียบรูป + บัตร ปชช.</button>
+      <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" onclick="applyFieldPreset('class_number,student_id,first_name,last_name,national_id,signature_blank', 25)">รายชื่อ + บัตร ปชช. + ลงชื่อ</button>
+      <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" onclick="applyFieldPreset('class_number,student_id,full_name,phone,guardian_name,guardian_phone', 20)">ข้อมูลติดต่อผู้ปกครอง</button>
+      {% if mode == 'teacher' %}
+        <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2" onclick="applyMissingWorkPreset()">เฉพาะผู้ค้างส่งงาน</button>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="card-body">
+    {% if mode == 'teacher' %}
+    <!-- ตัวกรองเฉพาะหน้าจัดการนักเรียน (ปีการศึกษา, หลายห้องเรียน, สถานะส่งงาน) -->
+    <div class="border rounded p-3 bg-light mb-3">
+      <div class="row g-2 mb-2">
+        <div class="col-md-2">
+          <label class="form-label small fw-bold mb-1">ปีการศึกษา</label>
+          <select name="year" class="form-select form-select-sm">
+            {% for y in all_years %}
+              <option value="{{ y }}" {% if y == selected_year %}selected{% endif %}>{{ y }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small fw-bold mb-1">ภาคเรียน</label>
+          <select name="semester" class="form-select form-select-sm">
+            <option value="1" {% if selected_semester == '1' %}selected{% endif %}>ภาคเรียนที่ 1</option>
+            <option value="2" {% if selected_semester == '2' %}selected{% endif %}>ภาคเรียนที่ 2</option>
+          </select>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label small fw-bold mb-1">เงื่อนไขการส่งงาน / กิจกรรม</label>
+          <select name="work_filter" id="workFilterSelect" class="form-select form-select-sm" onchange="toggleActivityDropdown()">
+            <option value="all" {% if work_filter == 'all' %}selected{% endif %}>นักเรียนทั้งหมด</option>
+            <option value="missing_any" {% if work_filter == 'missing_any' %}selected{% endif %}>เฉพาะนักเรียนที่ค้างส่งงาน (อย่างน้อย 1 ชิ้น)</option>
+            <option value="missing_activity" {% if work_filter == 'missing_activity' %}selected{% endif %}>เฉพาะผู้ยังไม่ส่งใบงานที่เลือกด้านขวา</option>
+            <option value="submitted_all" {% if work_filter == 'submitted_all' %}selected{% endif %}>เฉพาะนักเรียนที่ส่งงานครบทุกชิ้น</option>
+          </select>
+        </div>
+        <div class="col-md-4" id="activityFilterWrap" style="{% if work_filter != 'missing_activity' %}display:none;{% endif %}">
+          <label class="form-label small fw-bold mb-1">ระบุใบงาน / กิจกรรม</label>
+          <select name="activity_id" class="form-select form-select-sm">
+            <option value="">-- เลือกใบงาน --</option>
+            {% for a in activities %}
+              <option value="{{ a.id }}" {% if activity_id == a.id|stringformat:"s" %}selected{% endif %}>{{ a.title }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+      <div>
+        <div class="d-flex justify-content-between align-items-center mb-1">
+          <label class="small fw-bold mb-0">เลือกห้องเรียน (ไม่เลือกเลย = ทุกห้องเรียน):</label>
+          <div class="d-flex gap-2">
+            <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" onclick="toggleRoomsAll(true)">เลือกทุกห้อง</button>
+            <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none text-danger" onclick="toggleRoomsAll(false)">ล้าง (รวมทุกห้อง)</button>
+          </div>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+          {% for c in classrooms %}
+            <label class="form-check form-check-inline border rounded px-2 py-1 bg-white small mb-0">
+              <input class="form-check-input room-chk" type="checkbox" name="rooms" value="{{ c.code }}" {% if c.code in selected_rooms %}checked{% endif %}>
+              {{ c.name }}
+            </label>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+    {% endif %}
+
+    <div class="row g-3">
+      <!-- ซ้าย: เลือกคอลัมน์ข้อมูล -->
+      <div class="col-lg-6">
+        <div class="border rounded p-3 h-100">
+          <div class="fw-bold small text-primary mb-2"><i class="bi bi-check2-square me-1"></i>1. เลือกคอลัมน์ข้อมูลที่ต้องการแสดง</div>
+          <div class="row g-1 small" style="max-height:260px; overflow-y:auto;">
+            {% for f in catalog %}
+            <div class="col-sm-6">
+              <label class="form-check mb-1" style="cursor:pointer;">
+                <input class="form-check-input field-picker-chk" type="checkbox"
+                       value="{{ f.key }}" data-label="{{ f.label }}"
+                       {% if f.key in selected_keys %}checked{% endif %}>
+                <span>{{ f.label }}</span>
+              </label>
+            </div>
+            {% endfor %}
+          </div>
+        </div>
+      </div>
+
+      <!-- ขวา: เรียงลำดับคอลัมน์ -->
+      <div class="col-lg-6">
+        <div class="border rounded p-3 h-100">
+          <div class="fw-bold small text-primary mb-2"><i class="bi bi-arrow-down-up me-1"></i>2. จัดเรียงลำดับคอลัมน์ (ลากวาง หรือกด ▲ / ▼)</div>
+          <div id="selectedOrderList" class="d-flex flex-column gap-1" style="max-height:260px; overflow-y:auto;"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ตั้งค่าหน้า A4 และหัวกระดาษ -->
+    <div class="row g-2 mt-2 align-items-end">
+      <div class="col-sm-4 col-md-2">
+        <label class="form-label small fw-bold mb-1">จำนวนคน / 1 หน้า A4</label>
+        <input type="number" name="per_page" id="perPageInput" min="1" max="60" value="{{ per_page }}" class="form-control form-control-sm text-center fw-bold">
+      </div>
+      <div class="col-sm-4 col-md-2">
+        <label class="form-label small fw-bold mb-1">แนวกระดาษ A4</label>
+        <select name="orientation" class="form-select form-select-sm">
+          <option value="portrait" {% if orientation == 'portrait' %}selected{% endif %}>แนวตั้ง (Portrait)</option>
+          <option value="landscape" {% if orientation == 'landscape' %}selected{% endif %}>แนวนอน (Landscape)</option>
+        </select>
+      </div>
+      <div class="col-sm-4 col-md-2">
+        <label class="form-label small fw-bold mb-1">เรียงรายชื่อตาม</label>
+        <select name="sort_by" class="form-select form-select-sm">
+          <option value="class_number" {% if sort_by == 'class_number' %}selected{% endif %}>ห้อง / เลขที่</option>
+          <option value="student_id" {% if sort_by == 'student_id' %}selected{% endif %}>เลขประจำตัว</option>
+          <option value="first_name" {% if sort_by == 'first_name' %}selected{% endif %}>ชื่อ (ก-ฮ)</option>
+          {% if mode == 'teacher' %}
+            <option value="missing_desc" {% if sort_by == 'missing_desc' %}selected{% endif %}>งานค้างมาก -> น้อย</option>
+          {% endif %}
+        </select>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small fw-bold mb-1">หัวข้อรายงาน</label>
+        <input type="text" name="title" value="{{ report_title }}" class="form-control form-control-sm">
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small fw-bold mb-1">ข้อความรอง (Subtitle)</label>
+        <input type="text" name="subtitle" value="{{ report_subtitle }}" class="form-control form-control-sm">
+      </div>
+    </div>
+
+    <div class="d-flex flex-wrap justify-content-end gap-2 mt-3 pt-2 border-top">
+      <button type="submit" name="action" value="preview" class="btn btn-primary btn-sm px-4 fw-bold">
+        <i class="bi bi-eye-fill me-1"></i>แสดงตัวอย่าง (Preview A4)
+      </button>
+      <button type="submit" name="action" value="download" class="btn btn-success btn-sm px-4 fw-bold">
+        <i class="bi bi-file-earmark-excel-fill me-1"></i>ดาวน์โหลด Excel (.xlsx)
+      </button>
+    </div>
+  </div>
+</form>
+
+{% if show_preview %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 no-print">
+  <div class="small fw-bold text-dark">
+    <i class="bi bi-file-earmark-text me-1 text-primary"></i>
+    ตัวอย่างก่อนดาวน์โหลด: พบ <b>{{ total_rows }}</b> คน · แบ่งเป็น <b>{{ pages|length }}</b> หน้า A4 (หน้าละ <b>{{ per_page }}</b> คน)
+  </div>
+  <div class="d-flex gap-2">
+    <button type="button" class="btn btn-outline-dark btn-sm" onclick="window.print()">
+      <i class="bi bi-printer me-1"></i>พิมพ์ตัวอย่าง A4
+    </button>
+    <button type="submit" form="customReportForm" name="action" value="download" class="btn btn-success btn-sm fw-bold">
+      <i class="bi bi-download me-1"></i>ดาวน์โหลดไฟล์ Excel (.xlsx)
+    </button>
+  </div>
+</div>
+
+{% for page in pages %}
+<div class="a4-preview-sheet {% if orientation == 'landscape' %}is-landscape{% endif %}">
+  <div class="text-center mb-2">
+    <div class="fw-bold fs-5">{{ report_title }}</div>
+    <div class="small text-muted">{{ report_subtitle }} (หน้า {{ page.page_no }} / {{ page.total_pages }})</div>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-bordered table-sm align-middle mb-1 small">
+      <thead class="table-primary">
+        <tr>
+          {% for col in columns_meta %}
+            <th class="text-center text-nowrap">{{ col.label }}</th>
+          {% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in page.rows %}
+        <tr>
+          {% for cell in row.cells %}
+            <td class="{% if cell.align == 'center' %}text-center{% endif %}">
+              {% if cell.is_photo %}
+                {% if cell.photo_url %}
+                  <img src="{{ cell.photo_url }}" alt="photo" class="preview-photo-thumb">
+                {% else %}
+                  <span class="text-muted">-</span>
+                {% endif %}
+              {% else %}
+                {{ cell.value }}
+              {% endif %}
+            </td>
+          {% endfor %}
+        </tr>
+        {% empty %}
+        <tr>
+          <td colspan="{{ columns_meta|length }}" class="text-center text-muted py-4">ไม่พบรายชื่อนักเรียนตามเงื่อนไขที่เลือก</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="text-end text-muted" style="font-size:.75rem;">หน้าที่ {{ page.page_no }} / {{ page.total_pages }}</div>
+</div>
+{% endfor %}
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+let selectedOrder = {{ selected_order_json|safe }};
+const LABEL_MAP = {
+  {% for f in catalog %}"{{ f.key|escapejs }}": "{{ f.label|escapejs }}"{% if not forloop.last %},{% endif %}{% endfor %}
+};
+let dragSrcIdx = null;
+
+function renderOrderList() {
+  const wrap = document.getElementById('selectedOrderList');
+  const hid = document.getElementById('orderedFieldsInput');
+  if (!wrap || !hid) return;
+  hid.value = selectedOrder.join(',');
+  wrap.innerHTML = '';
+  selectedOrder.forEach((key, idx) => {
+    const div = document.createElement('div');
+    div.className = 'order-pill';
+    div.draggable = true;
+    div.innerHTML = `
+      <span><b>${idx + 1}.</b> ${LABEL_MAP[key] || key}</span>
+      <span class="d-flex gap-1">
+        <button type="button" class="btn btn-light btn-sm py-0 px-1 border" onclick="moveOrderItem(${idx}, -1)" title="ขึ้น">▲</button>
+        <button type="button" class="btn btn-light btn-sm py-0 px-1 border" onclick="moveOrderItem(${idx}, 1)" title="ลง">▼</button>
+        <button type="button" class="btn btn-outline-danger btn-sm py-0 px-1" onclick="removeOrderItem('${key}')" title="นำออก">×</button>
+      </span>
+    `;
+    div.addEventListener('dragstart', () => { dragSrcIdx = idx; });
+    div.addEventListener('dragover', ev => ev.preventDefault());
+    div.addEventListener('drop', ev => {
+      ev.preventDefault();
+      if (dragSrcIdx === null || dragSrcIdx === idx) return;
+      const moved = selectedOrder.splice(dragSrcIdx, 1)[0];
+      selectedOrder.splice(idx, 0, moved);
+      dragSrcIdx = null;
+      renderOrderList();
+    });
+    wrap.appendChild(div);
+  });
+
+  document.querySelectorAll('.field-picker-chk').forEach(chk => {
+    chk.checked = selectedOrder.includes(chk.value);
+  });
+}
+
+function moveOrderItem(idx, delta) {
+  const next = idx + delta;
+  if (next < 0 || next >= selectedOrder.length) return;
+  const tmp = selectedOrder[idx];
+  selectedOrder[idx] = selectedOrder[next];
+  selectedOrder[next] = tmp;
+  renderOrderList();
+}
+
+function removeOrderItem(key) {
+  selectedOrder = selectedOrder.filter(k => k !== key);
+  renderOrderList();
+}
+
+function applyFieldPreset(csvKeys, perPageVal) {
+  selectedOrder = csvKeys.split(',').map(s => s.trim()).filter(Boolean);
+  const pp = document.getElementById('perPageInput');
+  if (pp && perPageVal) pp.value = perPageVal;
+  renderOrderList();
+}
+
+function applyMissingWorkPreset() {
+  const wf = document.getElementById('workFilterSelect');
+  if (wf) {
+    wf.value = 'missing_any';
+    toggleActivityDropdown();
+  }
+  applyFieldPreset('room_name,class_number,student_id,full_name,missing_count,missing_titles', 20);
+}
+
+function toggleActivityDropdown() {
+  const wf = document.getElementById('workFilterSelect');
+  const wrap = document.getElementById('activityFilterWrap');
+  if (wf && wrap) {
+    wrap.style.display = (wf.value === 'missing_activity') ? '' : 'none';
+  }
+}
+
+function toggleRoomsAll(checked) {
+  document.querySelectorAll('.room-chk').forEach(c => { c.checked = checked; });
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  document.querySelectorAll('.field-picker-chk').forEach(chk => {
+    chk.addEventListener('change', () => {
+      if (chk.checked) {
+        if (!selectedOrder.includes(chk.value)) selectedOrder.push(chk.value);
+      } else {
+        selectedOrder = selectedOrder.filter(k => k !== chk.value);
+      }
+      renderOrderList();
+    });
+  });
+  renderOrderList();
+});
+</script>
+{% endblock %}

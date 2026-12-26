@@ -1,0 +1,29 @@
+# Python / Django bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Local environment secrets
+.env
+.env.local
+
+# SQLite transient journal files
+*.sqlite3-shm
+*.sqlite3-wal
+*.sqlite3-journal
+
+# OS / IDE artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# EDUPRINT local offline fallback cache (contains student PII)
+eduprint_cache.json
+eduprint_cache.json.tmp

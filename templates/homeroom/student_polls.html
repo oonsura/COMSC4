@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}ลงคะแนนเสียง (ห้องของฉัน){% endblock %}
+{% block content %}
+<div class="mb-3">
+  <h3 class="mb-0"><i class="bi bi-check2-square me-2 text-primary"></i>ลงคะแนนเสียงในห้องประจำชั้น</h3>
+  {% if hr_cls %}<small class="text-muted">ห้องประจำชั้น: <strong>{{ hr_cls.name }} ({{ hr_cls.code }})</strong></small>{% endif %}
+</div>
+
+{% for row in polls_data %}
+<div class="card shadow-sm mb-3">
+  <div class="card-header bg-white d-flex justify-content-between align-items-center">
+    <div>
+      <span class="fw-bold fs-5">{{ row.poll.title }}</span>
+      {% if row.has_voted %}
+        <span class="badge bg-success ms-1">คุณลงคะแนนแล้ว</span>
+      {% else %}
+        <span class="badge bg-warning text-dark ms-1">รอคุณลงคะแนน</span>
+      {% endif %}
+    </div>
+    <span class="badge {% if row.poll.is_open %}bg-primary{% else %}bg-secondary{% endif %}">
+      {% if row.poll.is_open %}เปิดรับโหวต{% else %}ปิดแล้ว{% endif %} · รวม {{ row.voter_count }} คน
+    </span>
+  </div>
+  <div class="card-body">
+    {% if row.poll.description %}<p class="text-muted">{{ row.poll.description }}</p>{% endif %}
+    {% if row.poll.image %}
+      <div class="mb-3"><img src="{{ row.poll.image.url }}" alt="{{ row.poll.title }}" class="img-thumbnail" style="max-height:240px;"></div>
+    {% endif %}
+
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="poll_id" value="{{ row.poll.id }}">
+      <div class="row g-3 mb-3">
+        {% for opt in row.option_rows %}
+        <div class="col-md-6">
+          <label class="border rounded p-2 d-block h-100 {% if opt.is_mine %}border-primary bg-light{% endif %}" style="cursor:pointer;">
+            <div class="d-flex justify-content-between align-items-center mb-1">
+              <div class="form-check">
+                <input class="form-check-input"
+                       type="{% if row.poll.allow_multiple %}checkbox{% else %}radio{% endif %}"
+                       name="option_ids"
+                       value="{{ opt.option.id }}"
+                       {% if opt.is_mine %}checked{% endif %}
+                       {% if not row.poll.is_open %}disabled{% endif %}>
+                <span class="fw-semibold">{{ opt.option.text }}</span>
+              </div>
+              <span class="small text-muted">{{ opt.count }} ({{ opt.percent }}%)</span>
+            </div>
+            {% if opt.option.image %}
+              <div class="mb-2"><img src="{{ opt.option.image.url }}" alt="{{ opt.option.text }}" class="img-thumbnail" style="max-height:130px;"></div>
+            {% endif %}
+            <div class="progress" style="height:6px;"><div class="progress-bar" style="width:{{ opt.percent }}%;"></div></div>
+          </label>
+        </div>
+        {% endfor %}
+      </div>
+      {% if row.poll.is_open %}
+        <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-check2-circle me-1"></i>ส่งคะแนนเสียง</button>
+      {% endif %}
+    </form>
+  </div>
+</div>
+{% empty %}
+  <div class="alert alert-info">ยังไม่มีแบบลงคะแนนเสียงในห้อง</div>
+{% endfor %}
+{% endblock %}

@@ -1,0 +1,136 @@
+<div id="sectionFeedbackBox" class="alert d-none mb-3" role="alert"></div>
+
+{% if field_sections %}
+<ul class="nav nav-tabs mb-3 flex-wrap gap-1" id="hrProfileSectionTabs" role="tablist">
+  {% for sec in field_sections %}
+  <li class="nav-item" role="presentation">
+    <button class="nav-link fw-semibold {% if sec.index == active_tab_idx %}active{% endif %}"
+            id="hrProfileTabBtn_{{ sec.index }}"
+            data-bs-toggle="tab"
+            data-bs-target="#hrProfileSec_{{ sec.index }}"
+            type="button"
+            role="tab"
+            aria-selected="{% if sec.index == active_tab_idx %}true{% else %}false{% endif %}">
+      <span>หมวด {{ forloop.counter }}</span>
+      <span class="badge ms-1 {% if sec.is_section_valid %}bg-success{% else %}bg-warning text-dark{% endif %}" id="secTabBadge_{{ sec.index }}">
+        {% if sec.is_section_valid %}&#10003;{% else %}! {{ sec.missing_count }}{% endif %}
+      </span>
+    </button>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+
+<form method="post" id="hrProfileTabsForm">
+  {% csrf_token %}
+  {% if preview_mode %}
+    {% if target_student %}
+      <input type="hidden" name="action" value="save_student_profile">
+      <input type="hidden" name="student_id" value="{{ target_student.id }}">
+    {% else %}
+      <input type="hidden" name="action" value="test_submit">
+    {% endif %}
+  {% endif %}
+
+  <div class="tab-content" id="hrProfileSectionTabContent">
+    {% for sec in field_sections %}
+    <div class="tab-pane fade {% if sec.index == active_tab_idx %}show active{% endif %}"
+         id="hrProfileSec_{{ sec.index }}"
+         role="tabpanel"
+         data-section-index="{{ sec.index }}">
+      <div class="card shadow-sm mb-3">
+        <div class="card-header fw-bold d-flex flex-wrap justify-content-between align-items-center gap-2">
+          <span><i class="bi bi-folder2-open me-2 text-primary"></i>{{ sec.section_name }}</span>
+          <div class="d-flex align-items-center gap-2">
+            <span class="small text-muted sec-autosave-status" id="secAutosaveStatus_{{ sec.index }}">บันทึกอัตโนมัติรายหมวด</span>
+            <span class="badge bg-light text-dark border">{{ sec.rows|length }} ข้อ</span>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="row g-3">
+            {% for fr in sec.rows %}
+            <div class="{% if fr.field.field_type == 'textarea' or fr.field.field_type == 'checkbox' %}col-12{% else %}col-md-6{% endif %}" data-field-wrap="{{ fr.field.field_key }}">
+              <label class="form-label fw-semibold">
+                {{ fr.field.order_no }}. {{ fr.field.label }}
+                {% if fr.field.is_required %}<span class="text-danger">*</span>{% endif %}
+              </label>
+              {% if fr.field.field_type == 'textarea' %}
+                <textarea name="field_{{ fr.field.field_key }}" rows="2" class="form-control hr-sec-input" placeholder="{{ fr.field.placeholder }}" {% if fr.field.is_required %}required{% endif %}>{{ fr.value }}</textarea>
+              {% elif fr.field.field_type == 'select' %}
+                <select name="field_{{ fr.field.field_key }}" class="form-select hr-sec-input" {% if fr.field.is_required %}required{% endif %}>
+                  <option value="">-- เลือก --</option>
+                  {% for opt in fr.options %}
+                    <option value="{{ opt }}" {% if fr.value == opt %}selected{% endif %}>{{ opt }}</option>
+                  {% endfor %}
+                </select>
+              {% elif fr.field.field_type == 'checkbox' %}
+                <div class="border rounded p-2 bg-light hr-chk-box" data-chk-key="{{ fr.field.field_key }}">
+                  <div class="row g-2">
+                    {% for opt in fr.options %}
+                    <div class="col-md-6 col-lg-4">
+                      <div class="form-check">
+                        <input class="form-check-input hr-sec-input" type="checkbox"
+                               name="field_{{ fr.field.field_key }}"
+                               value="{{ opt }}"
+                               id="chk_tab_{{ sec.index }}_{{ fr.field.field_key }}_{{ forloop.counter }}"
+                               {% if opt in fr.selected_list %}checked{% endif %}>
+                        <label class="form-check-label small" for="chk_tab_{{ sec.index }}_{{ fr.field.field_key }}_{{ forloop.counter }}">{{ opt }}</label>
+                      </div>
+                    </div>
+                    {% endfor %}
+                  </div>
+                  <div class="form-text mt-1">ค่าที่บันทึกปัจจุบัน: <strong class="chk-current-val">{{ fr.value|default:"-" }}</strong></div>
+                </div>
+              {% elif fr.field.field_type == 'number' %}
+                <input type="number" name="field_{{ fr.field.field_key }}" value="{{ fr.value }}" class="form-control hr-sec-input" placeholder="{{ fr.field.placeholder }}" {% if fr.field.is_required %}required{% endif %}>
+              {% elif fr.field.field_type == 'date' %}
+                <input type="date" name="field_{{ fr.field.field_key }}" value="{{ fr.value }}" class="form-control hr-sec-input" {% if fr.field.is_required %}required{% endif %}>
+              {% else %}
+                <input type="text" name="field_{{ fr.field.field_key }}" value="{{ fr.value }}" class="form-control hr-sec-input" placeholder="{{ fr.field.placeholder }}" {% if fr.field.is_required %}required{% endif %}>
+              {% endif %}
+              <div class="invalid-feedback d-block" style="display:none !important;" data-feedback-for="{{ fr.field.field_key }}"></div>
+            </div>
+            {% endfor %}
+          </div>
+        </div>
+        <div class="card-footer bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+          <div>
+            {% if not forloop.first %}
+            <button type="button" class="btn btn-outline-secondary" onclick="goProfileTab({{ sec.index|add:'-1' }})">
+              &laquo; ย้อนกลับ
+            </button>
+            {% endif %}
+          </div>
+          <div class="d-flex flex-wrap gap-2 align-items-center">
+            <button type="button" class="btn btn-primary px-4 fw-semibold btn-profile-next" data-section-index="{{ sec.index }}" onclick="submitProfileNext({{ sec.index }})">
+              {% if forloop.last %}บันทึกและเสร็จสิ้น{% else %}NEXT &raquo;{% endif %}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+    {% empty %}
+      <div class="alert alert-warning">ยังไม่มีหัวข้อกรอกรายละเอียดส่วนตัวที่เปิดใช้งาน</div>
+    {% endfor %}
+  </div>
+
+  {% if field_sections %}
+  <div class="mt-2 d-flex flex-wrap justify-content-end gap-2">
+    {% if preview_mode %}
+      {% if target_student %}
+        <button type="submit" class="btn btn-outline-primary btn-sm" formnovalidate>
+          <i class="bi bi-save me-1"></i>บันทึกทั้งหมด (ทุกหมวด)
+        </button>
+      {% else %}
+        <button type="submit" class="btn btn-outline-primary btn-sm" formnovalidate>
+          <i class="bi bi-check2-square me-1"></i>บันทึกทดลองกรอกทั้งหมด
+        </button>
+      {% endif %}
+    {% else %}
+      <button type="submit" class="btn btn-outline-primary btn-sm" formnovalidate>
+        <i class="bi bi-save me-1"></i>บันทึกข้อมูลทั้งหมด (ทุกหมวด)
+      </button>
+    {% endif %}
+  </div>
+  {% endif %}
+</form>

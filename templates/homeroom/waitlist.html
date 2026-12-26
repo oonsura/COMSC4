@@ -1,0 +1,610 @@
+{% extends "base.html" %}
+{% block title %}ตารางว่าที่ (ห้องของฉัน){% endblock %}
+{% block extra_css %}
+<style>
+  .wl-summary-row { cursor: pointer; transition: background-color .15s ease; }
+  .wl-summary-row:hover { background-color: #f8fafc !important; }
+  .wl-summary-row.wl-open,
+  .wl-summary-row[aria-expanded="true"] {
+    background-color: #dbeafe !important;
+    border-left: 4px solid #2563eb;
+  }
+  .wl-detail-panel {
+    background-color: #eef6ff !important;
+    border-left: 4px solid #2563eb;
+    box-shadow: inset 0 2px 6px rgba(37, 99, 235, 0.08);
+  }
+  .wl-chevron { transition: transform .2s ease; display: inline-block; }
+  .wl-summary-row[aria-expanded="true"] .wl-chevron { transform: rotate(180deg); }
+</style>
+{% endblock %}
+{% block content %}
+{% include 'homeroom/_duty_section_tabs.html' %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <h3 class="mb-0"><i class="bi bi-exclamation-diamond me-2 text-warning"></i>ตารางว่าที่ (ห้องของฉัน)</h3>
+    {% if hr_cls %}<small class="text-muted">ห้อง: <strong>{{ hr_cls.name }} ({{ hr_cls.code }})</strong> · มอบหมายหน้าที่และเก็บประวัติเหตุผล</small>{% endif %}
+  </div>
+  <div class="d-flex flex-wrap gap-1 align-items-center">
+    <button type="button" class="btn btn-sm btn-outline-dark me-1" data-bs-toggle="modal" data-bs-target="#wlAuditModal">
+      <i class="bi bi-clock-history me-1"></i>ประวัติ ({{ waitlist_audit_logs|length }})
+    </button>
+    <span class="small text-muted me-1">เรียงลำดับ:</span>
+    <a href="?sort=custom{% if filter_q %}&q={{ filter_q|urlencode }}{% endif %}{% if filter_duty_id %}&duty_id={{ filter_duty_id|urlencode }}{% endif %}{% if filter_status %}&status_filter={{ filter_status|urlencode }}{% endif %}{% if filter_source_type %}&source_type={{ filter_source_type|urlencode }}{% endif %}{% if filter_min_pending %}&min_pending={{ filter_min_pending|urlencode }}{% endif %}" class="btn btn-sm {% if sort_by == 'custom' %}btn-primary{% else %}btn-outline-secondary{% endif %}">กำหนดเอง</a>
+    <a href="?sort=count_desc{% if filter_q %}&q={{ filter_q|urlencode }}{% endif %}{% if filter_duty_id %}&duty_id={{ filter_duty_id|urlencode }}{% endif %}{% if filter_status %}&status_filter={{ filter_status|urlencode }}{% endif %}{% if filter_source_type %}&source_type={{ filter_source_type|urlencode }}{% endif %}{% if filter_min_pending %}&min_pending={{ filter_min_pending|urlencode }}{% endif %}" class="btn btn-sm {% if sort_by == 'count_desc' %}btn-primary{% else %}btn-outline-secondary{% endif %}">เข้าว่าที่มาก&rarr;น้อย</a>
+    <a href="?sort=count_asc{% if filter_q %}&q={{ filter_q|urlencode }}{% endif %}{% if filter_duty_id %}&duty_id={{ filter_duty_id|urlencode }}{% endif %}{% if filter_status %}&status_filter={{ filter_status|urlencode }}{% endif %}{% if filter_source_type %}&source_type={{ filter_source_type|urlencode }}{% endif %}{% if filter_min_pending %}&min_pending={{ filter_min_pending|urlencode }}{% endif %}" class="btn btn-sm {% if sort_by == 'count_asc' %}btn-primary{% else %}btn-outline-secondary{% endif %}">น้อย&rarr;มาก</a>
+    <a href="?sort=class_number{% if filter_q %}&q={{ filter_q|urlencode }}{% endif %}{% if filter_duty_id %}&duty_id={{ filter_duty_id|urlencode }}{% endif %}{% if filter_status %}&status_filter={{ filter_status|urlencode }}{% endif %}{% if filter_source_type %}&source_type={{ filter_source_type|urlencode }}{% endif %}{% if filter_min_pending %}&min_pending={{ filter_min_pending|urlencode }}{% endif %}" class="btn btn-sm {% if sort_by == 'class_number' %}btn-primary{% else %}btn-outline-secondary{% endif %}">เลขที่</a>
+  </div>
+</div>
+
+{% if not hr_code %}
+<div class="alert alert-warning">ยังไม่ได้กำหนด ชั้น/ห้อง ประจำชั้น ใน <a href="{% url 'core:admin_oauth_settings' %}">ตั้งค่าระบบ</a></div>
+{% else %}
+
+<!-- แถบเครื่องมือลัด (ตำแหน่ง & ส่งเข้าว่าที่ / นำเข้าไฟล์) -->
+<div class="card shadow-sm mb-3">
+  <div class="card-body py-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <div class="d-flex flex-wrap gap-2 align-items-center">
+      <button type="button" class="btn btn-sm btn-outline-primary fw-bold" data-bs-toggle="collapse" data-bs-target="#wlPositionsCollapse" aria-expanded="false">
+        <i class="bi bi-award-fill me-1"></i>จัดการตำแหน่ง ({{ positions_summary|length }})
+      </button>
+      <button type="button" class="btn btn-sm btn-warning fw-bold text-dark" data-bs-toggle="collapse" data-bs-target="#wlAddCollapse" aria-expanded="{% if wl_import_draft %}true{% else %}false{% endif %}">
+        <i class="bi bi-person-plus-fill me-1"></i>ส่งนักเรียนเข้าว่าที่ / นำเข้าไฟล์
+      </button>
+      <a href="{% url 'core:homeroom_waitlist_template' %}" class="btn btn-outline-success btn-sm">
+        <i class="bi bi-file-earmark-arrow-down me-1"></i>Template (.xlsx)
+      </a>
+      <a href="{% url 'core:homeroom_waitlist_template' %}?fmt=csv" class="btn btn-outline-secondary btn-sm">CSV</a>
+    </div>
+    <a href="{% url 'core:homeroom_settings' %}" class="btn btn-sm btn-outline-secondary">
+      <i class="bi bi-sliders me-1"></i>ตั้งค่าหน้าที่
+    </a>
+  </div>
+</div>
+
+<!-- ตำแหน่งล่าสุดประจำห้อง & มอบหมายตำแหน่ง (พับ/เปิด) -->
+<div class="collapse mb-3" id="wlPositionsCollapse">
+<div class="card shadow-sm border-primary border-opacity-25">
+  <div class="card-header bg-primary bg-opacity-10 d-flex flex-wrap justify-content-between align-items-center gap-2 py-2">
+    <strong class="text-primary small"><i class="bi bi-award-fill me-1"></i>ตำแหน่งล่าสุดประจำห้อง</strong>
+    <a href="{% url 'core:homeroom_settings' %}" class="btn btn-sm btn-outline-primary py-0">ตั้งค่าหน้าที่</a>
+  </div>
+  <div class="card-body">
+    <div class="row g-2 mb-3">
+      {% for item in positions_summary %}
+      <div class="col-sm-6 col-md-4 col-lg-3">
+        <div class="border rounded p-2 h-100 bg-light">
+          <div class="d-flex justify-content-between align-items-start gap-1 mb-1">
+            <strong class="small">{{ item.duty.name }}</strong>
+            <span class="badge bg-info text-dark" style="font-size:.68rem;">ใช้ {{ item.duty.waitlist_cost }} ว่าที่</span>
+          </div>
+          <div class="d-flex flex-wrap gap-1">
+            {% for h in item.holders %}
+              <span class="badge bg-primary d-inline-flex align-items-center gap-1">
+                {{ h.student.class_number }}.{{ h.student.first_name }}
+                <form method="post" class="d-inline m-0">
+                  {% csrf_token %}
+                  <input type="hidden" name="action" value="remove_position_holder">
+                  <input type="hidden" name="holder_id" value="{{ h.id }}">
+                  <button type="submit" class="btn btn-link btn-sm p-0 text-white text-decoration-none lh-1" title="ถอดจากตำแหน่ง">&times;</button>
+                </form>
+              </span>
+            {% empty %}
+              <span class="text-muted small">ยังว่าง</span>
+            {% endfor %}
+          </div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+
+    <form method="post" class="row g-2 align-items-end border-top pt-2">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="assign_position">
+      <div class="col-md-3">
+        <label class="form-label small fw-semibold mb-1">นักเรียน</label>
+        <select name="student_id" class="form-select form-select-sm" required>
+          <option value="">-- เลือกนักเรียน --</option>
+          {% for r in rows %}
+            <option value="{{ r.student.id }}">{{ r.student.class_number }}. {{ r.student.get_full_name }} (ค้าง {{ r.pending_count }})</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small fw-semibold mb-1">ตำแหน่ง / หน้าที่</label>
+        <select name="duty_id" class="form-select form-select-sm" required>
+          <option value="">-- เลือกตำแหน่ง --</option>
+          {% for item in positions_summary %}
+            <option value="{{ item.duty.id }}">{{ item.duty.name }} (ใช้ {{ item.duty.waitlist_cost }} ว่าที่){% if item.holders %} [ปัจจุบัน: {% for h in item.holders %}{{ h.student.first_name }}{% if not forloop.last %}, {% endif %}{% endfor %}]{% endif %}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small fw-semibold mb-1">กรณีมีผู้รับแล้ว</label>
+        <select name="assign_mode" class="form-select form-select-sm">
+          <option value="replace">แทนที่ตำแหน่งเดิม</option>
+          <option value="add">เพิ่มในตำแหน่งนี้</option>
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small fw-semibold mb-1">หมายเหตุ</label>
+        <input type="text" name="note" class="form-control form-control-sm" placeholder="หมายเหตุ (ถ้ามี)">
+      </div>
+      <div class="col-md-2">
+        <button type="submit" class="btn btn-primary btn-sm w-100"><i class="bi bi-person-check me-1"></i>กำหนดตำแหน่ง</button>
+      </div>
+    </form>
+  </div>
+</div>
+</div>
+
+<!-- เพิ่มรายชื่อเข้าว่าที่โดยตรง / นำเข้าไฟล์ (พับ/เปิด) -->
+<div class="collapse {% if wl_import_draft %}show{% endif %} mb-3" id="wlAddCollapse">
+<div class="card shadow-sm">
+  <div class="card-header bg-white fw-bold d-flex flex-wrap justify-content-between align-items-center gap-2 py-2">
+    <span class="small"><i class="bi bi-person-plus me-1 text-warning"></i>ส่งนักเรียนเข้าว่าที่</span>
+    <div class="d-flex flex-wrap gap-1 align-items-center">
+      <a href="{% url 'core:homeroom_waitlist_template' %}" class="btn btn-outline-success btn-sm py-0 px-2">
+        <i class="bi bi-file-earmark-arrow-down me-1"></i>Template (.xlsx)
+      </a>
+      <a href="{% url 'core:homeroom_waitlist_template' %}?fmt=csv" class="btn btn-outline-secondary btn-sm py-0 px-2">CSV</a>
+    </div>
+  </div>
+  <div class="border-bottom bg-light px-3 py-2">
+    <div class="small text-muted mb-1">
+      นำเข้าจากไฟล์ — สลับลำดับคอลัมน์ได้ (<code>เลขประจำตัว</code> หรือ <code>เลขที่</code>, และ <code>เหตุผล</code>)
+    </div>
+    <form method="post" enctype="multipart/form-data" class="row g-2 align-items-end">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="import_waitlist_file">
+      <div class="col-md-5">
+        <label class="form-label small fw-semibold mb-1">ไฟล์ (.xlsx / .xlsm / .csv) *</label>
+        <input type="file" name="waitlist_file" accept=".xlsx,.xlsm,.csv" class="form-control form-control-sm" required>
+      </div>
+      <div class="col-md-5">
+        <label class="form-label small fw-semibold mb-1">เหตุผลสำรอง (กรณีไฟล์ไม่มีคอลัมน์เหตุผล)</label>
+        <input type="text" name="default_reason" class="form-control form-control-sm" placeholder="ปล่อยว่างได้หากระบุเหตุผลในไฟล์แล้ว">
+      </div>
+      <div class="col-md-2">
+        <button type="submit" class="btn btn-success btn-sm w-100 fw-semibold">
+          <i class="bi bi-cloud-upload me-1"></i>นำเข้าไฟล์
+        </button>
+      </div>
+    </form>
+  </div>
+  <div class="card-body">
+    <form method="post" id="addWaitlistDirectForm">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="add_waitlist_entry">
+      <input type="hidden" name="confirm_missing" id="wlConfirmMissing" value="0">
+      <div class="row g-3 mb-2">
+        <div class="col-md-6">
+          <label class="form-label small fw-semibold">เลือกจากรายชื่อนักเรียน</label>
+          <select name="student_ids" class="form-select" multiple size="5">
+            {% for st in students %}
+              <option value="{{ st.id }}">{{ st.class_number }}. {{ st.get_full_name }} ({{ st.student_id }})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label small fw-semibold">หรือระบุรหัสนักเรียน (คั่นด้วยเว้นวรรค / จุลภาค / บรรทัด)</label>
+          <textarea name="student_ids_text" id="wlStudentIdsText" rows="3" class="form-control mb-2" placeholder="51401 51402&#10;51403, 51404">{% if wl_import_draft %}{{ wl_import_draft.student_ids_text }}{% endif %}</textarea>
+          <label class="form-label small fw-semibold">เหตุผลที่เข้าว่าที่ *</label>
+          <input type="text" name="reason" id="wlDirectReason" class="form-control" required value="{% if wl_import_draft %}{{ wl_import_draft.reason }}{% endif %}" placeholder="เช่น ไม่ส่งงาน / มาสาย">
+        </div>
+      </div>
+
+      <div id="wlMissingIdsAlert" class="alert alert-warning py-2 small {% if not wl_import_draft %}d-none{% endif %}">
+        <div class="fw-bold mb-1"><i class="bi bi-exclamation-triangle-fill me-1"></i>ไม่พบเลขประจำตัวนักเรียนต่อไปนี้ในห้อง</div>
+        <div id="wlMissingIdsMsg" class="mb-2">
+          {% if wl_import_draft %}
+            ไม่พบ: <strong>{{ wl_import_draft.missing_tokens|join:", " }}</strong> (พบ {{ wl_import_draft.matched_count }} คน)
+          {% endif %}
+        </div>
+        <div class="d-flex gap-2">
+          <button type="button" class="btn btn-sm btn-warning fw-semibold" onclick="confirmImportWithMissing()">ยืนยันนำเข้าเฉพาะรหัสที่พบ</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" onclick="dismissMissingAlert()">กลับไปแก้ไขรหัส</button>
+        </div>
+      </div>
+
+      <button type="submit" class="btn-waitlist-star px-3" title="บันทึกเข้าว่าที่"><span>✪</span><span class="wl-star-label">บันทึกเข้าว่าที่</span></button>
+    </form>
+  </div>
+</div>
+</div>
+
+<!-- ตารางนักเรียนทั้งหมด + จัดลำดับ + ตัวกรองหลายเงื่อนไข -->
+<div class="card shadow-sm mb-3">
+  <div class="card-body py-2">
+    <form method="get" class="row g-2 align-items-end">
+      <input type="hidden" name="sort" value="{{ sort_by }}">
+      <div class="col-md-3">
+        <label class="form-label small fw-semibold mb-1">ค้นหา (ชื่อ / ชื่อเล่น / เลขที่ / รหัส / เหตุผล)</label>
+        <input type="text" name="q" value="{{ filter_q }}" class="form-control form-control-sm" placeholder="พิมพ์คำค้น...">
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small fw-semibold mb-1">หน้าที่ / ตำแหน่ง</label>
+        <select name="duty_id" class="form-select form-select-sm">
+          <option value="">-- ทุกหน้าที่ --</option>
+          <option value="active_any" {% if filter_duty_id == 'active_any' %}selected{% endif %}>มีตำแหน่งล่าสุด</option>
+          <option value="no_position" {% if filter_duty_id == 'no_position' %}selected{% endif %}>ยังไม่มีตำแหน่งล่าสุด</option>
+          <option value="past_any" {% if filter_duty_id == 'past_any' %}selected{% endif %}>เคยทำหน้าที่ไปแล้ว</option>
+          {% for d in duties %}
+            <option value="{{ d.id }}" {% if filter_duty_id == d.id|stringformat:'s' %}selected{% endif %}>{{ d.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small fw-semibold mb-1">สถานะว่าที่</label>
+        <select name="status_filter" class="form-select form-select-sm">
+          <option value="">-- ทุกสถานะ --</option>
+          <option value="has_pending" {% if filter_status == 'has_pending' %}selected{% endif %}>มีว่าที่ค้าง (&gt; 0)</option>
+          <option value="no_pending" {% if filter_status == 'no_pending' %}selected{% endif %}>ไม่มีว่าที่ค้าง (0)</option>
+          <option value="has_history" {% if filter_status == 'has_history' %}selected{% endif %}>เคยเข้าว่าที่</option>
+          <option value="never" {% if filter_status == 'never' %}selected{% endif %}>ไม่เคยเข้าว่าที่</option>
+          <option value="locked_replaced" {% if filter_status == 'locked_replaced' %}selected{% endif %}>ทำหน้าที่ไปแล้ว/ถูกแทนที่</option>
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small fw-semibold mb-1">แหล่งที่มา</label>
+        <select name="source_type" class="form-select form-select-sm">
+          <option value="">-- ทุกแหล่งที่มา --</option>
+          {% for s_val, s_lbl in source_choices %}
+            <option value="{{ s_val }}" {% if filter_source_type == s_val %}selected{% endif %}>{{ s_lbl }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-1">
+        <label class="form-label small fw-semibold mb-1">ค้างขั้นต่ำ</label>
+        <select name="min_pending" class="form-select form-select-sm">
+          <option value="">ทั้งหมด</option>
+          <option value="1" {% if filter_min_pending == '1' %}selected{% endif %}>1+</option>
+          <option value="2" {% if filter_min_pending == '2' %}selected{% endif %}>2+</option>
+          <option value="3" {% if filter_min_pending == '3' %}selected{% endif %}>3+</option>
+        </select>
+      </div>
+      <div class="col-md-2 d-flex gap-1">
+        <button type="submit" class="btn btn-primary btn-sm flex-fill"><i class="bi bi-funnel me-1"></i>กรองข้อมูล</button>
+        {% if has_active_filters %}
+          <a href="?sort={{ sort_by }}" class="btn btn-outline-secondary btn-sm">ล้าง</a>
+        {% endif %}
+      </div>
+    </form>
+  </div>
+</div>
+
+<form method="post" id="waitlistOrderForm">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="save_waitlist_orders">
+</form>
+
+<div class="card shadow-sm">
+  <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <div class="d-flex align-items-center gap-2">
+      <strong>รายชื่อนักเรียนทั้งหมด (คลิกที่แถวเพื่อดูรายละเอียดและจัดการว่าที่)</strong>
+      <span class="badge bg-info text-dark">แสดง {{ filtered_count }} / {{ total_students_count }} คน</span>
+    </div>
+    <button type="submit" form="waitlistOrderForm" class="btn btn-sm btn-outline-primary"><i class="bi bi-sort-numeric-down me-1"></i>บันทึกลำดับที่กำหนดเอง</button>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead class="table-light">
+        <tr>
+          <th style="width:85px;">ลำดับ</th>
+          <th style="width:65px;">เลขที่</th>
+          <th style="width:115px;">เลขประจำตัว</th>
+          <th>ชื่อ - นามสกุล (ชื่อเล่น)</th>
+          <th class="text-center" style="width:155px;">จำนวนว่าที่</th>
+          <th style="width:42px;"></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        <tr class="wl-summary-row {% if open_student_id == row.student.id %}wl-open{% endif %}"
+            id="wlRow_{{ row.student.id }}"
+            data-bs-toggle="collapse"
+            data-bs-target="#wlDetail_{{ row.student.id }}"
+            aria-expanded="{% if open_student_id == row.student.id %}true{% else %}false{% endif %}"
+            aria-controls="wlDetail_{{ row.student.id }}">
+          <td onclick="event.stopPropagation()">
+            <input type="number" form="waitlistOrderForm" name="order_{{ row.student.id }}" value="{{ row.waitlist_order }}" min="0" class="form-control form-control-sm">
+          </td>
+          <td class="fw-semibold">{{ row.student.class_number }}</td>
+          <td><code>{{ row.student.student_id }}</code></td>
+          <td>
+            <span class="fw-semibold">{{ row.student.get_full_name }}</span>
+            {% if row.nickname %}<span class="text-muted">({{ row.nickname }})</span>{% endif %}
+          </td>
+          <td class="text-center text-nowrap">
+            <span class="badge {% if row.pending_count %}bg-warning text-dark{% else %}bg-secondary{% endif %}">
+              ({{ row.pending_count }} ว่าที่)
+            </span>
+            {% if row.total_count %}
+              <small class="text-muted ms-1">รวม {{ row.total_count }}</small>
+            {% endif %}
+          </td>
+          <td class="text-center text-muted">
+            <i class="bi bi-chevron-down wl-chevron"></i>
+          </td>
+        </tr>
+        <tr>
+          <td colspan="6" class="p-0 border-0">
+            <div class="collapse {% if open_student_id == row.student.id %}show{% endif %}" id="wlDetail_{{ row.student.id }}">
+              <div class="p-3 wl-detail-panel border-bottom">
+                <!-- ตำแหน่งล่าสุดของนักเรียน + ตำแหน่งที่ผ่านมา -->
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2 pb-2 border-bottom">
+                  <div class="d-flex flex-wrap align-items-center gap-1">
+                    <span class="small fw-semibold me-1"><i class="bi bi-award text-primary me-1"></i>ตำแหน่งล่าสุด:</span>
+                    {% for ph in row.active_positions %}
+                      <span class="badge bg-primary d-inline-flex align-items-center gap-1">
+                        {{ ph.duty.name }}
+                        <form method="post" class="d-inline m-0">
+                          {% csrf_token %}
+                          <input type="hidden" name="action" value="remove_position_holder">
+                          <input type="hidden" name="holder_id" value="{{ ph.id }}">
+                          <button type="submit" class="btn btn-link btn-sm p-0 text-white text-decoration-none lh-1" title="ถอดจากตำแหน่งล่าสุด">&times;</button>
+                        </form>
+                      </span>
+                    {% empty %}
+                      <span class="text-muted small">ยังไม่มีตำแหน่ง</span>
+                    {% endfor %}
+                    {% if row.past_positions %}
+                      <span class="text-muted small ms-2">(เคยเป็นแล้ว: {% for ph in row.past_positions %}{{ ph.duty.name }}{% if not forloop.last %}, {% endif %}{% endfor %})</span>
+                    {% endif %}
+                  </div>
+                  <span class="small text-muted">ค้าง {{ row.pending_count }} · มอบหมายแล้ว {{ row.resolved_count }} · ทั้งหมด {{ row.total_count }}</span>
+                </div>
+
+                <!-- มอบหมายตำแหน่งด่วน -->
+                {% if duties %}
+                <form method="post" class="row g-1 align-items-center mb-3 pb-2 border-bottom">
+                  {% csrf_token %}
+                  <input type="hidden" name="action" value="assign_position">
+                  <input type="hidden" name="student_id" value="{{ row.student.id }}">
+                  <div class="col-md-4">
+                    <select name="duty_id" class="form-select form-select-sm" required>
+                      <option value="">+ มอบหมายตำแหน่งด่วน...</option>
+                      {% for d in duties %}
+                        <option value="{{ d.id }}">{{ d.name }} (ใช้ {{ d.waitlist_cost }} ว่าที่)</option>
+                      {% endfor %}
+                    </select>
+                  </div>
+                  <div class="col-md-3">
+                    <select name="assign_mode" class="form-select form-select-sm">
+                      <option value="replace">แทนที่ตำแหน่งเดิม</option>
+                      <option value="add">เพิ่มในตำแหน่งนี้</option>
+                    </select>
+                  </div>
+                  <div class="col-md-3">
+                    <input type="text" name="note" class="form-control form-control-sm" placeholder="หมายเหตุตำแหน่ง">
+                  </div>
+                  <div class="col-md-2">
+                    <button type="submit" class="btn btn-sm btn-outline-primary w-100">ตั้งตำแหน่ง</button>
+                  </div>
+                </form>
+                {% endif %}
+
+                <!-- รายการว่าที่ของนักเรียน -->
+                {% for e in row.entries %}
+                <div class="border rounded p-2 mb-2 bg-white {% if e.is_locked_replaced %}border-secondary border-opacity-50{% elif e.is_resolved %}border-success{% else %}border-warning{% endif %}">
+                  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
+                    <div>
+                      {% if not e.is_resolved %}
+                        <span class="badge bg-warning text-dark">รอรับหน้าที่</span>
+                      {% elif e.is_locked_replaced %}
+                        <span class="badge bg-secondary">ทำหน้าที่ไปแล้ว (ถูกแทนที่/พ้นตำแหน่งแล้ว)</span>
+                      {% else %}
+                        <span class="badge bg-success">มอบหมายหน้าที่แล้ว</span>
+                      {% endif %}
+                      <strong class="ms-1">{{ e.reason }}</strong>
+                      <small class="text-muted ms-1">({{ e.get_source_type_display }} · {{ e.created_at|date:"d/m/Y H:i" }})</small>
+                    </div>
+                    <form method="post" class="d-inline" onsubmit="return confirm('ยืนยันลบรายการนี้?')">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="delete_waitlist_entry">
+                      <input type="hidden" name="entry_id" value="{{ e.id }}">
+                      <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2" title="ลบ" aria-label="ลบ"><i class="bi bi-trash-fill"></i></button>
+                    </form>
+                  </div>
+
+                  {% if not e.is_resolved %}
+                  <!-- สถานะ 1: ยังไม่มอบหมาย -> กดมอบหมายได้ -->
+                  <form method="post" class="row g-1 align-items-center mt-1">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="assign_waitlist_duty">
+                    <input type="hidden" name="entry_id" value="{{ e.id }}">
+                    <div class="col-md-4">
+                      <select name="duty_id" class="form-select form-select-sm" required>
+                        <option value="">-- เลือกหน้าที่ในว่าที่ --</option>
+                        {% for d in duties %}
+                          <option value="{{ d.id }}">{{ d.name }} (ใช้ {{ d.waitlist_cost }} ว่าที่)</option>
+                        {% endfor %}
+                      </select>
+                    </div>
+                    <div class="col-md-3">
+                      <select name="assign_mode" class="form-select form-select-sm">
+                        <option value="replace">แทนที่ตำแหน่งเดิม</option>
+                        <option value="add">เพิ่มในตำแหน่งนี้</option>
+                      </select>
+                    </div>
+                    <div class="col-md-3">
+                      <input type="text" name="assigned_duty_note" value="{{ e.assigned_duty_note }}" class="form-control form-control-sm" placeholder="หมายเหตุเพิ่มเติม">
+                    </div>
+                    <div class="col-md-2">
+                      <button type="submit" class="btn btn-sm btn-primary w-100">มอบหมาย</button>
+                    </div>
+                  </form>
+
+                  {% elif e.can_edit_assignment %}
+                  <!-- สถานะ 2: มอบหมายแล้วและยังอยู่ในตำแหน่งล่าสุด -> เปลี่ยนเป็นปุ่มแก้ไข (ห้ามกดมอบหมายซ้ำ) -->
+                  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-1">
+                    <div class="small">
+                      <span class="text-muted">หน้าที่ที่มอบหมาย:</span>
+                      <strong class="text-primary">{{ e.assigned_duty.name|default:"-" }}</strong>
+                      {% if e.assigned_duty_note %}
+                        <span class="text-muted ms-1">({{ e.assigned_duty_note }})</span>
+                      {% endif %}
+                      {% if e.assigned_at %}
+                        <small class="text-muted ms-1">· {{ e.assigned_at|date:"d/m/Y H:i" }}</small>
+                      {% endif %}
+                    </div>
+                    <button type="button"
+                            class="btn btn-sm btn-outline-primary py-0 px-2"
+                            data-bs-toggle="collapse"
+                            data-bs-target="#editEntryForm_{{ e.id }}"
+                            aria-expanded="false"
+                            title="แก้ไข"
+                            aria-label="แก้ไข">
+                      <i class="bi bi-pencil-fill"></i>
+                    </button>
+                  </div>
+                  <div class="collapse mt-2" id="editEntryForm_{{ e.id }}">
+                    <form method="post" class="row g-1 align-items-center border-top pt-2">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="edit_waitlist_duty">
+                      <input type="hidden" name="entry_id" value="{{ e.id }}">
+                      <div class="col-md-4">
+                        <select name="duty_id" class="form-select form-select-sm" required>
+                          <option value="">-- เลือกหน้าที่ในว่าที่ --</option>
+                          {% for d in duties %}
+                            <option value="{{ d.id }}" {% if e.assigned_duty_id == d.id %}selected{% endif %}>{{ d.name }} (ใช้ {{ d.waitlist_cost }} ว่าที่)</option>
+                          {% endfor %}
+                        </select>
+                      </div>
+                      <div class="col-md-3">
+                        <select name="assign_mode" class="form-select form-select-sm">
+                          <option value="replace">แทนที่ตำแหน่งเดิม</option>
+                          <option value="add">เพิ่มในตำแหน่งนี้</option>
+                        </select>
+                      </div>
+                      <div class="col-md-3">
+                        <input type="text" name="assigned_duty_note" value="{{ e.assigned_duty_note }}" class="form-control form-control-sm" placeholder="หมายเหตุเพิ่มเติม">
+                      </div>
+                      <div class="col-md-2 d-flex gap-1">
+                        <button type="submit" class="btn btn-sm btn-success flex-fill">บันทึก</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="collapse" data-bs-target="#editEntryForm_{{ e.id }}">ยกเลิก</button>
+                      </div>
+                    </form>
+                  </div>
+
+                  {% else %}
+                  <!-- สถานะ 3: ถูกแทนที่/พ้นตำแหน่งไปแล้ว -> นำปุ่มแก้ไขออกและล็อก -->
+                  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-1 small">
+                    <div>
+                      <span class="text-muted">เคยได้รับหน้าที่:</span>
+                      <strong>{{ e.assigned_duty.name|default:"-" }}</strong>
+                      {% if e.assigned_duty_note %}
+                        <span class="text-muted ms-1">({{ e.assigned_duty_note }})</span>
+                      {% endif %}
+                    </div>
+                    <span class="text-muted fst-italic">นักเรียนคนนี้ได้ทำหน้าที่ไปแล้ว หากจะกลับมาทำงานอีกต้องใช้จำนวนว่าที่ใหม่</span>
+                  </div>
+                  {% endif %}
+                </div>
+                {% empty %}
+                  <span class="text-muted small">ยังไม่มีประวัติเข้าว่าที่</span>
+                {% endfor %}
+              </div>
+            </div>
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" class="text-center text-muted py-4">ไม่พบรายชื่อนักเรียนที่ตรงกับเงื่อนไขตัวกรอง</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+<!-- Modal ประวัติการแก้ไขตารางว่าที่ -->
+<div class="modal fade" id="wlAuditModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="bi bi-clock-history me-2"></i>ประวัติการแก้ไขตารางว่าที่ &amp; ตำแหน่ง</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body p-0">
+        <table class="table table-sm table-bordered mb-0">
+          <thead class="table-light text-center">
+            <tr><th style="width:135px;">วัน-เวลา</th><th>สรุปรายการ</th><th>รายละเอียด</th><th style="width:130px;">ผู้ดำเนินการ</th></tr>
+          </thead>
+          <tbody>
+            {% for lg in waitlist_audit_logs %}
+            <tr>
+              <td class="text-center small">{{ lg.created_at|date:"d/m/Y H:i" }}</td>
+              <td class="small fw-semibold">{{ lg.summary }}</td>
+              <td class="small text-muted">{{ lg.detail|default:"-" }}</td>
+              <td class="small">{% if lg.actor %}{{ lg.actor.get_full_name }}{% else %}ระบบ{% endif %}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="4" class="text-center text-muted py-3">ยังไม่มีประวัติการแก้ไข</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block extra_js %}
+<script>
+document.querySelectorAll('[id^="wlDetail_"]').forEach(col => {
+  const sid = col.id.replace('wlDetail_', '');
+  const row = document.getElementById('wlRow_' + sid);
+  if (!row) return;
+  col.addEventListener('show.bs.collapse', () => row.classList.add('wl-open'));
+  col.addEventListener('hide.bs.collapse', () => row.classList.remove('wl-open'));
+});
+
+function confirmImportWithMissing() {
+  const cf = document.getElementById('wlConfirmMissing');
+  const frm = document.getElementById('addWaitlistDirectForm');
+  if (cf && frm) {
+    cf.value = '1';
+    frm.dataset.skipPrecheck = '1';
+    frm.submit();
+  }
+}
+
+function dismissMissingAlert() {
+  document.getElementById('wlMissingIdsAlert')?.classList.add('d-none');
+  const cf = document.getElementById('wlConfirmMissing');
+  if (cf) cf.value = '0';
+  document.getElementById('wlStudentIdsText')?.focus();
+}
+
+document.getElementById('addWaitlistDirectForm')?.addEventListener('submit', function(e) {
+  const frm = this;
+  if (frm.dataset.skipPrecheck === '1') return;
+  const raw = (document.getElementById('wlStudentIdsText')?.value || '').trim();
+  if (!raw) return;
+  e.preventDefault();
+  const csrf = frm.querySelector('input[name="csrfmiddlewaretoken"]')?.value || '';
+  const fd = new FormData();
+  fd.append('csrfmiddlewaretoken', csrf);
+  fd.append('action', 'validate_waitlist_student_ids');
+  fd.append('student_ids_text', raw);
+  fetch(window.location.pathname, { method: 'POST', body: fd })
+    .then(r => r.json())
+    .then(data => {
+      if (data.ok && data.missing && data.missing.length > 0) {
+        const alertEl = document.getElementById('wlMissingIdsAlert');
+        const msgEl = document.getElementById('wlMissingIdsMsg');
+        if (msgEl) {
+          msgEl.innerHTML = `ไม่พบเลขประจำตัว/เลขที่: <strong>${data.missing.join(', ')}</strong> (พบตรงกัน ${data.matched.length} คน)`;
+        }
+        alertEl?.classList.remove('d-none');
+        return;
+      }
+      frm.dataset.skipPrecheck = '1';
+      frm.submit();
+    })
+    .catch(() => {
+      frm.dataset.skipPrecheck = '1';
+      frm.submit();
+    });
+});
+</script>
+{% endblock %}

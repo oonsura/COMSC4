@@ -1,0 +1,523 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}สรุปผลการกรอกข้อมูลส่วนตัว (ห้องของฉัน){% endblock %}
+{% block extra_css %}
+<style>
+  .ps-chart-wrap {
+    position: relative;
+    height: 280px;
+    width: 100%;
+  }
+  .ps-chart-wrap.is-wide {
+    height: 310px;
+  }
+  .ps-cat-btn.active {
+    font-weight: 700;
+  }
+  @media print {
+    .sidebar, .top-bar, .no-print { display: none !important; }
+    .main-content { margin-left: 0 !important; padding: 0 !important; width: 100% !important; }
+    .ps-chart-card { break-inside: avoid; box-shadow: none !important; border: 1px solid #cbd5e1 !important; }
+  }
+</style>
+{% endblock %}
+{% block content %}
+{% include 'homeroom/_summary_section_tabs.html' %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 no-print">
+  <div>
+    <h3 class="mb-0"><i class="bi bi-pie-chart-fill me-2 text-primary"></i>สรุปผลการกรอกข้อมูลส่วนตัว</h3>
+    {% if hr_cls %}
+      <small class="text-muted">ห้อง: <strong>{{ hr_cls.name }} ({{ hr_cls.code }})</strong> · ปีการศึกษา {{ cur_yr }} · แสดงผลกราฟวงกลม กราฟเส้น และสถิติพร้อม Copy ใช้งาน</small>
+    {% endif %}
+  </div>
+  <div class="d-flex flex-wrap gap-1 align-items-center">
+    {% if incomplete_count > 0 %}
+    <form method="post" class="d-inline">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="push_profile_incomplete_waitlist">
+      <button type="submit" class="btn-waitlist-star" title="ส่งนักเรียนที่กรอกข้อมูลไม่ครบเข้าว่าที่">
+        <span>✪</span><span class="wl-star-label">ค้างกรอก ({{ incomplete_count }})</span>
+      </button>
+    </form>
+    {% endif %}
+    <textarea id="psCombinedText" class="d-none">{{ combined_copy_text }}</textarea>
+    <textarea id="psCombinedTsv" class="d-none">{{ combined_copy_tsv }}</textarea>
+    <button type="button" class="btn btn-success btn-sm" onclick="copyPsText('psCombinedText', this)">
+      <i class="bi bi-clipboard-check me-1"></i>คัดลอกสรุปทั้งหมด (LINE/Word)
+    </button>
+    <button type="button" class="btn btn-outline-success btn-sm" onclick="copyPsText('psCombinedTsv', this)">
+      <i class="bi bi-table me-1"></i>คัดลอกตาราง (Excel/Sheets)
+    </button>
+    <a href="?export=xlsx" class="btn btn-primary btn-sm">
+      <i class="bi bi-file-earmark-excel-fill me-1"></i>ส่งออก Excel
+    </a>
+    <button type="button" class="btn btn-outline-dark btn-sm" onclick="window.print()">
+      <i class="bi bi-printer me-1"></i>พิมพ์
+    </button>
+    <a href="{% url 'core:homeroom_dashboard' %}" class="btn btn-outline-secondary btn-sm">
+      <i class="bi bi-arrow-left me-1"></i>กลับแดชบอร์ด
+    </a>
+  </div>
+</div>
+
+{% if not hr_code %}
+<div class="alert alert-warning">ยังไม่ได้กำหนด ชั้น/ห้อง ประจำชั้น ใน <a href="{% url 'core:admin_oauth_settings' %}">ตั้งค่าระบบ</a></div>
+{% else %}
+
+<!-- KPI Cards -->
+<div class="row g-3 mb-3">
+  <div class="col-6 col-md-3">
+    <div class="card shadow-sm border-0 border-start border-4 border-primary h-100">
+      <div class="card-body py-2">
+        <div class="small text-muted">นักเรียนทั้งหมด</div>
+        <div class="fs-3 fw-bold text-primary">{{ total_students }} <small class="fs-6 fw-normal text-muted">คน</small></div>
+        <div class="small text-muted">ครบ {{ completed_count }} · ค้าง {{ incomplete_count }}</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="card shadow-sm border-0 border-start border-4 border-success h-100">
+      <div class="card-body py-2">
+        <div class="small text-muted">อัตราความครบถ้วน</div>
+        <div class="fs-3 fw-bold text-success">{{ completion_pct|floatformat:1 }}%</div>
+        <div class="small text-muted">กรอกข้อมูลครบถ้วน</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="card shadow-sm border-0 border-start border-4 border-info h-100">
+      <div class="card-body py-2">
+        <div class="small text-muted">เกรดเฉลี่ย ม.ต้น (GPAX)</div>
+        <div class="fs-3 fw-bold text-info-emphasis">{{ gpax_stats.avg_fmt }}</div>
+        <div class="small text-muted">ช่วง {{ gpax_stats.min_fmt }} - {{ gpax_stats.max_fmt }} ({{ gpax_stats.count }} คน)</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="card shadow-sm border-0 border-start border-4 border-warning h-100">
+      <div class="card-body py-2">
+        <div class="small text-muted">ส่วนสูง / น้ำหนักเฉลี่ย</div>
+        <div class="fs-5 fw-bold text-warning-emphasis mt-1">{{ height_stats.avg_fmt }} ซม. / {{ weight_stats.avg_fmt }} กก.</div>
+        <div class="small text-muted">บันทึกส่วนสูง {{ height_stats.count }} คน</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- บทวิเคราะห์และแปลผลข้อมูลที่เป็นประโยชน์ -->
+{% if insights %}
+<div class="card shadow-sm mb-3 border-primary border-opacity-25">
+  <div class="card-header bg-primary bg-opacity-10 d-flex flex-wrap justify-content-between align-items-center gap-2 py-2">
+    <strong class="text-primary"><i class="bi bi-lightbulb-fill me-1"></i>บทวิเคราะห์และแปลผลข้อมูลสำหรับครูที่ปรึกษา</strong>
+    <div class="no-print">
+      <textarea id="psInsightsCopyText" class="d-none">{{ insights.copy_text }}</textarea>
+      <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" onclick="copyPsText('psInsightsCopyText', this)">
+        <i class="bi bi-clipboard me-1"></i>คัดลอกบทวิเคราะห์ทั้งหมด
+      </button>
+    </div>
+  </div>
+  <div class="card-body py-2">
+    <div class="row g-2 mb-2 small">
+      <div class="col-md-6 col-lg-3">
+        <div class="border rounded p-2 h-100 bg-light">
+          <div class="fw-bold text-danger mb-1"><i class="bi bi-heart-pulse me-1"></i>สุขภาพ &amp; ดัชนีมวลกาย (BMI)</div>
+          <div>BMI เฉลี่ย: <strong>{{ insights.bmi_avg_fmt }}</strong> ({{ insights.bmi_count }} คน)</div>
+          {% for b in insights.bmi_summary %}
+            <div class="text-muted">- {{ b.label }}: <strong>{{ b.count }}</strong> คน</div>
+          {% endfor %}
+          <div class="mt-1">โรคประจำตัว: <strong class="text-danger">{{ insights.health_alerts|length }}</strong> คน · แพ้อาหาร: <strong class="text-warning-emphasis">{{ insights.allergy_alerts|length }}</strong> คน</div>
+          {% if insights.health_alerts %}
+            <div class="text-muted" style="font-size:.74rem;">{{ insights.health_alerts|slice:":3"|join:", " }}</div>
+          {% endif %}
+        </div>
+      </div>
+      <div class="col-md-6 col-lg-3">
+        <div class="border rounded p-2 h-100 bg-light">
+          <div class="fw-bold text-primary mb-1"><i class="bi bi-mortarboard me-1"></i>วิชาการ &amp; แผนการเรียนต่อ</div>
+          <div>GPAX เฉลี่ย <strong>{{ gpax_stats.avg_fmt }}</strong> · มัธยฐาน <strong>{{ insights.gpax_median_fmt }}</strong> · SD <strong>{{ insights.gpax_sd_fmt }}</strong></div>
+          <div>กลุ่มเรียนเด่น (&ge;3.50): <strong class="text-success">{{ insights.gpax_high|length }}</strong> คน</div>
+          <div>ควรเสริมพื้นฐาน (&lt;3.00): <strong class="text-danger">{{ insights.gpax_support|length }}</strong> คน</div>
+          <div class="text-muted mt-1" style="font-size:.75rem;">แผนยอดนิยม: {{ insights.top_plans_text }}</div>
+        </div>
+      </div>
+      <div class="col-md-6 col-lg-3">
+        <div class="border rounded p-2 h-100 bg-light">
+          <div class="fw-bold text-warning-emphasis mb-1"><i class="bi bi-house-heart me-1"></i>สวัสดิการ ครอบครัว &amp; รด.</div>
+          <div>แจ้งขอทุนการศึกษา: <strong>{{ insights.scholarship_alerts|length }}</strong> คน</div>
+          <div>บริบทครอบครัวควรติดตาม: <strong>{{ insights.family_care_alerts|length }}</strong> คน</div>
+          <div>เรียน รด.: <strong>{{ insights.rotc_students|length }}</strong> คน · เด็กใหม่: <strong>{{ insights.new_students|length }}</strong> คน</div>
+          {% if insights.rotc_students %}
+            <div class="text-muted mt-1" style="font-size:.74rem;">รด.: {{ insights.rotc_students|slice:":4"|join:", " }}</div>
+          {% endif %}
+        </div>
+      </div>
+      <div class="col-md-6 col-lg-3">
+        <div class="border rounded p-2 h-100 bg-light">
+          <div class="fw-bold text-success mb-1"><i class="bi bi-stars me-1"></i>ศักยภาพ &amp; ผู้นำห้อง</div>
+          <div>สนใจตำแหน่งผู้นำห้อง: <strong>{{ insights.leader_students|length }}</strong> คน</div>
+          {% for tp in insights.talent_pools %}
+            <div class="text-muted" style="font-size:.76rem;">- {{ tp.name }}: <strong>{{ tp.count }}</strong> คน</div>
+          {% empty %}
+            <div class="text-muted">ยังไม่มีข้อมูลความสามารถพิเศษ</div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+    <div class="alert alert-light border py-2 px-3 mb-0 small">
+      <strong class="text-primary"><i class="bi bi-check2-circle me-1"></i>ข้อเสนอแนะเชิงปฏิบัติสำหรับครูที่ปรึกษา:</strong>
+      <ul class="mb-0 ps-3 mt-1">
+        {% for rec in insights.recommendations %}
+          <li>{{ rec }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<!-- Category Filter Bar -->
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 no-print" id="psCategoryFilterBar">
+  <div class="d-flex flex-wrap gap-1">
+    <button type="button" class="btn btn-sm btn-primary ps-cat-btn active" data-cat="all">ทั้งหมด ({{ chart_cards|length }})</button>
+    <button type="button" class="btn btn-sm btn-outline-primary ps-cat-btn" data-cat="overview">ภาพรวมและสุขภาพ</button>
+    <button type="button" class="btn btn-sm btn-outline-primary ps-cat-btn" data-cat="numeric">กราฟเส้นเชิงตัวเลข (เกรด/ส่วนสูง/น้ำหนัก)</button>
+    <button type="button" class="btn btn-sm btn-outline-primary ps-cat-btn" data-cat="academic">การเรียนและแผนการเรียน</button>
+    <button type="button" class="btn btn-sm btn-outline-primary ps-cat-btn" data-cat="family">ครอบครัว ทุน และ รด.</button>
+    <button type="button" class="btn btn-sm btn-outline-primary ps-cat-btn" data-cat="skills">ความสามารถและบทบาทห้อง</button>
+  </div>
+  <div class="form-check form-switch mb-0">
+    <input class="form-check-input" type="checkbox" role="switch" id="psToggleDataLabels" checked>
+    <label class="form-check-label small fw-semibold" for="psToggleDataLabels">แสดงตัวเลข/ร้อยละบนกราฟ</label>
+  </div>
+</div>
+
+<!-- Charts Grid -->
+<div class="row g-3" id="psChartsGrid">
+  {% for card in chart_cards %}
+  <div class="{% if card.wide %}col-12{% else %}col-lg-6{% endif %} ps-chart-col" data-category="{{ card.category }}">
+    <div class="card shadow-sm h-100 ps-chart-card">
+      <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2 py-2">
+        <div>
+          <strong class="d-block">{{ card.title }}</strong>
+          <small class="text-muted">{{ card.subtitle }}</small>
+        </div>
+        <div class="d-flex flex-wrap gap-1 align-items-center no-print">
+          {% if not card.dual_axis %}
+          <div class="btn-group btn-group-sm" role="group" aria-label="สลับรูปแบบกราฟ">
+            <button type="button" class="btn {% if card.default_type == 'pie' %}btn-primary{% else %}btn-outline-secondary{% endif %} ps-type-btn py-0 px-2" data-card-id="{{ card.id }}" data-chart-type="pie" title="กราฟวงกลม">วงกลม</button>
+            <button type="button" class="btn {% if card.default_type == 'doughnut' %}btn-primary{% else %}btn-outline-secondary{% endif %} ps-type-btn py-0 px-2" data-card-id="{{ card.id }}" data-chart-type="doughnut" title="กราฟโดนัท">โดนัท</button>
+            <button type="button" class="btn {% if card.default_type == 'line' %}btn-primary{% else %}btn-outline-secondary{% endif %} ps-type-btn py-0 px-2" data-card-id="{{ card.id }}" data-chart-type="line" title="กราฟเส้น">เส้น</button>
+            <button type="button" class="btn {% if card.default_type == 'bar' %}btn-primary{% else %}btn-outline-secondary{% endif %} ps-type-btn py-0 px-2" data-card-id="{{ card.id }}" data-chart-type="bar" title="กราฟแท่ง">แท่ง</button>
+          </div>
+          {% else %}
+          <div class="btn-group btn-group-sm" role="group">
+            <button type="button" class="btn btn-primary ps-type-btn py-0 px-2" data-card-id="{{ card.id }}" data-chart-type="line">เส้น</button>
+            <button type="button" class="btn btn-outline-secondary ps-type-btn py-0 px-2" data-card-id="{{ card.id }}" data-chart-type="bar">แท่ง</button>
+          </div>
+          {% endif %}
+          <button type="button" class="btn btn-outline-success btn-sm py-0 px-2" onclick="copyChartImage('{{ card.id }}', this)" title="คัดลอกรูปกราฟไปวางใน Word/LINE">
+            <i class="bi bi-image me-1"></i>Copy รูป
+          </button>
+          <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2" onclick="downloadChartImage('{{ card.id }}')" title="ดาวน์โหลดภาพ PNG">
+            <i class="bi bi-download"></i>
+          </button>
+          <textarea id="psCardText_{{ card.id }}" class="d-none">{{ card.copy_text }}</textarea>
+          <button type="button" class="btn btn-outline-dark btn-sm py-0 px-2" onclick="copyPsText('psCardText_{{ card.id }}', this)" title="คัดลอกข้อความสรุป">
+            <i class="bi bi-clipboard me-1"></i>Copy ข้อความ
+          </button>
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="ps-chart-wrap {% if card.wide %}is-wide{% endif %} mb-2">
+          <canvas id="psCanvas_{{ card.id }}"></canvas>
+        </div>
+        <div class="d-flex justify-content-between align-items-center mb-1">
+          <button class="btn btn-link btn-sm p-0 text-decoration-none" type="button" data-bs-toggle="collapse" data-bs-target="#psTable_{{ card.id }}">
+            <i class="bi bi-table me-1"></i>ดู/ซ่อนตารางข้อมูล ({{ card.rows|length }} แถว)
+          </button>
+          <textarea id="psCardTsv_{{ card.id }}" class="d-none">{{ card.copy_tsv }}</textarea>
+          <button type="button" class="btn btn-link btn-sm p-0 text-success text-decoration-none no-print" onclick="copyPsText('psCardTsv_{{ card.id }}', this)">
+            <i class="bi bi-clipboard-data me-1"></i>คัดลอกตารางใส่ Excel
+          </button>
+        </div>
+        <div class="collapse {% if not card.wide and card.rows|length <= 8 %}show{% endif %}" id="psTable_{{ card.id }}">
+          <div class="table-responsive" style="max-height:220px; overflow-y:auto;">
+            <table class="table table-sm table-bordered align-middle mb-0 small">
+              <thead class="table-light text-center">
+                <tr>
+                  <th>หัวข้อ / รายการ</th>
+                  <th style="width:95px;">จำนวน / ค่า</th>
+                  <th style="width:75px;">ร้อยละ</th>
+                  <th>รายชื่อตัวอย่าง</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for r in card.rows %}
+                <tr>
+                  <td class="fw-semibold">{{ r.label }}</td>
+                  <td class="text-center">{{ r.count }}</td>
+                  <td class="text-center">{% if r.pct != '' %}{{ r.pct|floatformat:1 }}%{% else %}-{% endif %}</td>
+                  <td class="text-muted">{{ r.students_preview|default:"-" }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/chart.umd.min.js' %}" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js';document.head.appendChild(s);"></script>
+<script>
+const PS_CHART_PAYLOAD = {{ chart_payload_json|safe }};
+const PS_CHART_MAP = {};
+const PS_CHART_INSTANCES = {};
+const PS_CURRENT_TYPES = {};
+let PS_SHOW_DATA_LABELS = true;
+
+PS_CHART_PAYLOAD.forEach(item => {
+  PS_CHART_MAP[item.id] = item;
+  PS_CURRENT_TYPES[item.id] = item.default_type || 'pie';
+});
+
+const psDataLabelsPlugin = {
+  id: 'psDataLabelsPlugin',
+  afterDatasetsDraw(chart) {
+    if (!PS_SHOW_DATA_LABELS) return;
+    const { ctx, config } = chart;
+    const chartType = config.type;
+    ctx.save();
+    ctx.font = 'bold 11px Sarabun, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    if (chartType === 'pie' || chartType === 'doughnut') {
+      const ds = chart.data.datasets[0];
+      const meta = chart.getDatasetMeta(0);
+      if (!ds || !meta || !meta.data) { ctx.restore(); return; }
+      const total = (ds.data || []).reduce((acc, v) => acc + (Number(v) || 0), 0);
+      if (total <= 0) { ctx.restore(); return; }
+      meta.data.forEach((arc, i) => {
+        const val = Number(ds.data[i]) || 0;
+        const pct = (val / total) * 100;
+        if (val <= 0 || pct < 4) return;
+        const pos = arc.tooltipPosition();
+        const label = `${val} (${pct.toFixed(1)}%)`;
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.78)';
+        ctx.strokeText(label, pos.x, pos.y);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(label, pos.x, pos.y);
+      });
+    } else if (chartType === 'bar' || chartType === 'line') {
+      chart.data.datasets.forEach((ds, dsIdx) => {
+        if (Array.isArray(ds.borderDash) && ds.borderDash.length > 0) return;
+        const meta = chart.getDatasetMeta(dsIdx);
+        if (!meta || meta.hidden) return;
+        const pts = meta.data || [];
+        const step = pts.length > 22 ? 2 : 1;
+        pts.forEach((pt, i) => {
+          if (i % step !== 0 && i !== pts.length - 1) return;
+          const rawVal = ds.data[i];
+          if (rawVal === null || rawVal === undefined) return;
+          const numVal = Number(rawVal);
+          if (Number.isNaN(numVal)) return;
+          const label = Number.isInteger(numVal) ? String(numVal) : numVal.toFixed(2).replace(/\.00$/, '');
+          const yPos = Math.max(12, pt.y - (dsIdx === 1 ? 16 : 9));
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+          ctx.strokeText(label, pt.x, yPos);
+          ctx.fillStyle = chartType === 'line' ? (ds.borderColor || '#0f172a') : '#0f172a';
+          ctx.fillText(label, pt.x, yPos);
+        });
+      });
+    }
+    ctx.restore();
+  }
+};
+if (typeof Chart !== 'undefined') {
+  Chart.register(psDataLabelsPlugin);
+}
+
+function renderPsChart(cardId, chartType) {
+  const meta = PS_CHART_MAP[cardId];
+  const canvas = document.getElementById(`psCanvas_${cardId}`);
+  if (!meta || !canvas || typeof Chart === 'undefined') return;
+  PS_CURRENT_TYPES[cardId] = chartType;
+
+  if (PS_CHART_INSTANCES[cardId]) {
+    PS_CHART_INSTANCES[cardId].destroy();
+  }
+
+  const isCartesian = (chartType === 'line' || chartType === 'bar');
+  const clonedDatasets = meta.datasets.map((ds, idx) => {
+    const out = Object.assign({}, ds);
+    if (chartType === 'line' && !meta.dual_axis && meta.datasets.length === 1) {
+      out.borderColor = '#2563eb';
+      out.backgroundColor = 'rgba(37, 99, 235, 0.16)';
+      out.fill = true;
+      out.tension = 0.28;
+      out.pointBackgroundColor = ds.backgroundColor;
+      out.pointRadius = 4;
+    }
+    if ((chartType === 'pie' || chartType === 'doughnut') && typeof out.borderColor === 'string') {
+      out.borderColor = '#ffffff';
+    }
+    return out;
+  });
+
+  const scales = {};
+  if (isCartesian) {
+    scales.x = { ticks: { font: { family: 'Sarabun', size: 11 } } };
+    scales.y = {
+      beginAtZero: !meta.dual_axis,
+      ticks: { font: { family: 'Sarabun', size: 11 } },
+      title: meta.dual_axis ? { display: true, text: 'ส่วนสูง (ซม.)', font: { family: 'Sarabun', size: 11 } } : { display: false }
+    };
+    if (meta.dual_axis) {
+      scales.y1 = {
+        type: 'linear',
+        display: true,
+        position: 'right',
+        grid: { drawOnChartArea: false },
+        ticks: { font: { family: 'Sarabun', size: 11 } },
+        title: { display: true, text: 'น้ำหนัก (กก.)', font: { family: 'Sarabun', size: 11 } }
+      };
+    }
+  }
+
+  PS_CHART_INSTANCES[cardId] = new Chart(canvas.getContext('2d'), {
+    type: chartType,
+    data: {
+      labels: meta.labels,
+      datasets: clonedDatasets
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: {
+          display: (!isCartesian || meta.datasets.length > 1),
+          position: 'bottom',
+          labels: { font: { family: 'Sarabun', size: 11 }, boxWidth: 14 }
+        },
+        tooltip: {
+          titleFont: { family: 'Sarabun' },
+          bodyFont: { family: 'Sarabun' }
+        }
+      },
+      scales: isCartesian ? scales : undefined
+    }
+  });
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  PS_CHART_PAYLOAD.forEach(item => renderPsChart(item.id, item.default_type || 'pie'));
+
+  document.querySelectorAll('.ps-type-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const cid = btn.getAttribute('data-card-id');
+      const ctype = btn.getAttribute('data-chart-type');
+      document.querySelectorAll(`.ps-type-btn[data-card-id="${cid}"]`).forEach(b => {
+        b.classList.toggle('btn-primary', b === btn);
+        b.classList.toggle('btn-outline-secondary', b !== btn);
+      });
+      renderPsChart(cid, ctype);
+    });
+  });
+
+  document.querySelectorAll('.ps-cat-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const cat = btn.getAttribute('data-cat');
+      document.querySelectorAll('.ps-cat-btn').forEach(b => {
+        b.classList.toggle('active', b === btn);
+        b.classList.toggle('btn-primary', b === btn);
+        b.classList.toggle('btn-outline-primary', b !== btn);
+      });
+      document.querySelectorAll('.ps-chart-col').forEach(col => {
+        const cCat = col.getAttribute('data-category');
+        col.classList.toggle('d-none', cat !== 'all' && cCat !== cat);
+      });
+    });
+  });
+
+  document.getElementById('psToggleDataLabels')?.addEventListener('change', ev => {
+    PS_SHOW_DATA_LABELS = !!ev.target.checked;
+    PS_CHART_PAYLOAD.forEach(item => renderPsChart(item.id, PS_CURRENT_TYPES[item.id] || item.default_type || 'pie'));
+  });
+});
+
+function copyPsText(elId, btn) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  const text = el.value || el.textContent || '';
+  const done = () => {
+    if (!btn) return;
+    const orig = btn.innerHTML;
+    btn.innerHTML = '<i class="bi bi-check2 me-1"></i>คัดลอกแล้ว!';
+    setTimeout(() => { btn.innerHTML = orig; }, 1600);
+  };
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(done).catch(() => {
+      el.classList.remove('d-none'); el.select(); document.execCommand('copy'); el.classList.add('d-none'); done();
+    });
+  } else {
+    el.classList.remove('d-none'); el.select(); document.execCommand('copy'); el.classList.add('d-none'); done();
+  }
+}
+
+function buildChartExportCanvas(cardId) {
+  const srcCanvas = document.getElementById(`psCanvas_${cardId}`);
+  const meta = PS_CHART_MAP[cardId];
+  if (!srcCanvas || !meta) return null;
+  const pad = 20;
+  const titleH = 34;
+  const out = document.createElement('canvas');
+  out.width = srcCanvas.width + pad * 2;
+  out.height = srcCanvas.height + pad * 2 + titleH;
+  const ctx = out.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, out.width, out.height);
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 18px Sarabun, sans-serif';
+  ctx.fillText(meta.title, pad, pad + 18);
+  ctx.drawImage(srcCanvas, pad, pad + titleH);
+  return out;
+}
+
+function copyChartImage(cardId, btn) {
+  const exportCanvas = buildChartExportCanvas(cardId);
+  if (!exportCanvas) return;
+  exportCanvas.toBlob(blob => {
+    if (!blob) return;
+    if (navigator.clipboard && window.ClipboardItem && window.isSecureContext) {
+      const item = new ClipboardItem({ 'image/png': blob });
+      navigator.clipboard.write([item]).then(() => {
+        if (btn) {
+          const orig = btn.innerHTML;
+          btn.innerHTML = '<i class="bi bi-check2 me-1"></i>คัดลอกรูปแล้ว!';
+          setTimeout(() => { btn.innerHTML = orig; }, 1600);
+        }
+      }).catch(() => downloadChartImage(cardId));
+    } else {
+      downloadChartImage(cardId);
+    }
+  }, 'image/png');
+}
+
+function downloadChartImage(cardId) {
+  const exportCanvas = buildChartExportCanvas(cardId);
+  if (!exportCanvas) return;
+  const a = document.createElement('a');
+  a.href = exportCanvas.toDataURL('image/png');
+  a.download = `homeroom_chart_${cardId}.png`;
+  a.click();
+}
+</script>
+{% endblock %}

@@ -1,132 +1,816 @@
 {% extends 'base.html' %}
-{% block title %}บทเรียน - COMSC4{% endblock %}
-{% block page_header %}(ฝั่งครู) บทเรียน &amp; แบบสอบถามท้ายบท{% endblock %}
+{% block title %}บทเรียน &amp; แบบทดสอบ - {{ effective_site_title|default:site_setting.site_title }}{% endblock %}
+{% block page_header %}บทเรียน &amp; แบบทดสอบ{% endblock %}
+{% block extra_css %}
+<style>
+  .word-toolbar {
+    background: #f8fafc;
+    border: 1px solid #cbd5e1;
+    border-bottom: none;
+    border-radius: 10px 10px 0 0;
+    padding: 0.45rem 0.65rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.28rem;
+    align-items: center;
+  }
+  .word-toolbar .btn { padding: 0.2rem 0.5rem; font-size: 0.82rem; border-color: #cbd5e1; }
+  .word-editor-surface {
+    min-height: 260px;
+    max-height: 560px;
+    overflow-y: auto;
+    border: 1px solid #cbd5e1;
+    border-radius: 0 0 10px 10px;
+    background: #fff;
+    padding: 1rem 1.25rem;
+    outline: none;
+    font-size: 1rem;
+    line-height: 1.65;
+  }
+  .word-editor-surface:focus { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14); }
+  .word-editor-surface img { max-width: 100%; height: auto; border-radius: 8px; margin: 0.45rem 0; border: 1px solid #e2e8f0; }
+  .word-editor-surface table { border-collapse: collapse; width: 100%; margin: 0.5rem 0; }
+  .word-editor-surface table td, .word-editor-surface table th { border: 1px solid #94a3b8; padding: 0.4rem 0.6rem; }
+</style>
+{% endblock %}
 {% block content %}
-<div class="row g-3">
-  <div class="col-lg-5">
-    <div class="card mb-3">
-      <div class="card-header bg-primary text-white">
-        <i class="bi bi-robot me-2"></i>สร้างแบบทดสอบ / แบบสอบถามประจำบทเรียน (AI)
+
+{% if create_mode or editing_lesson %}
+{# ==================== โหมดสร้าง / แก้ไขบทเรียนแบบเต็มหน้า (ไม่ใช้หน้าต่างลอย + บันทึกอัตโนมัติ) ==================== #}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div class="d-flex flex-wrap align-items-center gap-2">
+    <a href="{% url 'core:teacher_lessons_quizzes' %}" class="btn btn-sm btn-outline-secondary fw-bold">
+      <i class="bi bi-arrow-left me-1"></i>กลับหน้ารายการบทเรียนทั้งหมด
+    </a>
+    <span class="badge bg-primary fs-6 px-3 py-1" id="editorUnitBadge">
+      {% if editing_lesson %}{{ editing_lesson.unit_number }}{% else %}{{ next_unit_no }}{% endif %}
+    </span>
+    <span class="badge bg-success-subtle text-success border border-success-subtle px-2 py-1" id="autosaveStatusBadge">
+      <i class="bi bi-cloud-check me-1"></i>พร้อมบันทึกอัตโนมัติ
+    </span>
+  </div>
+  <a href="?create=1" class="btn btn-sm btn-outline-success fw-bold">
+    <i class="bi bi-plus-circle me-1"></i>เพิ่มบทเรียนใหม่
+  </a>
+</div>
+
+{% if create_mode and prev_years %}
+<div class="card shadow-sm border-info mb-3">
+  <div class="card-header bg-info-subtle text-dark fw-bold py-2 d-flex justify-content-between align-items-center flex-wrap gap-2">
+    <span><i class="bi bi-copy me-1"></i>หรือคัดลอกบทเรียนจากปีการศึกษาที่ผ่านมา (เปิดแก้ไขต่อได้ทันที)</span>
+    <form method="get" class="d-flex align-items-center gap-2">
+      <input type="hidden" name="create" value="1">
+      <label class="small mb-0">ปีต้นทาง:</label>
+      <select name="copy_year" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()">
+        {% for py in prev_years %}
+          <option value="{{ py.year_code }}" {% if py.year_code == copy_source_year %}selected{% endif %}>{{ py.year_code }} — {{ py.title }}</option>
+        {% endfor %}
+      </select>
+    </form>
+  </div>
+  <div class="card-body py-2">
+    {% if prev_year_lessons %}
+    <form method="post" class="row g-2 align-items-end">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="copy_lessons_from_year">
+      <input type="hidden" name="source_year" value="{{ copy_source_year }}">
+      <input type="hidden" name="open_after" value="1">
+      <div class="col-md-9">
+        <label class="form-label small fw-bold mb-1">เลือกบทเรียนจากปี {{ copy_source_year }}</label>
+        <select name="lesson_ids" class="form-select form-select-sm" required>
+          {% for pl in prev_year_lessons %}
+            <option value="{{ pl.id }}">หน่วยที่ {{ pl.unit_number }}: {{ pl.title }}{% if pl.already_copied %} (มีชื่อเดียวกันแล้วในปีนี้){% endif %}</option>
+          {% endfor %}
+        </select>
       </div>
-      <div class="card-body">
-        <form method="post">
+      <div class="col-md-3 d-grid">
+        <button type="submit" class="btn btn-sm btn-info fw-bold text-dark">
+          <i class="bi bi-copy me-1"></i>คัดลอกและเปิดแก้ไข
+        </button>
+      </div>
+    </form>
+    {% else %}
+    <div class="small text-muted">ไม่พบบทเรียนในปีการศึกษา {{ copy_source_year }}</div>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+
+<div class="card shadow-sm mb-3">
+  <div class="card-header bg-light d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <span class="fw-bold text-primary">
+      <i class="bi bi-file-earmark-richtext me-2"></i>{% if editing_lesson %}แก้ไขบทเรียน: {{ editing_lesson.title }}{% else %}เพิ่มบทเรียนใหม่{% endif %}
+    </span>
+    <span class="small text-muted">พิมพ์ข้อความ ตาราง แทรกรูปภาพ หรือแนบเอกสาร ระบบจะบันทึกอัตโนมัติทันที</span>
+  </div>
+  <div class="card-body">
+    <form method="post" enctype="multipart/form-data" id="lessonEditorForm" onsubmit="syncLessonWordEditor()">
+      {% csrf_token %}
+      <input type="hidden" name="action" id="lessonFormAction" value="{% if editing_lesson %}update_lesson{% else %}create_lesson{% endif %}">
+      <input type="hidden" name="lesson_id" id="lessonIdField" value="{{ editing_lesson.id|default:'' }}">
+      <input type="hidden" name="stay_editor" value="1">
+
+      <div class="row g-3 mb-3">
+        <div class="col-md-2">
+          <label class="form-label small fw-bold">หน่วยที่</label>
+          <input type="number" min="1" name="unit_number" id="lessonUnitInput" class="form-control fw-bold text-center"
+                 value="{% if editing_lesson %}{{ editing_lesson.unit_number }}{% else %}{{ next_unit_no }}{% endif %}">
+        </div>
+        <div class="col-md-6">
+          <label class="form-label small fw-bold">ชื่อบทเรียน <span class="text-danger">*</span></label>
+          <input type="text" name="title" id="lessonTitleInput" class="form-control fw-bold"
+                 value="{{ editing_lesson.title|default:'' }}" placeholder="ระบุชื่อบทเรียน เช่น การค้นหาข้อมูลแบบเรียงลำดับ" required>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label small fw-bold">ชุดจำลอง Animation &amp; ฝึกคำนวณทีละขั้น</label>
+          <select name="interactive_module" id="lessonInteractiveSelect" class="form-select fw-semibold">
+            {% for val, lbl in interactive_choices %}
+            <option value="{{ val }}" {% if editing_lesson and editing_lesson.interactive_module == val %}selected{% endif %}>{{ lbl }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+
+      <div class="row g-3 mb-3 align-items-end">
+        <div class="col-md-8">
+          <label class="form-label small fw-bold">สรุปเนื้อหาย่อ</label>
+          <input type="text" name="summary" id="lessonSummaryInput" class="form-control form-control-sm"
+                 value="{{ editing_lesson.summary|default:'' }}" placeholder="สรุปใจความสำคัญของบทเรียน">
+        </div>
+        <div class="col-md-4">
+          <div class="form-check form-switch border rounded p-2 bg-light">
+            <input class="form-check-input ms-0 me-2" type="checkbox" name="is_published" value="1" id="lessonPublishedChk"
+                   {% if not editing_lesson or editing_lesson.is_published %}checked{% endif %}>
+            <label class="form-check-label small fw-bold text-success" for="lessonPublishedChk">เผยแพร่ให้นักเรียนเห็น</label>
+          </div>
+        </div>
+      </div>
+
+      <!-- Word-like Editor -->
+      <div class="mb-3">
+        <label class="form-label small fw-bold text-primary">
+          <i class="bi bi-type me-1"></i>ออกแบบเนื้อหาบทเรียนแบบ Word: ตัวหนา สี ขนาด จัดหน้า ตาราง แทรกรูปภาพ
+        </label>
+        <div class="word-toolbar">
+          <select class="form-select form-select-sm" style="width:auto;" onchange="execLessonCmd('formatBlock', this.value); this.value='';">
+            <option value="">รูปแบบหัวข้อ</option>
+            <option value="P">ย่อหน้าปกติ</option>
+            <option value="H3">หัวข้อใหญ่ H3</option>
+            <option value="H4">หัวข้อรอง H4</option>
+            <option value="H5">หัวข้อย่อย H5</option>
+          </select>
+          <button type="button" class="btn btn-sm btn-outline-dark fw-bold" onclick="execLessonCmd('bold')" title="ตัวหนา">B</button>
+          <button type="button" class="btn btn-sm btn-outline-dark fst-italic" onclick="execLessonCmd('italic')" title="ตัวเอียง">I</button>
+          <button type="button" class="btn btn-sm btn-outline-dark text-decoration-underline" onclick="execLessonCmd('underline')" title="ขีดเส้นใต้">U</button>
+          <button type="button" class="btn btn-sm btn-outline-dark text-decoration-line-through" onclick="execLessonCmd('strikeThrough')" title="ขีดทับ">S</button>
+          <div class="vr mx-1"></div>
+          <label class="small mb-0 ms-1">สี:
+            <input type="color" value="#0f172a" class="form-control-color border-0 p-0 align-middle" style="width:24px;height:22px;"
+                   onchange="execLessonCmd('foreColor', this.value)">
+          </label>
+          <label class="small mb-0 ms-1">ไฮไลท์:
+            <input type="color" value="#fef08a" class="form-control-color border-0 p-0 align-middle" style="width:24px;height:22px;"
+                   onchange="execLessonCmd('hiliteColor', this.value)">
+          </label>
+          <div class="vr mx-1"></div>
+          <button type="button" class="btn btn-sm btn-outline-secondary" onclick="execLessonCmd('justifyLeft')" title="ชิดซ้าย"><i class="bi bi-text-left"></i></button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" onclick="execLessonCmd('justifyCenter')" title="กึ่งกลาง"><i class="bi bi-text-center"></i></button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" onclick="execLessonCmd('justifyRight')" title="ชิดขวา"><i class="bi bi-text-right"></i></button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" onclick="execLessonCmd('insertUnorderedList')" title="รายการจุด"><i class="bi bi-list-ul"></i></button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" onclick="execLessonCmd('insertOrderedList')" title="รายการตัวเลข"><i class="bi bi-list-ol"></i></button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" onclick="insertLessonTable()" title="แทรกตาราง"><i class="bi bi-table"></i></button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" onclick="execLessonCmd('insertHorizontalRule')" title="เส้นคั่น"><i class="bi bi-hr"></i></button>
+          <div class="vr mx-1"></div>
+          <button type="button" class="btn btn-sm btn-success fw-bold text-white" onclick="document.getElementById('lessonInlineImagePicker').click()">
+            <i class="bi bi-image-fill me-1"></i>แทรกรูปภาพ
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-danger" onclick="execLessonCmd('removeFormat')" title="ล้างรูปแบบ"><i class="bi bi-eraser"></i></button>
+        </div>
+        <div class="word-editor-surface" id="lessonWordSurface" contenteditable="true">{{ editing_lesson.content_html|default:''|safe }}</div>
+        <textarea name="content_html" id="lessonContentHidden" class="d-none">{{ editing_lesson.content_html|default:'' }}</textarea>
+      </div>
+
+      <!-- เอกสาร PDF และสื่อประกอบ -->
+      <div class="row g-3 mb-3 p-3 border rounded-3 bg-light">
+        <div class="col-md-6">
+          <label class="form-label small fw-bold text-danger"><i class="bi bi-file-earmark-pdf-fill me-1"></i>แนบเอกสาร PDF ประกอบบทเรียน</label>
+          <input type="file" name="document_pdf" id="lessonPdfInput" accept=".pdf,application/pdf" class="form-control form-control-sm mb-2">
+          <div class="d-flex flex-wrap gap-3 mb-2">
+            {% for val, lbl in pdf_display_choices %}
+            <div class="form-check small mb-0">
+              <input class="form-check-input" type="radio" name="pdf_display_mode" value="{{ val }}" id="pdfMode_{{ val }}"
+                     {% if editing_lesson %}{% if editing_lesson.pdf_display_mode == val %}checked{% endif %}{% elif val == 'embed' %}checked{% endif %}>
+              <label class="form-check-label" for="pdfMode_{{ val }}">{{ lbl }}</label>
+            </div>
+            {% endfor %}
+          </div>
+          <div id="lessonPdfCurrentBox" class="small">
+            {% if editing_lesson and editing_lesson.document_pdf %}
+              <a href="{{ editing_lesson.document_pdf.url }}" target="_blank" class="text-success fw-bold"><i class="bi bi-check-circle-fill me-1"></i>PDF ปัจจุบัน</a>
+              <label class="ms-2 text-danger"><input type="checkbox" name="clear_document_pdf" value="1" id="clearDocPdfChk"> ลบ PDF</label>
+            {% endif %}
+          </div>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label small fw-bold"><i class="bi bi-paperclip me-1"></i>แนบไฟล์เอกสาร/สื่อประกอบอื่น</label>
+          <input type="file" name="attachment" id="lessonAttachmentInput" class="form-control form-control-sm mb-2">
+          <div id="lessonAttachmentCurrentBox" class="small mb-2">
+            {% if editing_lesson and editing_lesson.attachment %}
+              <a href="{{ editing_lesson.attachment.url }}" target="_blank" class="text-primary fw-bold"><i class="bi bi-file-earmark me-1"></i>ไฟล์แนบปัจจุบัน</a>
+              <label class="ms-2 text-danger"><input type="checkbox" name="clear_attachment" value="1" id="clearAttChk"> ลบไฟล์แนบ</label>
+            {% endif %}
+          </div>
+          <label class="form-label small fw-bold">ลิงก์วิดีโอประกอบ</label>
+          <input type="url" name="video_url" id="lessonVideoInput" class="form-control form-control-sm" value="{{ editing_lesson.video_url|default:'' }}" placeholder="https://...">
+        </div>
+      </div>
+
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span class="small text-muted"><i class="bi bi-lightning-charge-fill text-warning me-1"></i>เปลี่ยนแปลงข้อมูลจะบันทึกอัตโนมัติทุก 0.8 วินาที</span>
+        <div class="d-flex gap-2">
+          <a href="{% url 'core:teacher_lessons_quizzes' %}" class="btn btn-sm btn-outline-secondary fw-bold">กลับหน้ารายการ</a>
+          <button type="submit" class="btn btn-sm btn-primary fw-bold px-3"><i class="bi bi-check2-circle me-1"></i>บันทึกบทเรียนตอนนี้</button>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ตัวอย่างชุดจำลอง Animation ประจำบทเรียน -->
+<div id="lessonInteractivePreviewWrap" class="mb-3 {% if not editing_lesson or not editing_lesson.interactive_module %}d-none{% endif %}">
+  <div id="lessonInteractivePreviewLab" data-algo-lab data-algo-type="{{ editing_lesson.interactive_module|default:'' }}"></div>
+</div>
+
+<!-- ส่วนจัดการแบบทดสอบประจำบทเรียน (สร้างหรือไม่สร้างก็ได้ - แสดงแบบ inline ไม่ใช้หน้าต่างลอย) -->
+<div class="card shadow-sm mb-3">
+  <div class="card-header bg-light d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <div>
+      <span class="fw-bold text-success"><i class="bi bi-ui-checks-grid me-2"></i>แบบทดสอบประจำบทเรียน</span>
+      <span class="text-muted small ms-1">สร้างหรือไม่สร้างก็ได้</span>
+    </div>
+    <div id="lessonQuizActionBtns" class="d-flex flex-wrap gap-2 {% if not editing_lesson %}d-none{% endif %}">
+      <button type="button" class="btn btn-sm btn-outline-primary fw-bold" data-bs-toggle="collapse" data-bs-target="#inlineAiQuizCreateBox">
+        <i class="bi bi-robot me-1"></i>สร้างแบบทดสอบด้วย AI
+      </button>
+      <form method="post" class="d-inline">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="create_manual_quiz">
+        <input type="hidden" name="lesson_id" class="quiz-lesson-id-input" value="{{ editing_lesson.id|default:'' }}">
+        <button type="submit" class="btn btn-sm btn-outline-success fw-bold">
+          <i class="bi bi-plus-circle me-1"></i>สร้างแบบทดสอบเอง
+        </button>
+      </form>
+    </div>
+    <span id="lessonQuizAutosaveHint" class="badge bg-light text-dark border {% if editing_lesson %}d-none{% endif %}">กรุณาพิมพ์ชื่อบทเรียนให้ระบบบันทึกอัตโนมัติก่อนจึงจะผูกแบบทดสอบได้</span>
+  </div>
+  <div class="card-body">
+      <div class="collapse mb-3" id="inlineAiQuizCreateBox">
+        <form method="post" class="border rounded-3 p-3 bg-light">
           {% csrf_token %}
           <input type="hidden" name="action" value="generate_ai_quiz">
-          <div class="mb-2">
-            <label class="form-label small fw-bold">สังกัดบทเรียน</label>
-            <select name="lesson_id" class="form-select form-select-sm fw-semibold">
-              {% for l in lessons %}
-              <option value="{{ l.id }}">หน่วยที่ {{ l.unit_number }}: {{ l.title }}</option>
-              {% empty %}
-              <option value="">(สร้างบทเรียนก่อนหรือผูกภายหลัง)</option>
-              {% endfor %}
-            </select>
-          </div>
-          <div class="mb-2">
-            <label class="form-label small fw-bold">ชื่อแบบทดสอบ / แบบสอบถาม</label>
-            <input type="text" name="title" class="form-control form-control-sm" placeholder="เช่น แบบทดสอบหลังเรียน เรื่อง Sorting Algorithms" required>
-          </div>
-          <div class="mb-2">
-            <label class="form-label small fw-bold">หัวข้อ / คำสั่ง Prompt ให้ AI สร้างโจทย์</label>
-            <textarea name="topic_prompt" rows="2" class="form-control form-control-sm" placeholder="เช่น Bubble Sort, Selection Sort, Insertion Sort และแนวคิดเชิงคำนวณ ม.4" required></textarea>
-          </div>
-          <div class="row g-2 mb-3">
-            <div class="col-6">
-              <label class="form-label small fw-bold">จำนวนข้อ</label>
+          <input type="hidden" name="lesson_id" class="quiz-lesson-id-input" value="{{ editing_lesson.id|default:'' }}">
+          <input type="hidden" name="stay_editor" value="1">
+          <div class="row g-2 align-items-end">
+            <div class="col-md-4">
+              <label class="form-label small fw-bold mb-1">ชื่อแบบทดสอบ</label>
+              <input type="text" name="title" id="aiQuizDefaultTitleInput" class="form-control form-control-sm" value="{% if editing_lesson %}แบบทดสอบ: {{ editing_lesson.title }}{% else %}แบบทดสอบประจำบทเรียน{% endif %}" required>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-bold mb-1">หัวข้อ / คำสั่ง Prompt ให้ AI</label>
+              <input type="text" name="topic_prompt" id="aiQuizDefaultPromptInput" class="form-control form-control-sm" value="{{ editing_lesson.title|default:'' }}" required>
+            </div>
+            <div class="col-md-2">
+              <label class="form-label small fw-bold mb-1">จำนวนข้อ</label>
               <input type="number" name="question_count" class="form-control form-control-sm" value="5" min="1" max="15">
             </div>
-            <div class="col-6">
-              <label class="form-label small fw-bold">คะแนนต่อข้อ</label>
+            <div class="col-md-2">
+              <label class="form-label small fw-bold mb-1">คะแนน/ข้อ</label>
               <input type="number" step="0.5" name="points_per_question" class="form-control form-control-sm" value="1.0">
             </div>
+            <div class="col-12 d-flex justify-content-end">
+              <button type="submit" class="btn btn-sm btn-primary fw-bold"><i class="bi bi-magic me-1"></i>สร้างแบบทดสอบทันที</button>
+            </div>
           </div>
-          <button type="submit" class="btn btn-primary btn-sm w-100 fw-bold">
-            <i class="bi bi-magic me-1"></i>ให้ AI สร้างชุดข้อสอบทันที
-          </button>
         </form>
       </div>
-    </div>
+    {% if editing_lesson %}
 
-    <div class="card">
-      <div class="card-header"><i class="bi bi-journal-plus text-success me-2"></i>เพิ่มเนื้อหาบทเรียนใหม่</div>
-      <div class="card-body">
+      {% for qz in editing_lesson.quizzes.all %}
+      <div class="border rounded-3 p-3 mb-2 bg-white">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+          <div>
+            <span class="fw-bold">{{ qz.title }}</span>
+            <span class="badge bg-info text-dark ms-1">{{ qz.questions.count }} ข้อ</span>
+            <span class="badge bg-light text-dark border ms-1">{{ qz.points_per_question }} คะแนน/ข้อ</span>
+            {% if qz.is_active %}
+              <span class="badge bg-success ms-1">เปิดใช้งาน</span>
+            {% else %}
+              <span class="badge bg-secondary ms-1">ปิดใช้งาน</span>
+            {% endif %}
+          </div>
+          <div class="d-flex flex-wrap gap-1">
+            <a href="?edit={{ editing_lesson.id }}&edit_quiz={{ qz.id }}" class="btn btn-sm btn-outline-primary py-0 px-2 fw-bold">
+              <i class="bi bi-pencil-square me-1"></i>แก้ไขโจทย์/ตัวเลือก
+            </a>
+            <form method="post" class="d-inline">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="toggle_quiz_active">
+              <input type="hidden" name="quiz_id" value="{{ qz.id }}">
+              <input type="hidden" name="return_lesson_id" value="{{ editing_lesson.id }}">
+              <button type="submit" class="btn btn-sm btn-outline-secondary py-0 px-2">{% if qz.is_active %}ปิด{% else %}เปิด{% endif %}</button>
+            </form>
+            <form method="post" class="d-inline" onsubmit="return confirm('ยืนยันลบแบบทดสอบนี้?');">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="delete_quiz">
+              <input type="hidden" name="quiz_id" value="{{ qz.id }}">
+              <input type="hidden" name="stay_editor" value="1">
+              <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2"><i class="bi bi-trash"></i></button>
+            </form>
+          </div>
+        </div>
+      </div>
+      {% empty %}
+      <div class="text-muted small py-2">บทเรียนนี้ยังไม่มีแบบทดสอบ — สามารถใช้งานบทเรียนโดยไม่มีแบบทดสอบได้ หรือเลือกสร้างแบบทดสอบด้านบน</div>
+      {% endfor %}
+
+      {% if editing_quiz %}
+      <div class="border border-2 border-primary rounded-3 p-3 mt-3 bg-light" id="inlineQuizQuestionsEditor">
         <form method="post">
           {% csrf_token %}
-          <input type="hidden" name="action" value="create_lesson">
-          <div class="row g-2 mb-2">
-            <div class="col-4">
-              <label class="form-label small fw-bold">หน่วยที่</label>
-              <input type="number" name="unit_number" class="form-control form-control-sm" value="2">
+          <input type="hidden" name="action" value="save_quiz_questions">
+          <input type="hidden" name="quiz_id" value="{{ editing_quiz.id }}">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <h6 class="fw-bold text-primary mb-0"><i class="bi bi-card-checklist me-1"></i>แก้ไขแบบทดสอบ: {{ editing_quiz.title }}</h6>
+            <button type="button" class="btn btn-sm btn-success fw-bold" onclick="addInlineQuizQuestion()">
+              <i class="bi bi-plus-circle me-1"></i>เพิ่มข้อสอบ
+            </button>
+          </div>
+          <div class="row g-2 mb-3">
+            <div class="col-md-5">
+              <label class="form-label small fw-bold">ชื่อแบบทดสอบ</label>
+              <input type="text" name="title" class="form-control form-control-sm fw-bold" value="{{ editing_quiz.title }}" required>
             </div>
-            <div class="col-8">
-              <label class="form-label small fw-bold">ชื่อเรื่อง</label>
-              <input type="text" name="title" class="form-control form-control-sm" required>
+            <div class="col-md-2">
+              <label class="form-label small fw-bold">คะแนน/ข้อ</label>
+              <input type="number" step="0.5" min="0" name="points_per_question" class="form-control form-control-sm" value="{{ editing_quiz.points_per_question }}">
+            </div>
+            <div class="col-md-2">
+              <label class="form-label small fw-bold">เวลาทำ นาที</label>
+              <input type="number" min="1" name="time_limit_minutes" class="form-control form-control-sm" value="{{ editing_quiz.time_limit_minutes }}">
+            </div>
+            <div class="col-md-3 d-flex align-items-end">
+              <div class="form-check form-switch">
+                <input class="form-check-input" type="checkbox" name="is_active" value="1" id="eqActive" {% if editing_quiz.is_active %}checked{% endif %}>
+                <label class="form-check-label small fw-bold" for="eqActive">เปิดให้นักเรียนทำ</label>
+              </div>
             </div>
           </div>
-          <div class="mb-2">
-            <label class="form-label small fw-bold">สรุปเนื้อหา</label>
-            <input type="text" name="summary" class="form-control form-control-sm">
+
+          <div id="inlineQuizQuestionsBox">
+            {% for qq in editing_quiz.questions.all %}
+            <div class="card mb-2 border inline-q-card">
+              <input type="hidden" name="q_slot" value="{{ forloop.counter }}">
+              <input type="hidden" name="q_id_{{ forloop.counter }}" value="{{ qq.id }}">
+              <div class="card-body p-2">
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                  <span class="badge bg-dark">ข้อที่ {{ forloop.counter }}</span>
+                  <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="this.closest('.inline-q-card').remove()"><i class="bi bi-trash"></i></button>
+                </div>
+                <textarea name="q_text_{{ forloop.counter }}" rows="2" class="form-control form-control-sm mb-2 fw-semibold" required>{{ qq.question_text }}</textarea>
+                <div class="row g-2 mb-2">
+                  <div class="col-md-6"><input type="text" name="q_a_{{ forloop.counter }}" class="form-control form-control-sm" value="{{ qq.choice_a }}" placeholder="ตัวเลือก ก"></div>
+                  <div class="col-md-6"><input type="text" name="q_b_{{ forloop.counter }}" class="form-control form-control-sm" value="{{ qq.choice_b }}" placeholder="ตัวเลือก ข"></div>
+                  <div class="col-md-6"><input type="text" name="q_c_{{ forloop.counter }}" class="form-control form-control-sm" value="{{ qq.choice_c }}" placeholder="ตัวเลือก ค"></div>
+                  <div class="col-md-6"><input type="text" name="q_d_{{ forloop.counter }}" class="form-control form-control-sm" value="{{ qq.choice_d }}" placeholder="ตัวเลือก ง"></div>
+                </div>
+                <div class="row g-2">
+                  <div class="col-md-3">
+                    <select name="q_ans_{{ forloop.counter }}" class="form-select form-select-sm fw-bold">
+                      <option value="A" {% if qq.correct_choice == 'A' %}selected{% endif %}>เฉลย: ก</option>
+                      <option value="B" {% if qq.correct_choice == 'B' %}selected{% endif %}>เฉลย: ข</option>
+                      <option value="C" {% if qq.correct_choice == 'C' %}selected{% endif %}>เฉลย: ค</option>
+                      <option value="D" {% if qq.correct_choice == 'D' %}selected{% endif %}>เฉลย: ง</option>
+                    </select>
+                  </div>
+                  <div class="col-md-9">
+                    <input type="text" name="q_exp_{{ forloop.counter }}" class="form-control form-control-sm" value="{{ qq.explanation }}" placeholder="คำอธิบายเฉลย">
+                  </div>
+                </div>
+              </div>
+            </div>
+            {% endfor %}
           </div>
-          <div class="mb-2">
-            <label class="form-label small fw-bold">เนื้อหาบทเรียน</label>
-            <textarea name="content_html" rows="3" class="form-control form-control-sm"></textarea>
+
+          <div class="d-flex justify-content-end gap-2 mt-2">
+            <a href="?edit={{ editing_lesson.id }}" class="btn btn-sm btn-outline-secondary">ปิดหน้าแก้ไขข้อสอบ</a>
+            <button type="submit" class="btn btn-sm btn-primary fw-bold"><i class="bi bi-save me-1"></i>บันทึกแบบทดสอบทั้งหมด</button>
           </div>
-          <button type="submit" class="btn btn-success btn-sm w-100 fw-bold">บันทึกบทเรียน</button>
         </form>
       </div>
+      {% endif %}
+      {% else %}
+      <div class="text-muted small py-2" id="lessonQuizEmptyNotice">บทเรียนนี้ยังไม่มีแบบทดสอบ — เมื่อระบบบันทึกอัตโนมัติแล้วสามารถกดปุ่มด้านบนเพื่อเพิ่มแบบทดสอบได้ หรือใช้งานบทเรียนโดยไม่มีแบบทดสอบ</div>
+    {% endif %}
+  </div>
+</div>
+
+<input type="file" id="lessonInlineImagePicker" accept="image/*" class="d-none" onchange="uploadLessonInlineImage(this)">
+
+{% else %}
+{# ==================== หน้าหลักบทเรียน: แสดงบทเรียนทั้งหมด + ปุ่มเพิ่ม + เลื่อนลำดับขึ้นลง ==================== #}
+<div class="card shadow-sm mb-3">
+  <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2 bg-light">
+    <div>
+      <span class="fw-bold"><i class="bi bi-book text-success me-2"></i>บทเรียนทั้งหมด</span>
+      <span class="badge bg-light text-dark border ms-2">{{ lessons|length }} บท</span>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+      {% if prev_years %}
+      <button type="button" class="btn btn-sm btn-outline-info text-dark fw-bold"
+              data-bs-toggle="collapse" data-bs-target="#copyPrevLessonsCollapse">
+        <i class="bi bi-copy me-1"></i>คัดลอกจากปีที่ผ่านมา
+      </button>
+      {% endif %}
+      <a href="{% url 'core:teacher_lesson_access' %}" class="btn btn-sm btn-outline-primary fw-bold">
+        <i class="bi bi-person-check-fill me-1"></i>ตรวจสอบการเข้าใช้บทเรียน
+      </a>
+      <a href="?create=1" class="btn btn-sm btn-success fw-bold">
+        <i class="bi bi-plus-circle me-1"></i>เพิ่มบทเรียนใหม่
+      </a>
     </div>
   </div>
-
-  <div class="col-lg-7">
-    <div class="card mb-3">
-      <div class="card-header"><i class="bi bi-card-checklist text-primary me-2"></i>รายการแบบทดสอบ AI ในระบบ</div>
-      <div class="card-body">
-        {% for qz in quizzes %}
-        <div class="border rounded p-3 mb-2">
-          <div class="d-flex justify-content-between">
-            <div class="fw-bold">{{ qz.title }}</div>
-            <span class="badge bg-info text-dark">{{ qz.ai_engine_used }}</span>
-          </div>
-          <div class="small text-muted">{{ qz.questions.count }} ข้อ · ผู้เข้าสอบแล้ว {{ qz.attempts.count }} ครั้ง</div>
-        </div>
+  {% if prev_years %}
+  <div class="collapse {% if request.GET.copy_year %}show{% endif %} border-bottom bg-info-subtle bg-opacity-25 p-3" id="copyPrevLessonsCollapse">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+      <div class="fw-bold text-dark"><i class="bi bi-copy me-1"></i>เลือกคัดลอกบทเรียนจากปีการศึกษาที่ผ่านมา</div>
+      <form method="get" class="d-flex align-items-center gap-2">
+        <label class="small fw-bold mb-0">ปีต้นทาง:</label>
+        <select name="copy_year" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()">
+          {% for py in prev_years %}
+            <option value="{{ py.year_code }}" {% if py.year_code == copy_source_year %}selected{% endif %}>{{ py.year_code }} — {{ py.title }}</option>
+          {% endfor %}
+        </select>
+      </form>
+    </div>
+    {% if prev_year_lessons %}
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="copy_lessons_from_year">
+      <input type="hidden" name="source_year" value="{{ copy_source_year }}">
+      <div class="list-group mb-2" style="max-height:260px; overflow-y:auto;">
+        {% for pl in prev_year_lessons %}
+        <label class="list-group-item d-flex align-items-center gap-2 py-2">
+          <input type="checkbox" class="form-check-input mt-0 copy-lesson-chk" name="lesson_ids" value="{{ pl.id }}" {% if not pl.already_copied %}checked{% endif %}>
+          <span class="badge bg-primary">{{ pl.unit_number }}</span>
+          <span class="fw-semibold">{{ pl.title }}</span>
+          {% if pl.interactive_module %}<span class="badge bg-info text-dark">{{ pl.get_interactive_module_display }}</span>{% endif %}
+          {% if pl.already_copied %}<span class="badge bg-secondary ms-auto">มีชื่อเดียวกันแล้วในปีนี้</span>{% endif %}
+        </label>
         {% endfor %}
       </div>
-    </div>
-
-    <div class="card">
-      <div class="card-header"><i class="bi bi-bar-chart-fill text-warning me-2"></i>ประวัติและสถิติการทำแบบทดสอบของนักเรียน (พร้อมรูปประจำตัว)</div>
-      <div class="card-body p-0">
-        <div class="table-responsive">
-          <table class="table table-sm table-hover align-middle mb-0">
-            <thead class="table-light">
-              <tr><th>นักเรียน</th><th>แบบทดสอบ</th><th>ตอบถูก</th><th>เวลา</th><th class="text-end">คะแนน</th></tr>
-            </thead>
-            <tbody>
-              {% for a in attempts %}
-              <tr>
-                <td>
-                  <div class="d-flex align-items-center gap-2">
-                    {% if a.student.avatar_url %}
-                      <img src="{{ a.student.avatar_url }}" class="avatar-circle" style="width:32px;height:32px;">
-                    {% else %}
-                      <span class="avatar-circle" style="width:32px;height:32px;font-size:0.75rem;">{{ a.student.avatar_initial }}</span>
-                    {% endif %}
-                    <span class="small fw-semibold">{{ a.student.get_full_name }} ({{ a.student.room_display }})</span>
-                  </div>
-                </td>
-                <td class="small">{{ a.quiz.title }}</td>
-                <td class="small">{{ a.correct_count }}/{{ a.total_questions }}</td>
-                <td class="small">{{ a.time_spent_seconds }}s</td>
-                <td class="text-end"><span class="badge bg-success">{{ a.score }}/{{ a.max_score }}</span></td>
-              </tr>
-              {% empty %}
-              <tr><td colspan="5" class="text-center text-muted py-3">ยังไม่มีนักเรียนทำแบบทดสอบ</td></tr>
-              {% endfor %}
-            </tbody>
-          </table>
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div class="btn-group btn-group-sm">
+          <button type="button" class="btn btn-outline-secondary" onclick="document.querySelectorAll('.copy-lesson-chk').forEach(c=>c.checked=true)">เลือกทั้งหมด</button>
+          <button type="button" class="btn btn-outline-secondary" onclick="document.querySelectorAll('.copy-lesson-chk').forEach(c=>c.checked=false)">ล้างที่เลือก</button>
+        </div>
+        <button type="submit" class="btn btn-sm btn-primary fw-bold">
+          <i class="bi bi-check2-circle me-1"></i>คัดลอกบทเรียนที่เลือกเข้าสู่ปีปัจจุบัน
+        </button>
+      </div>
+    </form>
+    {% else %}
+    <div class="small text-muted">ไม่พบบทเรียนในปีการศึกษา {{ copy_source_year }}</div>
+    {% endif %}
+  </div>
+  {% endif %}
+  <div class="card-body" id="lessonsListContainer">
+    {% for l in lessons %}
+    <div class="border rounded-3 p-3 mb-2 bg-white lesson-row-card" data-lesson-id="{{ l.id }}">
+      <div class="d-flex justify-content-between align-items-start gap-2 flex-wrap">
+        <div class="flex-grow-1">
+          <div class="d-flex flex-wrap align-items-center gap-2">
+            <span class="badge bg-primary lesson-unit-label">{{ l.unit_number }}</span>
+            <span class="fw-bold fs-6">{{ l.title }}</span>
+            {% if l.youtube_embed_url %}
+              <span class="badge bg-danger"><i class="bi bi-youtube me-1"></i>YouTube</span>
+            {% endif %}
+            {% if l.interactive_module %}
+              <span class="badge bg-info text-dark"><i class="bi bi-cpu me-1"></i>{{ l.get_interactive_module_display }}</span>
+            {% endif %}
+            {% if l.quizzes.count %}
+              <span class="badge bg-warning text-dark">แบบทดสอบ {{ l.quizzes.count }} ชุด</span>
+            {% else %}
+              <span class="badge bg-light text-muted border">ไม่มีแบบทดสอบ</span>
+            {% endif %}
+            {% if l.is_published %}
+              <span class="badge bg-success-subtle text-success border border-success-subtle">เผยแพร่</span>
+            {% else %}
+              <span class="badge bg-secondary-subtle text-secondary border">ซ่อนอยู่</span>
+            {% endif %}
+          </div>
+          {% if l.summary %}<div class="small text-muted mt-1">{{ l.summary }}</div>{% endif %}
+          <div class="d-flex flex-wrap gap-3 mt-1 small text-muted">
+            {% if l.document_pdf %}<a href="{{ l.document_pdf.url }}" target="_blank" rel="noopener" class="text-danger"><i class="bi bi-file-earmark-pdf me-1"></i>เอกสาร PDF</a>{% endif %}
+            {% if l.attachment %}<a href="{{ l.attachment.url }}" target="_blank" rel="noopener"><i class="bi bi-paperclip me-1"></i>ไฟล์แนบ</a>{% endif %}
+            {% if l.video_url %}<a href="{{ l.video_url }}" target="_blank" rel="noopener"><i class="bi bi-play-btn me-1"></i>วิดีโอประกอบ</a>{% endif %}
+          </div>
+        </div>
+        <div class="d-flex flex-wrap gap-1 flex-shrink-0 align-items-center">
+          <button type="button" class="btn btn-sm btn-outline-dark py-0 px-2" onclick="reorderLessonRow({{ l.id }}, 'up')" title="เลื่อนขึ้น">
+            <i class="bi bi-arrow-up"></i>
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-dark py-0 px-2" onclick="reorderLessonRow({{ l.id }}, 'down')" title="เลื่อนลง">
+            <i class="bi bi-arrow-down"></i>
+          </button>
+          <a href="?edit={{ l.id }}" class="btn btn-sm btn-outline-primary py-0 px-2 fw-bold">
+            <i class="bi bi-pencil-square me-1"></i>แก้ไข
+          </a>
+          <form method="post" class="d-inline">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="toggle_lesson_publish">
+            <input type="hidden" name="lesson_id" value="{{ l.id }}">
+            <button type="submit" class="btn btn-sm btn-outline-secondary py-0 px-2">
+              {% if l.is_published %}ซ่อน{% else %}เผยแพร่{% endif %}
+            </button>
+          </form>
+          <form method="post" class="d-inline" onsubmit="return confirm('ยืนยันลบบทเรียนนี้?');">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="delete_lesson">
+            <input type="hidden" name="lesson_id" value="{{ l.id }}">
+            <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2"><i class="bi bi-trash"></i></button>
+          </form>
         </div>
       </div>
+    </div>
+    {% empty %}
+    <div class="text-center text-muted small py-4">ยังไม่มีบทเรียนในระบบ — กดปุ่มเพิ่มบทเรียนใหม่ด้านบน</div>
+    {% endfor %}
+  </div>
+</div>
+
+{% if attempts %}
+<div class="card">
+  <div class="card-header"><i class="bi bi-bar-chart-fill text-warning me-2"></i>ผลทำแบบทดสอบของนักเรียนล่าสุด</div>
+  <div class="card-body p-0">
+    <div class="table-responsive" style="max-height:260px;overflow-y:auto;">
+      <table class="table table-sm mb-0">
+        <thead class="table-light">
+          <tr><th>นักเรียน</th><th>แบบทดสอบ</th><th>คะแนน</th><th>เวลา</th></tr>
+        </thead>
+        <tbody>
+          {% for att in attempts %}
+          <tr>
+            <td class="small">{{ att.student.room_display }} #{{ att.student.class_number }} {{ att.student.get_full_name }}</td>
+            <td class="small">{{ att.quiz.title }}</td>
+            <td class="small fw-bold text-success">{{ att.score }}/{{ att.max_score }}</td>
+            <td class="small text-muted">{{ att.created_at|date:"d/m H:i" }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
     </div>
   </div>
 </div>
+{% endif %}
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+<script src="/static/js/algo_interactive_lab.js?v=20261202"></script>
+<script>
+const LESSON_AUTOSAVE_URL = '{% url "core:api_lesson_autosave" %}';
+const LESSON_REORDER_URL = '{% url "core:api_lesson_reorder" %}';
+const UPLOAD_MEDIA_URL = '{% url "core:api_activity_upload_media" %}';
+const CSRF_TOKEN = '{{ csrf_token }}';
+
+function execLessonCmd(cmd, val = null) {
+  const el = document.getElementById('lessonWordSurface');
+  if (!el) return;
+  el.focus();
+  document.execCommand(cmd, false, val);
+  scheduleLessonAutosave();
+}
+
+function insertLessonTable() {
+  const el = document.getElementById('lessonWordSurface');
+  if (!el) return;
+  el.focus();
+  const tbl = '<table class="table table-bordered table-sm my-2"><thead><tr><th>หัวข้อ 1</th><th>หัวข้อ 2</th><th>หัวข้อ 3</th></tr></thead><tbody><tr><td>ข้อมูล 1</td><td>ข้อมูล 2</td><td>ข้อมูล 3</td></tr></tbody></table><p></p>';
+  document.execCommand('insertHTML', false, tbl);
+  scheduleLessonAutosave();
+}
+
+function uploadLessonInlineImage(input) {
+  if (!input.files || !input.files[0]) return;
+  const fd = new FormData();
+  fd.append('csrfmiddlewaretoken', CSRF_TOKEN);
+  fd.append('kind', 'image');
+  fd.append('file', input.files[0]);
+  fetch(UPLOAD_MEDIA_URL, { method: 'POST', body: fd })
+    .then(r => r.json())
+    .then(data => {
+      if (!data.ok) return alert(data.error || 'อัปโหลดรูปไม่สำเร็จ');
+      const el = document.getElementById('lessonWordSurface');
+      if (el) {
+        el.focus();
+        document.execCommand('insertHTML', false, `<p><img src="${data.url}" alt="ภาพประกอบบทเรียน"></p>`);
+        triggerLessonAutosaveNow();
+      }
+    })
+    .catch(() => alert('เกิดข้อผิดพลาดระหว่างอัปโหลดรูปภาพ'));
+}
+
+function syncLessonWordEditor() {
+  const surf = document.getElementById('lessonWordSurface');
+  const hid = document.getElementById('lessonContentHidden');
+  if (surf && hid) hid.value = surf.innerHTML;
+}
+
+let lessonAutosaveTimer = null;
+let lessonSavingNow = false;
+let lessonPendingAgain = false;
+
+function setAutosaveBadge(mode, txt) {
+  const b = document.getElementById('autosaveStatusBadge');
+  if (!b) return;
+  b.className = 'badge px-2 py-1 ' + (
+    mode === 'saving' ? 'bg-warning text-dark' :
+    mode === 'error' ? 'bg-danger text-white' :
+    'bg-success-subtle text-success border border-success-subtle'
+  );
+  b.innerHTML = (mode === 'saving' ? '<i class="bi bi-arrow-repeat me-1"></i>' : '<i class="bi bi-cloud-check me-1"></i>') + txt;
+}
+
+function scheduleLessonAutosave() {
+  if (!document.getElementById('lessonEditorForm')) return;
+  clearTimeout(lessonAutosaveTimer);
+  setAutosaveBadge('saving', 'รอสักครู่ กำลังบันทึกอัตโนมัติ...');
+  lessonAutosaveTimer = setTimeout(triggerLessonAutosaveNow, 750);
+}
+
+function triggerLessonAutosaveNow() {
+  const form = document.getElementById('lessonEditorForm');
+  if (!form) return;
+  if (lessonSavingNow) {
+    lessonPendingAgain = true;
+    return;
+  }
+  syncLessonWordEditor();
+  lessonSavingNow = true;
+  setAutosaveBadge('saving', 'กำลังบันทึกอัตโนมัติ...');
+  const fd = new FormData(form);
+  if (!document.getElementById('lessonPublishedChk')?.checked) {
+    fd.set('is_published', '0');
+  }
+
+  fetch(LESSON_AUTOSAVE_URL, { method: 'POST', body: fd })
+    .then(r => r.json())
+    .then(data => {
+      if (data.ok) {
+        if (data.lesson_id) {
+          const idEl = document.getElementById('lessonIdField');
+          const actEl = document.getElementById('lessonFormAction');
+          if (idEl && !idEl.value) {
+            idEl.value = data.lesson_id;
+            if (actEl) actEl.value = 'update_lesson';
+            try {
+              const u = new URL(window.location.href);
+              u.searchParams.delete('create');
+              u.searchParams.set('edit', String(data.lesson_id));
+              window.history.replaceState({}, '', u.toString());
+            } catch (e) {}
+          }
+          document.querySelectorAll('.quiz-lesson-id-input').forEach(inp => { inp.value = String(data.lesson_id); });
+          document.getElementById('lessonQuizActionBtns')?.classList.remove('d-none');
+          document.getElementById('lessonQuizAutosaveHint')?.classList.add('d-none');
+          const defQTitle = document.getElementById('aiQuizDefaultTitleInput');
+          const defQPrompt = document.getElementById('aiQuizDefaultPromptInput');
+          if (defQTitle && data.title && defQTitle.value === 'แบบทดสอบประจำบทเรียน') defQTitle.value = 'แบบทดสอบ: ' + data.title;
+          if (defQPrompt && data.title && !defQPrompt.value) defQPrompt.value = data.title;
+          if (data.unit_number) {
+            const ub = document.getElementById('editorUnitBadge');
+            if (ub) ub.innerText = String(data.unit_number);
+          }
+          if (data.document_pdf_url) {
+            const pdfBox = document.getElementById('lessonPdfCurrentBox');
+            if (pdfBox) pdfBox.innerHTML = `<a href="${data.document_pdf_url}" target="_blank" class="text-success fw-bold"><i class="bi bi-check-circle-fill me-1"></i>PDF ปัจจุบัน</a>`;
+          }
+          if (data.attachment_url) {
+            const attBox = document.getElementById('lessonAttachmentCurrentBox');
+            if (attBox) attBox.innerHTML = `<a href="${data.attachment_url}" target="_blank" class="text-primary fw-bold"><i class="bi bi-file-earmark me-1"></i>ไฟล์แนบปัจจุบัน</a>`;
+          }
+        }
+        setAutosaveBadge('ok', data.skipped ? 'พร้อมบันทึกอัตโนมัติ' : ('บันทึกอัตโนมัติแล้ว ' + (data.saved_at || '')));
+      } else {
+        setAutosaveBadge('error', 'บันทึกอัตโนมัติไม่สำเร็จ');
+      }
+    })
+    .catch(() => setAutosaveBadge('error', 'เชื่อมต่อไม่สำเร็จ'))
+    .finally(() => {
+      lessonSavingNow = false;
+      if (lessonPendingAgain) {
+        lessonPendingAgain = false;
+        triggerLessonAutosaveNow();
+      }
+    });
+}
+
+function updateLessonInteractivePreview() {
+  const sel = document.getElementById('lessonInteractiveSelect');
+  const wrap = document.getElementById('lessonInteractivePreviewWrap');
+  const lab = document.getElementById('lessonInteractivePreviewLab');
+  if (!sel || !wrap || !lab) return;
+  const val = sel.value;
+  if (!val) {
+    wrap.classList.add('d-none');
+    lab.innerHTML = '';
+    return;
+  }
+  wrap.classList.remove('d-none');
+  if (window.renderAlgoLabInto) {
+    window.renderAlgoLabInto(lab, val);
+  }
+}
+
+let nextQSlot = {{ editing_quiz.questions.count|default:0 }} + 10;
+function addInlineQuizQuestion() {
+  const box = document.getElementById('inlineQuizQuestionsBox');
+  if (!box) return;
+  const slot = ++nextQSlot;
+  const idx = box.querySelectorAll('.inline-q-card').length + 1;
+  const div = document.createElement('div');
+  div.className = 'card mb-2 border inline-q-card';
+  div.innerHTML = `
+    <input type="hidden" name="q_slot" value="${slot}">
+    <input type="hidden" name="q_id_${slot}" value="">
+    <div class="card-body p-2">
+      <div class="d-flex justify-content-between align-items-center mb-1">
+        <span class="badge bg-dark">ข้อที่ ${idx}</span>
+        <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="this.closest('.inline-q-card').remove()"><i class="bi bi-trash"></i></button>
+      </div>
+      <textarea name="q_text_${slot}" rows="2" class="form-control form-control-sm mb-2 fw-semibold" placeholder="โจทย์คำถาม" required></textarea>
+      <div class="row g-2 mb-2">
+        <div class="col-md-6"><input type="text" name="q_a_${slot}" class="form-control form-control-sm" placeholder="ตัวเลือก ก"></div>
+        <div class="col-md-6"><input type="text" name="q_b_${slot}" class="form-control form-control-sm" placeholder="ตัวเลือก ข"></div>
+        <div class="col-md-6"><input type="text" name="q_c_${slot}" class="form-control form-control-sm" placeholder="ตัวเลือก ค"></div>
+        <div class="col-md-6"><input type="text" name="q_d_${slot}" class="form-control form-control-sm" placeholder="ตัวเลือก ง"></div>
+      </div>
+      <div class="row g-2">
+        <div class="col-md-3">
+          <select name="q_ans_${slot}" class="form-select form-select-sm fw-bold">
+            <option value="A">เฉลย: ก</option><option value="B">เฉลย: ข</option><option value="C">เฉลย: ค</option><option value="D">เฉลย: ง</option>
+          </select>
+        </div>
+        <div class="col-md-9"><input type="text" name="q_exp_${slot}" class="form-control form-control-sm" placeholder="คำอธิบายเฉลย"></div>
+      </div>
+    </div>
+  `;
+  box.appendChild(div);
+}
+
+function reorderLessonRow(lessonId, direction) {
+  fetch(LESSON_REORDER_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF_TOKEN },
+    body: JSON.stringify({ lesson_id: lessonId, direction }),
+  })
+    .then(r => r.json())
+    .then(data => {
+      if (!data.ok || !Array.isArray(data.items)) return;
+      const container = document.getElementById('lessonsListContainer');
+      if (!container) return;
+      const mapEl = {};
+      container.querySelectorAll('.lesson-row-card').forEach(el => {
+        mapEl[el.dataset.lessonId] = el;
+      });
+      data.items.forEach(item => {
+        const card = mapEl[String(item.id)];
+        if (card) {
+          const badge = card.querySelector('.lesson-unit-label');
+          if (badge) badge.innerText = String(item.unit_number);
+          container.appendChild(card);
+        }
+      });
+    });
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  const surf = document.getElementById('lessonWordSurface');
+  if (surf) surf.addEventListener('input', scheduleLessonAutosave);
+  ['lessonTitleInput', 'lessonSummaryInput', 'lessonUnitInput', 'lessonVideoInput'].forEach(id => {
+    document.getElementById(id)?.addEventListener('input', scheduleLessonAutosave);
+  });
+  document.getElementById('lessonPublishedChk')?.addEventListener('change', triggerLessonAutosaveNow);
+  document.getElementById('lessonInteractiveSelect')?.addEventListener('change', () => {
+    updateLessonInteractivePreview();
+    triggerLessonAutosaveNow();
+  });
+  ['lessonPdfInput', 'lessonAttachmentInput', 'clearDocPdfChk', 'clearAttChk'].forEach(id => {
+    document.getElementById(id)?.addEventListener('change', triggerLessonAutosaveNow);
+  });
+  document.querySelectorAll('input[name="pdf_display_mode"]').forEach(r => {
+    r.addEventListener('change', triggerLessonAutosaveNow);
+  });
+});
+</script>
 {% endblock %}

@@ -17,5 +17,7 @@ echo "[2/3] Applying database migrations..."
 python3 manage.py migrate --noinput
 python3 -c "import os, django; os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'comsc4.settings'); django.setup(); from core.services import seed_initial_comsc4_data; seed_initial_comsc4_data(); print('Initial COMSC4 data ready!')"
 
-echo "[3/3] Starting COMSC4 server on 0.0.0.0:8000 ..."
-python3 manage.py runserver 0.0.0.0:8000
+HOST="${COMSC4_HOST:-0.0.0.0}"
+PORT="${COMSC4_PORT:-8004}"
+echo "[3/3] Starting COMSC4 server on ${HOST}:${PORT} ..."
+python3 manage.py runserver "${HOST}:${PORT}"

@@ -1,6 +1,6 @@
 {% extends 'base.html' %}
 {% load comsc4_tags %}
-{% block title %}กิจกรรม - COMSC4{% endblock %}
+{% block title %}กิจกรรม - {{ effective_site_title|default:site_setting.site_title }}{% endblock %}
 {% block page_header %}กิจกรรมของฉัน ({{ room_display_label }}){% endblock %}
 {% block extra_css %}
 <style>
@@ -50,6 +50,20 @@
     font-weight: 700;
     color: #1e3a8a;
   }
+  .ws-num-chip { cursor: grab; user-select: none; }
+  .ws-num-chip:active { cursor: grabbing; }
+  .ws-sort-cell { min-width: 56px; padding: 0.2rem 0.25rem; }
+  .ws-array-strip { display: flex; flex-wrap: wrap; gap: 0.45rem; }
+  .ws-array-box { min-width: 48px; text-align: center; }
+  .ws-array-val {
+    border: 2px solid #3b82f6;
+    background: #fff;
+    border-radius: 8px;
+    padding: 0.25rem 0.5rem;
+    font-weight: 800;
+    color: #1e3a8a;
+  }
+  .ws-array-idx { font-size: 0.72rem; color: #64748b; font-weight: 700; margin-top: 2px; }
 </style>
 {% endblock %}
 {% block content %}
@@ -60,7 +74,7 @@
     <div class="fw-bold text-dark"><i class="bi bi-bell-fill text-danger me-1"></i>แจ้งเตือนงานค้างของคุณ ({{ pending_activities|length }} กิจกรรม)</div>
     <div class="d-flex flex-wrap gap-1 mt-1">
       {% for pa in pending_activities %}
-      <a href="#actCard_{{ pa.id }}" class="badge bg-danger text-white text-decoration-none px-2 py-1">
+      <a href="?activity_id={{ pa.id }}" class="badge bg-danger text-white text-decoration-none px-2 py-1">
         {{ pa.title|truncatechars:32 }} {% if pa.due_date %}(ส่งภายใน {{ pa.due_date|date:"d/m H:i" }}){% endif %}
       </a>
       {% endfor %}
@@ -69,34 +83,46 @@
 </div>
 {% else %}
 <div class="alert alert-success border-success-subtle shadow-sm py-2 mb-3">
-  <i class="bi bi-check-circle-fill me-1"></i>ยอดเยี่ยม! คุณส่งครบทุกกิจกรรมแล้ว ({{ activities|length }}/{{ activities|length }})
+  <i class="bi bi-check-circle-fill me-1"></i>ยอดเยี่ยม! คุณส่งครบทุกใบงาน / กิจกรรมแล้ว ({{ activities|length }}/{{ activities|length }})
 </div>
 {% endif %}
 
 <div class="card shadow-sm">
   <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
-    <span><i class="bi bi-easel2-fill text-primary me-2"></i>รายการกิจกรรม &amp; ส่งผลงานของฉัน ({{ room_display_label }})</span>
+    <span><i class="bi bi-easel2-fill text-primary me-2"></i>ใบงาน / กิจกรรมของฉัน ({{ room_display_label }})</span>
     <div class="d-flex flex-wrap gap-1 align-items-center">
-      <a href="{% url 'core:student_activities' %}?activity_id=all" class="btn btn-sm py-0 px-2 {% if not selected_filter_activity_id %}btn-primary fw-bold{% else %}btn-outline-secondary{% endif %}">ทั้งหมด ({{ activities|length }})</a>
-      {% for a_tab in activities %}
-      <a href="?activity_id={{ a_tab.id }}" class="btn btn-sm py-0 px-2 {% if selected_filter_activity_id == a_tab.id %}btn-primary fw-bold{% else %}btn-outline-secondary{% endif %}">
-        {{ a_tab.title|truncatechars:20 }}
+      <a href="{% url 'core:student_activities' %}?activity_id=all" class="btn btn-sm py-0 px-2 {% if not current_activity and not selected_period_id %}btn-primary fw-bold{% else %}btn-outline-secondary{% endif %}">ทั้งหมด ({{ activities|length }})</a>
+      {% for pg in period_groups %}
+      <a href="{% url 'core:student_activities' %}?period_id={{ pg.period_id }}" class="btn btn-sm py-0 px-2 {% if not current_activity and selected_period_id == pg.period_id %}btn-success fw-bold{% else %}btn-outline-success{% endif %}">
+        {{ pg.label }} ({{ pg.activities|length }})
       </a>
       {% endfor %}
     </div>
   </div>
   <div class="card-body">
     <div class="alert alert-light border py-2 px-3 small mb-3 text-muted">
-      <i class="bi bi-shield-lock-fill text-success me-1"></i>ระบบแสดงเฉพาะใบงาน คำตอบ และสถานะของตัวคุณเอง (ไม่แสดงผลงานของนักเรียนคนอื่น)
+      <i class="bi bi-shield-lock-fill text-success me-1"></i>ระบบแสดงเฉพาะใบงาน คำตอบ และสถานะของตัวคุณเอง (แยกหน้าตามใบงานและช่วงคะแนน)
     </div>
 
-    {% for act in activities %}
-    {% with sub=my_subs|get_item:act.id %}
+    {% if current_activity %}
+      {% if same_period_activities|length > 1 %}
+      <div class="d-flex flex-wrap align-items-center gap-1 mb-3">
+        <span class="small fw-bold text-secondary me-1">{% if current_activity.score_period %}ช่วงที่ {{ current_activity.score_period.order_no }}{% else %}ใบงาน{% endif %}:</span>
+        {% for a_tab in same_period_activities %}
+        <a href="?activity_id={{ a_tab.id }}" class="btn btn-sm py-0 px-2 {% if current_activity.id == a_tab.id %}btn-primary fw-bold{% else %}btn-outline-secondary{% endif %}">
+          หน่วยที่ {{ a_tab.order_no }}: {{ a_tab.title|truncatechars:22 }}
+        </a>
+        {% endfor %}
+      </div>
+      {% endif %}
+
+    {% with act=current_activity sub=my_subs|get_item:current_activity.id %}
     <div id="actCard_{{ act.id }}"
-         class="border rounded-3 p-3 mb-4 {% if sub %}border-success-subtle bg-success-subtle bg-opacity-10{% elif selected_filter_activity_id == act.id %}border-2 border-primary bg-white{% else %}bg-white{% endif %}"
+         class="border border-2 border-primary-subtle rounded-3 p-3 mb-3 {% if sub %}bg-success-subtle bg-opacity-10{% else %}bg-white{% endif %}"
          {% if act.is_group_activity %}style="background-color:#fefce8 !important; border-color:#fde047 !important;"{% endif %}>
       <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
         <div>
+          <span class="badge bg-dark mb-1">หน่วยที่ {{ act.order_no }}</span>
           <span class="badge {% if act.activity_type == 'qa' %}bg-primary{% elif act.activity_type == 'image' %}bg-success{% elif act.activity_type == 'other_file' %}bg-dark{% else %}bg-secondary{% endif %} mb-1">
             {% if act.activity_type == 'qa' %}<i class="bi bi-chat-dots-fill me-1"></i>{% elif act.activity_type == 'image' %}<i class="bi bi-image-fill me-1"></i>{% elif act.activity_type == 'other_file' %}<i class="bi bi-file-earmark-arrow-up-fill me-1"></i>{% endif %}
             {{ act.get_activity_type_display }}
@@ -315,10 +341,48 @@
       </div>
       {% endif %}
 
+      {% if sub and sub.prelim_score != None and sub.score_awarded == None %}
+        <div class="alert alert-primary py-1 px-2 small mb-2">
+          <i class="bi bi-clipboard2-check-fill me-1"></i><b>ผลตรวจเบื้องต้นอัตโนมัติ:</b> ได้ <b>{{ sub.prelim_score|floatformat:1 }}/{{ act.max_score|floatformat:0 }} คะแนน</b> <span class="text-muted">(รอครูยืนยันคะแนนอีกครั้ง)</span>
+        </div>
+      {% endif %}
+
       {% if sub and sub.score_awarded != None %}
         <div class="alert alert-success py-1 px-2 small mb-2">
           ตรวจแล้ว{% if sub.graded_round_no %} (ครั้งที่ {{ sub.graded_round_no }}){% endif %}: ได้ <b>{{ sub.score_awarded }}/{{ act.max_score|floatformat:0 }} คะแนน</b> ({{ sub.feedback|default:"ดีมาก" }})
         </div>
+        {% if act.qa_rows %}
+        <div class="card border-info mb-3 shadow-sm">
+          <div class="card-header bg-info bg-opacity-10 py-2 fw-bold text-primary small">
+            <i class="bi bi-journal-check me-1"></i>ผลวิเคราะห์กระบวนการตอบรายข้อ (หลังครูตรวจแล้ว)
+          </div>
+          <div class="card-body py-2 d-flex flex-column gap-2 small">
+            {% for qrow in act.qa_rows %}
+            <div class="border rounded p-2 bg-light-subtle">
+              <div class="d-flex justify-content-between fw-bold mb-1">
+                <span>{{ qrow.no }}. {{ qrow.question }}</span>
+                <span class="badge {% if qrow.prelim_status == 'pass' %}bg-success{% elif qrow.prelim_status == 'partial' %}bg-info text-dark{% else %}bg-warning text-dark{% endif %}">
+                  {{ qrow.prelim_earned|default:0|floatformat:2 }}/{{ qrow.max_points|floatformat:2 }}
+                </span>
+              </div>
+              <div class="bg-white border rounded p-2 mb-1"><b>คำตอบของคุณ:</b> {{ qrow.answer|default:"-" }}</div>
+              {% if qrow.thinking_process %}
+                <div><b>กระบวนการตอบ:</b> {{ qrow.thinking_process }}</div>
+              {% endif %}
+              {% if qrow.strengths %}
+                <div class="text-success"><b>จุดเด่น:</b> {{ qrow.strengths }}</div>
+              {% endif %}
+              {% if qrow.missing_points %}
+                <div class="text-danger"><b>จุดที่ควรพัฒนา:</b> {{ qrow.missing_points }}</div>
+              {% endif %}
+              {% if qrow.model_hint %}
+                <div class="text-primary mt-1"><b>แนวคำตอบอ้างอิง:</b> {{ qrow.model_hint }}</div>
+              {% endif %}
+            </div>
+            {% endfor %}
+          </div>
+        </div>
+        {% endif %}
       {% endif %}
 
       {% if act.access.is_extended %}
@@ -348,6 +412,13 @@
         {% endif %}
       </div>
       {% else %}
+      {% if act.interactive_worksheet %}
+      <div class="interactive-ws-root"
+           data-activity-id="{{ act.id }}"
+           data-ws-type="{{ act.interactive_worksheet }}"
+           data-state-url="{% url 'core:api_activity_ws_state' act.id %}"
+           data-submit-url="{% url 'core:api_activity_ws_submit' act.id %}"></div>
+      {% else %}
       <form method="post" enctype="multipart/form-data" id="submitWorkForm_{{ act.id }}"
             onsubmit="return handleStudentActivitySubmit(event, {{ act.id }})">
         {% csrf_token %}
@@ -356,14 +427,49 @@
         <div class="mb-2">
           <input type="text" name="work_title" id="workTitleInput_{{ act.id }}" class="form-control form-control-sm fw-semibold"
                  oninput="resetStudentAiConfirm({{ act.id }})"
-                 placeholder="{% if act.activity_type == 'qa' %}หัวข้อคำตอบสั้นๆ (เช่น คำตอบ: 1 + 1 = 2){% elif act.activity_type == 'image' %}ชื่อผลไม้ / หัวข้อภาพ (เช่น แอปเปิ้ล, แตงโม){% else %}หัวข้อผลงานของคุณ{% endif %}"
+                 placeholder="{% if act.activity_type == 'qa' %}หัวข้อคำตอบ (ไม่บังคับ){% elif act.activity_type == 'image' %}ชื่อผลไม้ / หัวข้อภาพ (เช่น แอปเปิ้ล, แตงโม){% else %}หัวข้อผลงานของคุณ{% endif %}"
                  value="{{ sub.work_title }}">
         </div>
+        {% if act.qa_rows %}
+        <div class="border rounded-3 p-2 mb-2 bg-light-subtle" id="qaQuestionsBox_{{ act.id }}">
+          <div class="d-flex justify-content-between align-items-center mb-2">
+            <span class="small fw-bold text-primary"><i class="bi bi-pencil-square me-1"></i>คำถามท้ายใบงาน</span>
+            <span class="badge bg-primary">{{ act.qa_rows|length }} ข้อ</span>
+          </div>
+          {% for qrow in act.qa_rows %}
+          <div class="mb-2 p-2 bg-white border rounded">
+            <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
+              <div class="small fw-bold mb-0">{{ qrow.no }}. {{ qrow.question }}</div>
+              <div class="text-nowrap">
+                <span class="badge bg-light text-dark border">{{ qrow.max_points|floatformat:2 }} คะแนน</span>
+                {% if qrow.prelim_status == 'pass' %}
+                  <span class="badge bg-success">เบื้องต้น {{ qrow.prelim_earned|floatformat:2 }}</span>
+                {% elif qrow.prelim_status == 'partial' %}
+                  <span class="badge bg-info text-dark">เบื้องต้น {{ qrow.prelim_earned|floatformat:2 }}</span>
+                {% elif qrow.prelim_status == 'warning' or qrow.prelim_status == 'empty' %}
+                  <span class="badge bg-warning text-dark">เบื้องต้น {{ qrow.prelim_earned|default:0|floatformat:2 }}</span>
+                {% endif %}
+              </div>
+            </div>
+            <textarea name="qa_answer_{{ qrow.no }}" id="qaAnswer_{{ act.id }}_{{ qrow.no }}" rows="3"
+                      class="form-control form-control-sm qa-answer-input" style="min-height:84px; resize:vertical;" data-qno="{{ qrow.no }}"
+                      oninput="resetStudentAiConfirm({{ act.id }})">{{ qrow.answer }}</textarea>
+            {% if qrow.prelim_feedback %}
+              <div class="mt-1 {% if qrow.prelim_status == 'pass' %}text-success{% elif qrow.prelim_status == 'partial' %}text-primary{% else %}text-danger{% endif %}" style="font-size:.75rem;">
+                <i class="bi bi-info-circle me-1"></i>{{ qrow.prelim_feedback }}
+              </div>
+            {% endif %}
+          </div>
+          {% endfor %}
+        </div>
+        <textarea name="work_text" id="workTextInput_{{ act.id }}" class="d-none">{{ sub.work_text }}</textarea>
+        {% else %}
         <div class="mb-2">
           <textarea name="work_text" id="workTextInput_{{ act.id }}" rows="2" class="form-control form-control-sm"
                     oninput="resetStudentAiConfirm({{ act.id }})"
-                    placeholder="{% if act.activity_type == 'qa' %}พิมพ์คำตอบของคุณที่นี่...{% elif act.activity_type == 'image' %}ระบุชื่อผลไม้และเหตุผลสั้นๆ ที่ชื่นชอบ...{% else %}อธิบายแนวคิด / โค้ดโปรแกรม / ลิงก์ผลงาน{% endif %}">{{ sub.work_text }}</textarea>
+                    {% if act.activity_type != 'qa' %}placeholder="{% if act.activity_type == 'image' %}ระบุชื่อผลไม้และเหตุผลสั้นๆ ที่ชื่นชอบ...{% else %}อธิบายแนวคิด / โค้ดโปรแกรม / ลิงก์ผลงาน{% endif %}"{% endif %}>{{ sub.work_text }}</textarea>
         </div>
+        {% endif %}
         <div id="aiCheckResult_{{ act.id }}" class="d-none mb-2"></div>
         <div class="input-group input-group-sm">
           <input type="file" name="work_file" id="workFileInput_{{ act.id }}" class="form-control"
@@ -378,9 +484,72 @@
         </div>
       </form>
       {% endif %}
+      {% endif %}
     </div>
     {% endwith %}
-    {% endfor %}
+
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pt-2 border-top">
+      {% if prev_activity %}
+        <a href="?activity_id={{ prev_activity.id }}" class="btn btn-sm btn-outline-secondary fw-semibold">
+          <i class="bi bi-chevron-left me-1"></i>{{ prev_activity.order_no }}: {{ prev_activity.title|truncatechars:28 }}
+        </a>
+      {% else %}<span></span>{% endif %}
+      <a href="?activity_id=all" class="btn btn-sm btn-light border"><i class="bi bi-grid-3x3-gap me-1"></i>สารบัญใบงาน / กิจกรรม (แยกตามช่วงคะแนน)</a>
+      {% if next_activity %}
+        <a href="?activity_id={{ next_activity.id }}" class="btn btn-sm btn-primary fw-semibold">
+          {{ next_activity.order_no }}: {{ next_activity.title|truncatechars:28 }}<i class="bi bi-chevron-right ms-1"></i>
+        </a>
+      {% else %}<span></span>{% endif %}
+    </div>
+
+    {% else %}
+      {% for pg in visible_period_groups %}
+      <div class="card border shadow-sm mb-3">
+        <div class="card-header bg-light d-flex flex-wrap justify-content-between align-items-center gap-2">
+          <div class="fw-bold text-dark">
+            <i class="bi bi-folder2-open text-primary me-1"></i>{{ pg.label }}
+          </div>
+          <div class="d-flex flex-wrap gap-1">
+            <span class="badge bg-success">ส่งแล้ว {{ pg.submitted_count }}/{{ pg.activities|length }}</span>
+            {% if pg.pending_count %}<span class="badge bg-danger">ค้าง {{ pg.pending_count }}</span>{% endif %}
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="row g-3">
+            {% for act in pg.activities %}
+            {% with sub=my_subs|get_item:act.id %}
+            <div class="col-md-6 col-xl-4">
+              <a href="?activity_id={{ act.id }}" class="card h-100 text-decoration-none text-dark border {% if sub %}border-success-subtle bg-success-subtle bg-opacity-10{% else %}border-primary-subtle{% endif %} shadow-sm">
+                <div class="card-body d-flex flex-column justify-content-between gap-2">
+                  <div>
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-1 mb-1">
+                      <span class="badge bg-dark">หน่วยที่ {{ act.order_no }}</span>
+                      {% if sub %}
+                        <span class="badge bg-success"><i class="bi bi-check-circle-fill me-1"></i>ส่งแล้ว</span>
+                      {% else %}
+                        <span class="badge bg-danger">งานค้าง</span>
+                      {% endif %}
+                    </div>
+                    <h6 class="fw-bold mb-1">{{ act.title }}</h6>
+                    {% if act.description %}<p class="small text-secondary mb-2">{{ act.description|truncatechars:100 }}</p>{% endif %}
+                  </div>
+                  <div class="d-flex flex-wrap gap-1 align-items-center">
+                    <span class="badge bg-primary">{{ act.max_score|floatformat:0 }} คะแนน</span>
+                    <span class="badge bg-light text-dark border">{{ act.get_activity_type_display }}</span>
+                    <span class="badge bg-success-subtle text-success border border-success-subtle">ส่งแล้ว {{ act.room_submitted_count }}/{{ act.room_total_students }}</span>
+                  </div>
+                </div>
+              </a>
+            </div>
+            {% endwith %}
+            {% endfor %}
+          </div>
+        </div>
+      </div>
+      {% empty %}
+      <div class="alert alert-info mb-0">ยังไม่มีใบงาน / กิจกรรมในระบบ</div>
+      {% endfor %}
+    {% endif %}
   </div>
 </div>
 
@@ -470,11 +639,21 @@ function renderAiCheckFeedback(actId, data) {
   if (!box) return;
   const parts = [];
   const isWarn = (!data.is_sufficient || !data.is_relevant);
+  const prelimBadge = (data.prelim_score !== undefined && data.prelim_score !== null)
+    ? ` <span class="badge bg-primary ms-1">ประเมินเบื้องต้น ${data.prelim_score}/${data.max_score || ''} คะแนน (รอครูยืนยัน)</span>`
+    : '';
   parts.push(
     `<div class="alert ${isWarn ? 'alert-warning' : 'alert-success'} py-1 px-2 small mb-1">`
-    + `<i class="bi bi-stars me-1"></i><b>${data.ai_engine || 'AI'}:</b> ${data.ai_feedback || ''}`
+    + `<i class="bi bi-stars me-1"></i><b>${data.ai_engine || 'AI'}:</b> ${data.ai_feedback || ''}${prelimBadge}`
     + `</div>`
   );
+  if (Array.isArray(data.items) && data.items.length > 0) {
+    const itemLines = data.items.map(it => {
+      const cls = it.status === 'pass' ? 'text-success' : (it.status === 'partial' ? 'text-primary' : 'text-danger');
+      return `<div><b>ข้อ ${it.no}:</b> <span class="${cls}">${it.feedback}</span> (${it.earned}/${it.max_points})</div>`;
+    }).join('');
+    parts.push(`<div class="border rounded bg-white p-2 mb-1" style="font-size:.78rem;">${itemLines}</div>`);
+  }
   if (data.is_similar && data.similarity_warning) {
     parts.push(
       `<div class="alert alert-danger py-1 px-2 small mb-0 fw-bold">`
@@ -499,6 +678,11 @@ function runStudentAiCheck(actId, fromSubmit) {
   fd.append('work_title', titleEl ? titleEl.value : '');
   fd.append('work_text', textEl ? textEl.value : '');
   fd.append('has_file', (fileEl && fileEl.files && fileEl.files.length > 0) ? '1' : '0');
+  if (form) {
+    form.querySelectorAll('.qa-answer-input').forEach(el => {
+      fd.append(`qa_answer_${el.dataset.qno}`, el.value || '');
+    });
+  }
 
   return fetch(`/api/activities/${actId}/ai-check/`, { method: 'POST', body: fd })
     .then(r => r.json())
@@ -532,4 +716,5 @@ function handleStudentActivitySubmit(ev, actId) {
   return false;
 }
 </script>
+<script src="/static/js/interactive_worksheets.js?v=20261203b"></script>
 {% endblock %}

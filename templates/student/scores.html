@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% block title %}คะแนนและสถิติของคุณ - COMSC4{% endblock %}
+{% block title %}คะแนนและสถิติของคุณ - {{ effective_site_title|default:site_setting.site_title }}{% endblock %}
 {% block page_header %}คะแนนและสถิติของคุณ{% endblock %}
 {% block extra_css %}
 <style>
@@ -19,16 +19,19 @@
 {% if rank_overview %}
 <div class="card mb-3 border-primary border-opacity-25 shadow-sm">
   <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2 bg-light">
-    <span class="fw-bold"><i class="bi bi-trophy-fill text-warning me-2"></i>เกณฑ์ระดับถ้วยรางวัลทั้ง 7 ระดับ</span>
+    <div>
+      <span class="fw-bold"><i class="bi bi-trophy-fill text-warning me-2"></i>เกณฑ์ระดับถ้วยรางวัลทั้ง 7 ระดับ</span>
+      <div class="text-muted" style="font-size:0.74rem;">คิดจาก คะแนนรวมใบงาน + คะแนนพิเศษ หักคะแนนติดลบ รวมตามช่วงคะแนน</div>
+    </div>
     {% if rank_overview.overall_rank %}
     <div class="d-flex align-items-center gap-2 small">
       <img src="{{ rank_overview.overall_rank.icon_url }}" alt="{{ rank_overview.overall_rank.name }}" style="width:26px;height:26px;object-fit:contain;">
-      <span>รวม 2 ช่วง:</span>
+      <span>รวมทุกช่วงคะแนน:</span>
       <span class="badge px-2 py-1" style="background:{{ rank_overview.overall_rank.color_hex }};color:#fff;">
         {{ rank_overview.overall_rank.name }}
       </span>
       <span class="fw-bold text-dark">{{ rank_overview.overall_percent|floatformat:1 }}%</span>
-      <span class="text-muted">({{ rank_overview.overall_score|floatformat:1 }} / {{ rank_overview.overall_max|floatformat:0 }} คะแนน)</span>
+      <span class="text-muted">{{ rank_overview.overall_score|floatformat:1 }} / {{ rank_overview.overall_max|floatformat:-1 }} คะแนน</span>
     </div>
     {% endif %}
   </div>
@@ -84,9 +87,9 @@
               <span class="fs-3 fw-bold text-dark">{{ ps.percent|floatformat:1 }}%</span>
             </div>
             <div class="small text-muted mt-1">
-              คะแนนรวมช่วงนี้: <b>{{ ps.net_pts|floatformat:1 }} / {{ ps.max_score|floatformat:0 }}</b> คะแนน
+              คะแนนรวมช่วงนี้: <b>{{ ps.net_pts|floatformat:1 }} / {{ ps.max_score|floatformat:-1 }}</b> คะแนน
               {% if ps.next_rank %}
-                · ถัดไป: <b>{{ ps.next_rank.name }}</b> ({{ ps.next_rank.condition_display }})
+                · ถัดไป: <b>{{ ps.next_rank.name }}</b> · {{ ps.next_rank.condition_display }}
               {% endif %}
             </div>
             <div class="progress mt-2" style="height:8px;">
@@ -98,28 +101,28 @@
         <div class="row g-2 text-center">
           <div class="col-3">
             <div class="border rounded-2 p-2 bg-light h-100">
-              <div class="text-muted" style="font-size:0.7rem;">คะแนนกิจกรรม</div>
+              <div class="text-muted" style="font-size:0.7rem;">คะแนนใบงาน</div>
               <div class="fw-bold small">{{ ps.activity_pts|floatformat:2 }}</div>
               {% if ps.period.score_calc_mode == 'proportional' and ps.raw_activity_pts != ps.activity_pts %}
-                <div class="text-muted" style="font-size:0.65rem;">(ดิบ {{ ps.raw_activity_pts|floatformat:1 }})</div>
+                <div class="text-muted" style="font-size:0.65rem;">ดิบ {{ ps.raw_activity_pts|floatformat:1 }}</div>
               {% endif %}
             </div>
           </div>
           <div class="col-3">
             <div class="border rounded-2 p-2 bg-light h-100">
-              <div class="text-muted" style="font-size:0.7rem;">บวก (+)</div>
+              <div class="text-muted" style="font-size:0.7rem;">คะแนนพิเศษ</div>
               <div class="fw-bold small text-success">+{{ ps.plus_pts|floatformat:1 }}</div>
             </div>
           </div>
           <div class="col-3">
             <div class="border rounded-2 p-2 bg-light h-100">
-              <div class="text-muted" style="font-size:0.7rem;">ลบ (-)</div>
+              <div class="text-muted" style="font-size:0.7rem;">คะแนนติดลบ</div>
               <div class="fw-bold small text-danger">{{ ps.minus_pts|floatformat:1 }}</div>
             </div>
           </div>
           <div class="col-3">
             <div class="border rounded-2 p-2 bg-primary-subtle border-primary-subtle h-100">
-              <div class="text-muted" style="font-size:0.7rem;">รวมช่วงนี้</div>
+              <div class="text-muted" style="font-size:0.7rem;">สุทธิช่วงนี้</div>
               <div class="fw-bold small text-primary">{{ ps.net_pts|floatformat:1 }}</div>
             </div>
           </div>

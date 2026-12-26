@@ -1,0 +1,827 @@
+{% extends "base.html" %}
+{% block title %}บัญชีห้อง (ห้องของฉัน){% endblock %}
+{% block extra_css %}
+<style>
+  .fin-report-sheet {
+    background: #fff;
+    border: 1px solid #cbd5e1;
+    border-radius: .5rem;
+    padding: 1.25rem 1.5rem;
+  }
+  .fin-report-sec-hdr {
+    padding: .4rem .65rem;
+    border: 1px solid #94a3b8;
+    border-bottom: 0;
+    font-size: .9rem;
+  }
+  .fin-report-sec-dep { background: #dbeafe; }
+  .fin-report-sec-adv { background: #fef3c7; }
+  .fin-report-table { font-size: .84rem; margin-bottom: 0; }
+  .fin-report-table th, .fin-report-table td { padding: .3rem .45rem; border-color: #64748b !important; }
+  @media print {
+    @page { size: A4 portrait; margin: 10mm; }
+    .sidebar, .top-bar, .no-print, .fin-manage-wrap, .nav-tabs, .fin-kpi-row, .fin-page-header, .modal { display: none !important; }
+    .main-content { margin-left: 0 !important; padding: 0 !important; width: 100% !important; }
+    #finSinglePageReport {
+      display: block !important;
+      box-shadow: none !important;
+      border: none !important;
+      padding: 0 !important;
+      margin: 0 !important;
+      font-size: 11px !important;
+    }
+    .fin-report-section { page-break-inside: avoid; margin-bottom: .65rem !important; }
+    .fin-report-sec-hdr { padding: 3px 6px !important; font-size: 11px !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .fin-report-table { font-size: 10.5px !important; }
+    .fin-report-table th, .fin-report-table td { padding: 2px 5px !important; }
+    .fin-report-sec-dep, .fin-report-sec-adv, .table-success, .table-light { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  }
+</style>
+{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 fin-page-header no-print">
+  <div>
+    <h3 class="mb-0"><i class="bi bi-wallet2 me-2 text-success"></i>บัญชีห้อง (ห้องของฉัน)</h3>
+    {% if hr_cls %}<small class="text-muted">ห้อง: <strong>{{ hr_cls.name }} ({{ hr_cls.code }})</strong> · ปีการศึกษา {{ cur_yr }} · ช่วงรายงาน: <strong class="text-primary">{{ report_range_label }}</strong></small>{% endif %}
+  </div>
+  <a href="{% url 'core:homeroom_dashboard' %}" class="btn btn-outline-secondary btn-sm no-print"><i class="bi bi-arrow-left me-1"></i>กลับแดชบอร์ด</a>
+</div>
+
+{% if not hr_code %}
+<div class="alert alert-warning">ยังไม่ได้กำหนด ชั้น/ห้อง ประจำชั้น ใน <a href="{% url 'core:admin_oauth_settings' %}">ตั้งค่าระบบ</a></div>
+{% else %}
+
+<!-- รายงานบัญชีห้อง (กำหนด วัน/เดือน/ปี ตั้งแต่-ถึง ค่าเริ่มต้น = ทั้งหมด) -->
+<div class="card shadow-sm mb-4 no-print">
+  <div class="card-body py-2">
+    <form method="get" class="row g-2 align-items-end">
+      <div class="col-md-3">
+        <label class="form-label small fw-semibold mb-1"><i class="bi bi-file-earmark-bar-graph me-1 text-primary"></i>รายงานตั้งแต่วันที่</label>
+        <input type="date" name="start_date" id="finStartDate" value="{{ start_date_iso }}" class="form-control form-control-sm">
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small fw-semibold mb-1">ถึงวันที่</label>
+        <input type="date" name="end_date" id="finEndDate" value="{{ end_date_iso }}" class="form-control form-control-sm">
+      </div>
+      <div class="col-md-6 d-flex flex-wrap gap-1 justify-content-md-end align-items-center">
+        <button type="button" class="btn btn-outline-secondary btn-sm" onclick="setFinPreset('month')">เดือนนี้</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" onclick="setFinPreset('year')">ปีนี้</button>
+        <button type="submit" name="tab" value="report" class="btn btn-primary btn-sm"><i class="bi bi-funnel me-1"></i>ดูรายงาน</button>
+        {% if is_filtered %}
+          <a href="?tab={{ active_tab }}" class="btn btn-outline-secondary btn-sm">ทั้งหมด</a>
+        {% endif %}
+        <button type="button" class="btn btn-outline-warning btn-sm" data-bs-toggle="modal" data-bs-target="#transferFinModal">
+          <i class="bi bi-arrow-left-right me-1"></i>โอน/เบิกชดเชย
+        </button>
+        <button type="button" class="btn btn-outline-dark btn-sm" onclick="window.print()"><i class="bi bi-printer me-1"></i>พิมพ์รายงาน</button>
+        <a href="?tab={{ active_tab }}&start_date={{ start_date_iso }}&end_date={{ end_date_iso }}&export=xlsx" class="btn btn-success btn-sm">
+          <i class="bi bi-file-earmark-excel-fill me-1"></i>ส่งออกรายงาน Excel
+        </a>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- สรุปยอดคงเหลือทั้ง 2 บัญชี (บัญชีเงินห้องก่อน ตามด้วยบัญชีเงินสำรองจ่าย) + รวมทั้งหมด -->
+<div class="row g-3 mb-4 fin-kpi-row no-print">
+  <div class="col-md-4">
+    <div class="card shadow-sm border-0 border-start border-4 border-primary h-100">
+      <div class="card-body">
+        <div class="small text-muted fw-semibold">คงเหลือ บัญชีเงินห้อง (บัญชีเงินฝาก)</div>
+        <div class="fs-3 fw-bold text-primary">{{ deposit_data.balance_fmt }} <small class="fs-6 fw-normal text-muted">บาท</small></div>
+        <div class="small text-muted">รับ {{ deposit_data.total_income_fmt }} · จ่าย {{ deposit_data.total_expense_fmt }}</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-4">
+    <div class="card shadow-sm border-0 border-start border-4 border-warning h-100">
+      <div class="card-body">
+        <div class="small text-muted fw-semibold">คงเหลือ บัญชีเงินสำรองจ่าย</div>
+        <div class="fs-3 fw-bold text-warning-emphasis">{{ advance_data.balance_fmt }} <small class="fs-6 fw-normal text-muted">บาท</small></div>
+        <div class="small text-muted">รับ {{ advance_data.total_income_fmt }} · จ่าย {{ advance_data.total_expense_fmt }}</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-4">
+    <div class="card shadow-sm border-0 border-start border-4 border-success h-100 bg-success bg-opacity-10">
+      <div class="card-body d-flex flex-column justify-content-between">
+        <div>
+          <div class="small text-success fw-bold">ยอดคงเหลือรวมทั้งหมด (2 บัญชี)</div>
+          <div class="fs-2 fw-bold text-success">{{ combined_balance_fmt }} <small class="fs-6 fw-normal">บาท</small></div>
+          <div class="small text-muted">รับรวม {{ combined_income_fmt }} · จ่ายรวม {{ combined_expense_fmt }}</div>
+        </div>
+        <div class="mt-2">
+          <textarea id="combinedCopyText" class="d-none">{{ combined_copy_text }}</textarea>
+          <button type="button" class="btn btn-sm btn-success" onclick="copyFinText('combinedCopyText', this)">
+            <i class="bi bi-clipboard-check me-1"></i>คัดลอกสรุปยอด &amp; เลขบัญชีทั้งหมด
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Tabs -->
+<ul class="nav nav-tabs mb-3 no-print" role="tablist">
+  <li class="nav-item">
+    <a class="nav-link {% if active_tab == 'all' %}active fw-bold{% endif %}" href="?tab=all&start_date={{ start_date_iso }}&end_date={{ end_date_iso }}">
+      <i class="bi bi-grid-fill me-1"></i>จัดการทั้งหมด (2 บัญชี)
+    </a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link {% if active_tab == 'report' %}active fw-bold{% endif %}" href="?tab=report&start_date={{ start_date_iso }}&end_date={{ end_date_iso }}">
+      <i class="bi bi-file-earmark-text me-1"></i>รายงานบัญชีห้อง (หน้าเดียว)
+    </a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link {% if active_tab == 'deposit' %}active fw-bold{% endif %}" href="?tab=deposit&start_date={{ start_date_iso }}&end_date={{ end_date_iso }}">
+      <i class="bi bi-bank me-1"></i>บัญชีเงินห้อง (บัญชีเงินฝาก)
+    </a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link {% if active_tab == 'advance' %}active fw-bold{% endif %}" href="?tab=advance&start_date={{ start_date_iso }}&end_date={{ end_date_iso }}">
+      <i class="bi bi-cash-coin me-1"></i>บัญชีเงินสำรองจ่าย
+    </a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link {% if active_tab == 'fees' %}active fw-bold{% endif %}" href="?tab=fees">
+      <i class="bi bi-receipt-cutoff me-1 text-success"></i>เก็บเงินห้องรายคน ({{ fee_collections|length }})
+    </a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link {% if active_tab == 'audit' %}active fw-bold{% endif %}" href="?tab=audit">
+      <i class="bi bi-clock-history me-1 text-secondary"></i>ประวัติการแก้ไข ({{ audit_logs|length }})
+    </a>
+  </li>
+</ul>
+
+<!-- รายงานบัญชีห้องแบบหน้าเดียว (แสดงผลใน tab=report และใช้พิมพ์ลงบน 1 หน้าเดียวจากทุกแท็บ) -->
+<div id="finSinglePageReport" class="card shadow-sm mb-4 fin-report-sheet {% if active_tab != 'report' %}d-none d-print-block{% endif %}">
+  <div class="text-center border-bottom pb-2 mb-3">
+    <h5 class="mb-1 fw-bold">รายงานบัญชีห้อง {{ hr_cls.name|default:hr_code }} ปีการศึกษา {{ cur_yr }}</h5>
+    <div class="small text-muted">ช่วงวันที่รายงาน: <strong class="text-dark">{{ report_range_label }}</strong></div>
+  </div>
+
+  {% for item in accounts_data %}
+  <div class="fin-report-section mb-3">
+    <div class="fin-report-sec-hdr d-flex flex-wrap justify-content-between align-items-center gap-2 {% if item.account_type == 'deposit' %}fin-report-sec-dep{% else %}fin-report-sec-adv{% endif %}">
+      <div>
+        <strong>{{ forloop.counter }}. {{ item.label }}</strong>
+        <span class="ms-2 text-muted small">
+          ธนาคาร: {{ item.account.bank_name|default:"-" }} · เลขที่: {{ item.account.account_number|default:"-" }} · ชื่อบัญชี: {{ item.account.account_holder|default:"-" }}
+        </span>
+      </div>
+      <span class="fw-bold {% if item.balance < 0 %}text-danger{% endif %}">คงเหลือ {{ item.balance_fmt }} บาท</span>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-sm table-bordered align-middle fin-report-table">
+        <thead class="table-light text-center">
+          <tr>
+            <th style="width:95px;">วันที่</th>
+            <th>รายการ</th>
+            <th style="width:105px;">รับ (บาท)</th>
+            <th style="width:105px;">จ่าย (บาท)</th>
+            <th style="width:115px;">คงเหลือ (บาท)</th>
+            <th style="width:155px;">หมายเหตุ</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% if start_date %}
+          <tr class="table-info fw-semibold">
+            <td class="text-center text-nowrap">{{ start_date|date:"d/m/Y" }}</td>
+            <td>ยอดยกมา (ก่อนช่วงรายงาน)</td>
+            <td class="text-end">-</td>
+            <td class="text-end">-</td>
+            <td class="text-end fw-bold">{{ item.opening_balance_fmt }}</td>
+            <td class="small text-muted">-</td>
+          </tr>
+          {% endif %}
+          {% for er in item.entries %}
+          <tr>
+            <td class="text-center text-nowrap">{{ er.thai_date }}</td>
+            <td>{{ er.entry.description }}</td>
+            <td class="text-end text-success">{% if er.income %}+{{ er.income_fmt }}{% else %}-{% endif %}</td>
+            <td class="text-end text-danger">{% if er.expense %}-{{ er.expense_fmt }}{% else %}-{% endif %}</td>
+            <td class="text-end fw-semibold {% if er.running < 0 %}text-danger{% endif %}">{{ er.running_fmt }}</td>
+            <td class="small text-muted">{{ er.entry.note|default:"-" }}</td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="6" class="text-center text-muted py-2">ไม่มีรายการในช่วงวันที่ที่เลือก</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot class="fw-bold {% if item.account_type == 'deposit' %}fin-report-sec-dep{% else %}fin-report-sec-adv{% endif %}">
+          <tr>
+            <td colspan="2" class="text-end">สรุป {{ item.label }}</td>
+            <td class="text-end text-success">{{ item.total_income_fmt }}</td>
+            <td class="text-end text-danger">{{ item.total_expense_fmt }}</td>
+            <td class="text-end {% if item.balance < 0 %}text-danger{% else %}text-primary{% endif %}">{{ item.balance_fmt }}</td>
+            <td class="small">{% if start_date %}ยอดยกมา {{ item.opening_balance_fmt }}{% endif %}</td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </div>
+  {% endfor %}
+
+  <!-- สรุปรวมทั้งหมดทั้ง 2 บัญชี -->
+  <div class="fin-report-section mt-3">
+    <div class="fw-bold small mb-1"><i class="bi bi-calculator me-1"></i>สรุปยอดคงเหลือรวมทั้งหมด (ทั้ง 2 บัญชี)</div>
+    <div class="table-responsive">
+      <table class="table table-sm table-bordered align-middle fin-report-table">
+        <thead class="table-light text-center">
+          <tr>
+            <th>ประเภทบัญชี</th>
+            <th style="width:110px;">ยอดยกมา</th>
+            <th style="width:110px;">รวมรับ</th>
+            <th style="width:110px;">รวมจ่าย</th>
+            <th style="width:125px;">ยอดคงเหลือ</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in accounts_data %}
+          <tr>
+            <td>{{ forloop.counter }}. {{ item.label }}</td>
+            <td class="text-end">{{ item.opening_balance_fmt }}</td>
+            <td class="text-end text-success">{{ item.total_income_fmt }}</td>
+            <td class="text-end text-danger">{{ item.total_expense_fmt }}</td>
+            <td class="text-end fw-semibold">{{ item.balance_fmt }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot class="table-success fw-bold">
+          <tr>
+            <td class="text-end">ยอดคงเหลือรวมทั้งหมด (2 บัญชี)</td>
+            <td class="text-end">{{ combined_opening_fmt }}</td>
+            <td class="text-end text-success">{{ combined_income_fmt }}</td>
+            <td class="text-end text-danger">{{ combined_expense_fmt }}</td>
+            <td class="text-end text-success">{{ combined_balance_fmt }}</td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </div>
+
+  <!-- ลงชื่อ ครูที่ปรึกษาคนแรกคนเดียว ท้ายรายงาน -->
+  <div class="d-flex justify-content-end mt-4 pt-2 fin-report-signature" id="finReportSignatureBlock">
+    <div class="text-center" style="min-width:250px;">
+      <div class="mb-2">ลงชื่อ ......................................................</div>
+      <div class="fw-bold">( {% if first_advisor and first_advisor.full_name %}{{ first_advisor.full_name }}{% else %}............................................{% endif %} )</div>
+      <div>ครูที่ปรึกษา</div>
+    </div>
+  </div>
+</div>
+
+{% if active_tab == 'all' or active_tab == 'deposit' or active_tab == 'advance' %}
+<div class="fin-manage-wrap no-print">
+<datalist id="thaiBankList">
+  <option value="ธนาคารกสิกรไทย (KBANK)">
+  <option value="ธนาคารไทยพาณิชย์ (SCB)">
+  <option value="ธนาคารกรุงไทย (KTB)">
+  <option value="ธนาคารกรุงเทพ (BBL)">
+  <option value="ธนาคารกรุงศรีอยุธยา (BAY)">
+  <option value="ธนาคารทีเอ็มบีธนชาต (ttb)">
+  <option value="ธนาคารออมสิน (GSB)">
+  <option value="พร้อมเพย์ (PromptPay)">
+</datalist>
+
+{% for item in accounts_data %}
+{% if active_tab == 'all' or active_tab == item.account_type %}
+<div class="card shadow-sm mb-4">
+  <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <div>
+      <span class="fw-bold fs-5">
+        {% if item.account_type == 'advance' %}
+          <i class="bi bi-cash-coin me-1 text-warning"></i>
+        {% else %}
+          <i class="bi bi-bank me-1 text-primary"></i>
+        {% endif %}
+        {{ item.label }}
+      </span>
+      {% if item.account.bank_name or item.account.account_number %}
+        <span class="badge bg-light text-dark border ms-2">{{ item.account.bank_name|default:"-" }} · {{ item.account.account_number|default:"-" }}</span>
+      {% endif %}
+    </div>
+    <span class="badge {% if item.balance >= 0 %}bg-success{% else %}bg-danger{% endif %} fs-6">
+      คงเหลือ: {{ item.balance_fmt }} บาท
+    </span>
+  </div>
+  <div class="card-body">
+    <!-- ข้อมูลธนาคาร & ข้อความสำหรับ Copy -->
+    <div class="row g-3 mb-4 pb-3 border-bottom">
+      <div class="col-lg-7">
+        <form method="post" class="row g-2 align-items-end">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="save_account_info">
+          <input type="hidden" name="tab" value="{{ active_tab }}">
+          <input type="hidden" name="account_type" value="{{ item.account_type }}">
+          <div class="col-md-4">
+            <label class="form-label small fw-semibold mb-1">ธนาคาร</label>
+            <input type="text" name="bank_name" list="thaiBankList" class="form-control form-control-sm" value="{{ item.account.bank_name }}" placeholder="เช่น ธนาคารกสิกรไทย">
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small fw-semibold mb-1">เลขที่บัญชี</label>
+            <input type="text" name="account_number" class="form-control form-control-sm" value="{{ item.account.account_number }}" placeholder="เช่น 123-4-56789-0">
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small fw-semibold mb-1">ชื่อเจ้าของบัญชี</label>
+            <input type="text" name="account_holder" class="form-control form-control-sm" value="{{ item.account.account_holder }}" placeholder="ชื่อ-นามสกุล">
+          </div>
+          <div class="col-md-9">
+            <label class="form-label small fw-semibold mb-1">หมายเหตุบัญชี</label>
+            <input type="text" name="note" class="form-control form-control-sm" value="{{ item.account.note }}" placeholder="รายละเอียดเพิ่มเติม (ถ้ามี)">
+          </div>
+          <div class="col-md-3 d-grid">
+            <button type="submit" class="btn btn-sm btn-primary"><i class="bi bi-save me-1"></i>บันทึกบัญชี</button>
+          </div>
+        </form>
+      </div>
+      <div class="col-lg-5">
+        <div class="d-flex justify-content-between align-items-center mb-1">
+          <label class="form-label small fw-semibold mb-0">ข้อความสำหรับ Copy ไปใช้งาน</label>
+          <button type="button" class="btn btn-sm btn-outline-success py-0 px-2" onclick="copyFinText('copyBox_{{ item.account_type }}', this)">
+            <i class="bi bi-clipboard me-1"></i>คัดลอกข้อความ
+          </button>
+        </div>
+        <textarea id="copyBox_{{ item.account_type }}" class="form-control form-control-sm bg-light font-monospace" rows="4" readonly>{{ item.copy_text }}</textarea>
+      </div>
+    </div>
+
+    <!-- เพิ่มรายการ รับ/จ่าย -->
+    <form method="post" enctype="multipart/form-data" class="row g-2 align-items-end mb-3 p-2 rounded border bg-light">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="add_entry">
+      <input type="hidden" name="tab" value="{{ active_tab }}">
+      <input type="hidden" name="account_type" value="{{ item.account_type }}">
+      <div class="col-md-2">
+        <label class="form-label small fw-semibold mb-1">วันที่</label>
+        <input type="date" name="entry_date" class="form-control form-control-sm" value="{{ today_iso }}" required>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small fw-semibold mb-1">รายการ *</label>
+        <input type="text" name="description" class="form-control form-control-sm" required placeholder="ระบุรายการรับ/จ่าย">
+      </div>
+      <div class="col-md-1">
+        <label class="form-label small fw-semibold mb-1 text-success">รับ</label>
+        <input type="number" step="0.01" min="0" name="income" class="form-control form-control-sm" placeholder="0.00">
+      </div>
+      <div class="col-md-1">
+        <label class="form-label small fw-semibold mb-1 text-danger">จ่าย</label>
+        <input type="number" step="0.01" min="0" name="expense" class="form-control form-control-sm" placeholder="0.00">
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small fw-semibold mb-1">หมายเหตุ</label>
+        <input type="text" name="note" class="form-control form-control-sm" placeholder="หมายเหตุ">
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small fw-semibold mb-1">แนบสลิป/ใบเสร็จ</label>
+        <input type="file" name="receipt_image" accept="image/*" class="form-control form-control-sm">
+      </div>
+      <div class="col-md-1 d-grid">
+        <button type="submit" class="btn btn-sm btn-success" title="เพิ่มรายการ"><i class="bi bi-plus-lg"></i> เพิ่ม</button>
+      </div>
+    </form>
+
+    <!-- ตารางรายการเดินบัญชี -->
+    <div class="table-responsive">
+      <table class="table table-sm table-bordered table-hover align-middle mb-0">
+        <thead class="table-light text-center">
+          <tr>
+            <th style="width:110px;">วันที่</th>
+            <th>รายการ</th>
+            <th style="width:115px;" class="text-success">รับ</th>
+            <th style="width:115px;" class="text-danger">จ่าย</th>
+            <th style="width:125px;">คงเหลือ</th>
+            <th style="width:170px;">หมายเหตุ / สลิป</th>
+            <th style="width:95px;">จัดการ</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% if start_date %}
+          <tr class="table-info fw-semibold">
+            <td class="text-center text-nowrap">{{ start_date|date:"d/m/Y" }}</td>
+            <td>ยอดยกมา (ก่อนช่วงรายงาน)</td>
+            <td class="text-end">-</td>
+            <td class="text-end">-</td>
+            <td class="text-end fw-bold">{{ item.opening_balance_fmt }}</td>
+            <td class="small text-muted">-</td>
+            <td class="text-center">-</td>
+          </tr>
+          {% endif %}
+          {% for er in item.entries %}
+          <tr>
+            <td class="text-center text-nowrap">{{ er.thai_date }}</td>
+            <td>{{ er.entry.description }}</td>
+            <td class="text-end text-success fw-semibold">{% if er.income %}+{{ er.income_fmt }}{% else %}-{% endif %}</td>
+            <td class="text-end text-danger fw-semibold">{% if er.expense %}-{{ er.expense_fmt }}{% else %}-{% endif %}</td>
+            <td class="text-end fw-bold {% if er.running < 0 %}text-danger{% endif %}">{{ er.running_fmt }}</td>
+            <td class="small text-muted">
+              {{ er.entry.note|default:"-" }}
+              {% if er.entry.receipt_image %}
+                <a href="{{ er.entry.receipt_image.url }}" target="_blank" class="badge bg-info text-dark text-decoration-none ms-1" title="ดูรูปสลิป/ใบเสร็จ">
+                  <i class="bi bi-image me-1"></i>สลิป
+                </a>
+              {% endif %}
+            </td>
+            <td class="text-center text-nowrap">
+              <button type="button"
+                      class="btn btn-sm btn-outline-primary py-0 px-2"
+                      title="แก้ไขรายการ"
+                      data-entry-id="{{ er.entry.id }}"
+                      data-entry-date="{{ er.iso_date }}"
+                      data-description="{{ er.entry.description }}"
+                      data-income="{{ er.income }}"
+                      data-expense="{{ er.expense }}"
+                      data-note="{{ er.entry.note }}"
+                      data-has-receipt="{% if er.entry.receipt_image %}1{% else %}0{% endif %}"
+                      onclick="openEditEntryModal(this)">
+                <i class="bi bi-pencil-fill"></i>
+              </button>
+              <form method="post" class="d-inline" onsubmit="return confirm('ยืนยันลบรายการนี้?')">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="delete_entry">
+                <input type="hidden" name="tab" value="{{ active_tab }}">
+                <input type="hidden" name="entry_id" value="{{ er.entry.id }}">
+                <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2" title="ลบรายการ"><i class="bi bi-trash-fill"></i></button>
+              </form>
+            </td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="7" class="text-center text-muted py-3">ยังไม่มีรายการใน{{ item.label }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot class="table-light fw-bold">
+          <tr>
+            <td colspan="2" class="text-end">รวมทั้งหมด</td>
+            <td class="text-end text-success">{{ item.total_income_fmt }}</td>
+            <td class="text-end text-danger">{{ item.total_expense_fmt }}</td>
+            <td class="text-end text-primary">{{ item.balance_fmt }}</td>
+            <td colspan="2"></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endfor %}
+</div>
+{% elif active_tab == 'fees' %}
+<!-- ======================= TAB: เช็คเก็บเงินห้องรายคน ======================= -->
+<div class="no-print">
+  <div class="card shadow-sm mb-4">
+    <div class="card-header bg-white fw-bold"><i class="bi bi-plus-circle me-1 text-success"></i>สร้างรอบเก็บเงินห้องใหม่</div>
+    <div class="card-body">
+      <form method="post" class="row g-2 align-items-end">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="create_fee_collection">
+        <input type="hidden" name="tab" value="fees">
+        <div class="col-md-4">
+          <label class="form-label small fw-semibold mb-1">ชื่อรายการเก็บเงิน *</label>
+          <input type="text" name="title" class="form-control form-control-sm" required placeholder="เช่น ค่าบำรุงห้องเดือนมิถุนายน / ค่าเสื้อห้อง">
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small fw-semibold mb-1">ยอดเงิน/คน (บาท) *</label>
+          <input type="number" step="0.01" min="0.01" name="amount_per_student" class="form-control form-control-sm" required placeholder="100.00">
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small fw-semibold mb-1">กำหนดชำระ</label>
+          <input type="date" name="due_date" class="form-control form-control-sm">
+        </div>
+        <div class="col-md-3">
+          <label class="form-label small fw-semibold mb-1">หมายเหตุ</label>
+          <input type="text" name="note" class="form-control form-control-sm" placeholder="รายละเอียดเพิ่มเติม">
+        </div>
+        <div class="col-md-1 d-grid">
+          <button type="submit" class="btn btn-success btn-sm">สร้าง</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  {% for fc in fee_collections %}
+  <div class="card shadow-sm mb-3">
+    <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <div>
+        <strong class="fs-6">{{ fc.collection.title }}</strong>
+        <span class="badge bg-light text-dark border ms-1">คนละ {{ fc.amount_per_student_fmt }} บาท</span>
+        <span class="badge bg-success ms-1" id="feePaidBadge_{{ fc.collection.id }}">ชำระแล้ว {{ fc.paid_count }}/{{ fc.total_students }} คน</span>
+        <span class="badge bg-danger ms-1 {% if fc.unpaid_count == 0 %}d-none{% endif %}" id="feeUnpaidBadge_{{ fc.collection.id }}">ค้าง {{ fc.unpaid_count }} คน</span>
+        <span class="badge bg-primary ms-1" id="feeSumBadge_{{ fc.collection.id }}">เก็บได้ {{ fc.total_collected_fmt }} บาท</span>
+        {% if fc.already_deposited > 0 %}
+          <span class="badge bg-info text-dark ms-1">นำเข้าบัญชีแล้ว {{ fc.already_deposited_fmt }} บาท</span>
+        {% endif %}
+      </div>
+      <div class="d-flex flex-wrap gap-1 align-items-center">
+        <textarea id="feeLineText_{{ fc.collection.id }}" class="d-none">{{ fc.line_unpaid_text }}</textarea>
+        <button type="button" class="btn btn-outline-success btn-sm" onclick="copyFinText('feeLineText_{{ fc.collection.id }}', this)">
+          <i class="bi bi-chat-dots me-1"></i>คัดลอกค้างจ่ายส่ง LINE
+        </button>
+        <form method="post" class="d-inline">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="deposit_fee_collection">
+          <input type="hidden" name="collection_id" value="{{ fc.collection.id }}">
+          <button type="submit" class="btn btn-primary btn-sm" {% if fc.pending_deposit <= 0 %}disabled{% endif %} title="นำส่วนต่างที่ยังไม่นำเข้าลงบัญชีเงินห้อง">
+            <i class="bi bi-bank me-1"></i>นำยอดเข้าบัญชีห้อง (+{{ fc.pending_deposit_fmt }})
+          </button>
+        </form>
+        {% if fc.unpaid_count > 0 %}
+        <form method="post" class="d-inline">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="push_unpaid_fee_waitlist">
+          <input type="hidden" name="collection_id" value="{{ fc.collection.id }}">
+          <button type="submit" class="btn-waitlist-star" title="ส่งผู้ค้างชำระเข้าว่าที่"><span>✪</span><span class="wl-star-label">ค้างจ่าย</span></button>
+        </form>
+        {% endif %}
+        <form method="post" class="d-inline" onsubmit="return confirm('ยืนยันลบรอบเก็บเงินนี้?')">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="delete_fee_collection">
+          <input type="hidden" name="collection_id" value="{{ fc.collection.id }}">
+          <button type="submit" class="btn btn-outline-danger btn-sm" title="ลบ"><i class="bi bi-trash-fill"></i></button>
+        </form>
+      </div>
+    </div>
+    <div class="card-body py-2">
+      <div class="d-flex justify-content-end gap-1 mb-2">
+        <form method="post" class="d-inline">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="bulk_mark_fee_payments">
+          <input type="hidden" name="collection_id" value="{{ fc.collection.id }}">
+          <input type="hidden" name="mark_paid" value="1">
+          <button type="submit" class="btn btn-outline-success btn-sm py-0 px-2">ติ๊กชำระครบทั้งห้อง</button>
+        </form>
+        <form method="post" class="d-inline">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="bulk_mark_fee_payments">
+          <input type="hidden" name="collection_id" value="{{ fc.collection.id }}">
+          <input type="hidden" name="mark_paid" value="0">
+          <button type="submit" class="btn btn-outline-secondary btn-sm py-0 px-2">ล้างทั้งหมด</button>
+        </form>
+      </div>
+      <div class="table-responsive" style="max-height:360px; overflow-y:auto;">
+        <table class="table table-sm table-bordered align-middle mb-0">
+          <thead class="table-light sticky-top text-center">
+            <tr><th style="width:65px;">เลขที่</th><th style="width:105px;">เลขประจำตัว</th><th>ชื่อ-นามสกุล</th><th style="width:120px;">สถานะ</th><th style="width:110px;">ยอดชำระ</th></tr>
+          </thead>
+          <tbody>
+            {% for r in fc.rows %}
+            <tr id="feeRow_{{ fc.collection.id }}_{{ r.student.id }}" class="{% if r.is_paid %}table-success{% endif %}">
+              <td class="text-center">{{ r.student.class_number }}</td>
+              <td class="text-center"><code>{{ r.student.student_id }}</code></td>
+              <td>{{ r.student.get_full_name }}</td>
+              <td class="text-center">
+                <input type="checkbox" class="form-check-input fee-pay-chk"
+                       data-collection-id="{{ fc.collection.id }}"
+                       data-student-id="{{ r.student.id }}"
+                       {% if r.is_paid %}checked{% endif %}
+                       style="width:1.25rem; height:1.25rem; cursor:pointer;">
+              </td>
+              <td class="text-end fw-semibold fee-amt-cell">{{ r.paid_amount_fmt }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  {% empty %}
+    <div class="alert alert-info">ยังไม่มีรอบเก็บเงินห้อง กรอกแบบฟอร์มด้านบนเพื่อสร้างรายการเก็บเงิน</div>
+  {% endfor %}
+</div>
+{% elif active_tab == 'audit' %}
+<!-- ======================= TAB: ประวัติการแก้ไข (Audit Log) ======================= -->
+<div class="card shadow-sm no-print">
+  <div class="card-header bg-white fw-bold"><i class="bi bi-clock-history me-1 text-secondary"></i>ประวัติการแก้ไขระบบห้องของฉัน (ล่าสุด {{ audit_logs|length }} รายการ)</div>
+  <div class="table-responsive">
+    <table class="table table-sm table-bordered table-hover align-middle mb-0">
+      <thead class="table-light text-center">
+        <tr><th style="width:155px;">วัน-เวลา</th><th style="width:120px;">หมวดงาน</th><th>สรุปรายการ</th><th>รายละเอียด</th><th style="width:160px;">ผู้ดำเนินการ</th></tr>
+      </thead>
+      <tbody>
+        {% for lg in audit_logs %}
+        <tr>
+          <td class="text-center small text-nowrap">{{ lg.created_at|date:"d/m/Y H:i" }}</td>
+          <td class="text-center"><span class="badge bg-light text-dark border">{{ lg.get_module_display }}</span></td>
+          <td class="fw-semibold small">{{ lg.summary }}</td>
+          <td class="small text-muted">{{ lg.detail|default:"-" }}</td>
+          <td class="small">{% if lg.actor %}{{ lg.actor.get_full_name }}{% else %}ระบบ{% endif %}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="5" class="text-center text-muted py-3">ยังไม่มีประวัติการแก้ไข</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+<!-- Modal โอน / เบิกชดเชยระหว่าง 2 บัญชี -->
+<div class="modal fade no-print" id="transferFinModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <form method="post" enctype="multipart/form-data" class="modal-content">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="transfer_between_accounts">
+      <input type="hidden" name="tab" value="{{ active_tab }}">
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="bi bi-arrow-left-right me-2 text-warning"></i>โอน / เบิกชดเชยระหว่าง 2 บัญชี</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body row g-3">
+        <div class="col-12">
+          <label class="form-label small fw-semibold">ทิศทางรายการ</label>
+          <select name="direction" class="form-select form-select-sm">
+            <option value="deposit_to_advance">เบิกชดเชยจาก บัญชีเงินห้อง &rarr; เข้า บัญชีเงินสำรองจ่าย</option>
+            <option value="advance_to_deposit">นำส่งเงินจาก บัญชีเงินสำรองจ่าย &rarr; เข้า บัญชีเงินห้อง</option>
+          </select>
+        </div>
+        <div class="col-md-5">
+          <label class="form-label small fw-semibold">วันที่</label>
+          <input type="date" name="entry_date" class="form-control form-control-sm" value="{{ today_iso }}" required>
+        </div>
+        <div class="col-md-7">
+          <label class="form-label small fw-semibold">จำนวนเงิน (บาท) *</label>
+          <input type="number" step="0.01" min="0.01" name="amount" class="form-control form-control-sm" required placeholder="0.00">
+        </div>
+        <div class="col-12">
+          <label class="form-label small fw-semibold">รายละเอียด</label>
+          <input type="text" name="description" class="form-control form-control-sm" placeholder="เช่น เบิกชดเชยค่าทำบอร์ดเดือน พ.ค.">
+        </div>
+        <div class="col-md-6">
+          <label class="form-label small fw-semibold">หมายเหตุ</label>
+          <input type="text" name="note" class="form-control form-control-sm">
+        </div>
+        <div class="col-md-6">
+          <label class="form-label small fw-semibold">แนบสลิปโอน</label>
+          <input type="file" name="receipt_image" accept="image/*" class="form-control form-control-sm">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">ยกเลิก</button>
+        <button type="submit" class="btn btn-warning btn-sm fw-semibold">ยืนยันลงคู่บัญชีอัตโนมัติ</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Modal แก้ไขรายการ -->
+<div class="modal fade no-print" id="editFinanceEntryModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <form method="post" enctype="multipart/form-data" class="modal-content">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="update_entry">
+      <input type="hidden" name="tab" value="{{ active_tab }}">
+      <input type="hidden" name="entry_id" id="editFinEntryId">
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="bi bi-pencil-square me-2 text-primary"></i>แก้ไขรายการบัญชี</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body row g-3">
+        <div class="col-md-5">
+          <label class="form-label small fw-semibold">วันที่</label>
+          <input type="date" name="entry_date" id="editFinEntryDate" class="form-control" required>
+        </div>
+        <div class="col-md-7">
+          <label class="form-label small fw-semibold">รายการ *</label>
+          <input type="text" name="description" id="editFinDescription" class="form-control" required>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label small fw-semibold text-success">รับ (บาท)</label>
+          <input type="number" step="0.01" min="0" name="income" id="editFinIncome" class="form-control">
+        </div>
+        <div class="col-md-6">
+          <label class="form-label small fw-semibold text-danger">จ่าย (บาท)</label>
+          <input type="number" step="0.01" min="0" name="expense" id="editFinExpense" class="form-control">
+        </div>
+        <div class="col-12">
+          <label class="form-label small fw-semibold">หมายเหตุ</label>
+          <input type="text" name="note" id="editFinNote" class="form-control">
+        </div>
+        <div class="col-12">
+          <label class="form-label small fw-semibold">อัปโหลดสลิป/ใบเสร็จใหม่ (ถ้าต้องการเปลี่ยน)</label>
+          <input type="file" name="receipt_image" accept="image/*" class="form-control form-control-sm">
+          <div class="form-check mt-1 d-none" id="editFinRemoveReceiptWrap">
+            <input class="form-check-input" type="checkbox" name="remove_receipt" value="1" id="editFinRemoveReceiptChk">
+            <label class="form-check-label small text-danger" for="editFinRemoveReceiptChk">ลบสลิปที่แนบไว้เดิม</label>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">ยกเลิก</button>
+        <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-save me-1"></i>บันทึกการแก้ไข</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+{% block extra_js %}
+<script>
+function copyFinText(elId, btn) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  const text = el.value || el.textContent || '';
+  const showDone = () => {
+    if (!btn) return;
+    const orig = btn.innerHTML;
+    btn.innerHTML = '<i class="bi bi-check2 me-1"></i>คัดลอกแล้ว!';
+    setTimeout(() => { btn.innerHTML = orig; }, 1600);
+  };
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(showDone).catch(() => {
+      el.classList.remove('d-none');
+      el.select();
+      document.execCommand('copy');
+      showDone();
+    });
+  } else {
+    const wasHidden = el.classList.contains('d-none');
+    if (wasHidden) el.classList.remove('d-none');
+    el.select();
+    document.execCommand('copy');
+    if (wasHidden) el.classList.add('d-none');
+    showDone();
+  }
+}
+
+function openEditEntryModal(btn) {
+  document.getElementById('editFinEntryId').value = btn.getAttribute('data-entry-id') || '';
+  document.getElementById('editFinEntryDate').value = btn.getAttribute('data-entry-date') || '';
+  document.getElementById('editFinDescription').value = btn.getAttribute('data-description') || '';
+  document.getElementById('editFinIncome').value = btn.getAttribute('data-income') || '0';
+  document.getElementById('editFinExpense').value = btn.getAttribute('data-expense') || '0';
+  document.getElementById('editFinNote').value = btn.getAttribute('data-note') || '';
+  const hasRec = btn.getAttribute('data-has-receipt') === '1';
+  document.getElementById('editFinRemoveReceiptWrap')?.classList.toggle('d-none', !hasRec);
+  const remChk = document.getElementById('editFinRemoveReceiptChk');
+  if (remChk) remChk.checked = false;
+  const modal = bootstrap.Modal.getOrCreateInstance(document.getElementById('editFinanceEntryModal'));
+  modal.show();
+}
+
+document.querySelectorAll('.fee-pay-chk').forEach(chk => {
+  chk.addEventListener('change', () => {
+    const colId = chk.getAttribute('data-collection-id');
+    const stId = chk.getAttribute('data-student-id');
+    const csrf = document.querySelector('input[name="csrfmiddlewaretoken"]')?.value || '';
+    const fd = new FormData();
+    fd.append('csrfmiddlewaretoken', csrf);
+    fd.append('action', 'toggle_fee_payment');
+    fd.append('ajax', '1');
+    fd.append('collection_id', colId);
+    fd.append('student_id', stId);
+    fd.append('is_paid', chk.checked ? '1' : '0');
+    fetch(window.location.pathname, { method: 'POST', body: fd })
+      .then(r => r.json())
+      .then(data => {
+        if (!data.ok) return;
+        const row = document.getElementById(`feeRow_${colId}_${stId}`);
+        row?.classList.toggle('table-success', !!data.is_paid);
+        const pBadge = document.getElementById(`feePaidBadge_${colId}`);
+        if (pBadge) pBadge.textContent = `ชำระแล้ว ${data.paid_count}/${data.paid_count + data.unpaid_count} คน`;
+        const uBadge = document.getElementById(`feeUnpaidBadge_${colId}`);
+        if (uBadge) {
+          uBadge.textContent = `ค้าง ${data.unpaid_count} คน`;
+          uBadge.classList.toggle('d-none', data.unpaid_count <= 0);
+        }
+        const sBadge = document.getElementById(`feeSumBadge_${colId}`);
+        if (sBadge) sBadge.textContent = `เก็บได้ ${data.total_collected_fmt} บาท`;
+        const lineEl = document.getElementById(`feeLineText_${colId}`);
+        if (lineEl) lineEl.value = data.line_unpaid_text || '';
+      })
+      .catch(() => {});
+  });
+});
+
+function setFinPreset(kind) {
+  const s = document.getElementById('finStartDate');
+  const e = document.getElementById('finEndDate');
+  if (!s || !e) return;
+  const now = new Date();
+  const pad = n => String(n).padStart(2, '0');
+  if (kind === 'month') {
+    const first = new Date(now.getFullYear(), now.getMonth(), 1);
+    const last = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+    s.value = `${first.getFullYear()}-${pad(first.getMonth() + 1)}-${pad(first.getDate())}`;
+    e.value = `${last.getFullYear()}-${pad(last.getMonth() + 1)}-${pad(last.getDate())}`;
+  } else if (kind === 'year') {
+    s.value = `${now.getFullYear()}-01-01`;
+    e.value = `${now.getFullYear()}-12-31`;
+  }
+  const frm = s.closest('form');
+  if (frm) {
+    let tabInp = frm.querySelector('input[name="tab"]');
+    if (!tabInp) {
+      tabInp = document.createElement('input');
+      tabInp.type = 'hidden';
+      tabInp.name = 'tab';
+      frm.appendChild(tabInp);
+    }
+    tabInp.value = 'report';
+    frm.submit();
+  }
+}
+</script>
+{% endblock %}

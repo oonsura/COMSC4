@@ -1,16 +1,21 @@
 {% extends 'base.html' %}
-{% block title %}จัดการนักเรียน — นำเข้ารายชื่อ - COMSC4{% endblock %}
-{% block page_header %}จัดการนักเรียน · นำเข้ารายชื่อนักเรียน (CSV / Excel){% endblock %}
+{% block title %}นำเข้ารายชื่อนักเรียน - {{ effective_site_title|default:site_setting.site_title }}{% endblock %}
+{% block page_header %}นำเข้ารายชื่อนักเรียน (CSV / Excel){% endblock %}
 {% block content %}
 <ul class="nav nav-pills mb-3 gap-2">
   <li class="nav-item">
-    <a class="nav-link bg-white border fw-bold" href="{% url 'core:teacher_students' %}">
+    <a class="nav-link bg-white border fw-bold" href="{% url 'core:teacher_students' %}?year={{ selected_year|urlencode }}">
       <i class="bi bi-people-fill text-primary me-1"></i>รายชื่อนักเรียน
     </a>
   </li>
   <li class="nav-item">
-    <a class="nav-link active fw-bold" href="{% url 'core:teacher_import_students' %}">
+    <a class="nav-link active fw-bold" href="{% url 'core:teacher_import_students' %}?year={{ selected_year|urlencode }}">
       <i class="bi bi-file-earmark-arrow-up-fill me-1"></i>นำเข้ารายชื่อนักเรียน (CSV / Excel)
+    </a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link bg-white border fw-bold" href="{% url 'core:teacher_eduprint_import' %}?year={{ selected_year|urlencode }}">
+      <i class="bi bi-cloud-download-fill text-primary me-1"></i>นำเข้าจาก EDUPRINT API
     </a>
   </li>
 </ul>
@@ -18,19 +23,35 @@
   <div>
     <h5 class="mb-0 fw-bold">
       <i class="bi bi-file-earmark-excel me-2 text-success"></i>{{ title }}
-      <span class="badge bg-primary ms-1">ปีการศึกษา {{ current_academic_year|default:site_setting.current_academic_year }}</span>
+      <span class="badge bg-primary ms-1">ปีการศึกษา {{ selected_year }}</span>
     </h5>
-    <div class="small text-muted">รองรับไฟล์ <code>students_data.csv</code> (.csv) และ Excel (.xlsx) คอลัมน์เรียงสลับลำดับได้ ระบบจับคู่ตามชื่อหัวคอลัมน์อัตโนมัติ</div>
+    <div class="small text-muted">รองรับ <code>.csv</code>, <code>.xlsx</code>, <code>.xlsm</code> · สลับลำดับคอลัมน์ได้ ระบบจับคู่ตามหัวข้อคอลัมน์อัตโนมัติ</div>
   </div>
-  <div class="d-flex gap-2 flex-wrap">
-    <a class="btn btn-success btn-sm fw-bold" href="{% url 'core:teacher_students_template' %}">
-      <i class="bi bi-file-earmark-arrow-down me-1"></i>ดาวน์โหลดไฟล์ตัวอย่าง (Template ภาษาไทย)
-    </a>
-    <a class="btn btn-outline-secondary btn-sm" href="{% url 'core:teacher_students_template' %}?lang=en">
-      <i class="bi bi-file-earmark-code me-1"></i>Template (หัวตารางอังกฤษ)
-    </a>
-    <a class="btn btn-outline-primary btn-sm" href="{% url 'core:teacher_students' %}">
-      <i class="bi bi-people me-1"></i>กลับหน้ารายชื่อนักเรียน
+  <div class="d-flex gap-2 flex-wrap align-items-center">
+    <span class="small fw-bold text-muted">ปีการศึกษา:</span>
+    <select class="form-select form-select-sm fw-bold border-primary" style="width:auto;"
+            onchange="window.location.href='?year=' + encodeURIComponent(this.value);">
+      {% for y in all_years %}
+      <option value="{{ y }}" {% if y == selected_year %}selected{% endif %}>{{ y }}</option>
+      {% endfor %}
+    </select>
+    <div class="btn-group btn-group-sm">
+      <a class="btn btn-success fw-bold" href="{% url 'core:teacher_students_template' %}">
+        <i class="bi bi-file-earmark-arrow-down me-1"></i>Template (.xlsx)
+      </a>
+      <button type="button" class="btn btn-success dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" aria-expanded="false">
+        <span class="visually-hidden">รูปแบบอื่น</span>
+      </button>
+      <ul class="dropdown-menu dropdown-menu-end">
+        <li><a class="dropdown-item" href="{% url 'core:teacher_students_template' %}">ภาษาไทย (.xlsx)</a></li>
+        <li><a class="dropdown-item" href="{% url 'core:teacher_students_template' %}?fmt=csv">ภาษาไทย (.csv)</a></li>
+        <li><hr class="dropdown-divider"></li>
+        <li><a class="dropdown-item" href="{% url 'core:teacher_students_template' %}?lang=en">ภาษาอังกฤษ (.xlsx)</a></li>
+        <li><a class="dropdown-item" href="{% url 'core:teacher_students_template' %}?lang=en&amp;fmt=csv">ภาษาอังกฤษ (.csv)</a></li>
+      </ul>
+    </div>
+    <a class="btn btn-outline-primary btn-sm" href="{% url 'core:teacher_students' %}?year={{ selected_year|urlencode }}">
+      <i class="bi bi-people me-1"></i>หน้ารายชื่อ
     </a>
   </div>
 </div>
@@ -39,22 +60,26 @@
   <!-- กล่องอัปโหลด (ซ้าย) -->
   <div class="col-lg-4">
     <div class="card mb-3">
-      <div class="card-header fw-bold">
-        <i class="bi bi-cloud-upload me-2 text-primary"></i>ขั้นตอนที่ 1: เลือกไฟล์ CSV / Excel
+      <div class="card-header fw-bold d-flex justify-content-between align-items-center gap-2">
+        <span><i class="bi bi-cloud-upload me-1 text-primary"></i>ขั้นตอนที่ 1: เลือกไฟล์นำเข้า</span>
+        <a href="{% url 'core:teacher_students_template' %}" class="btn btn-outline-success btn-sm py-0 px-2">
+          <i class="bi bi-download me-1"></i>Template
+        </a>
       </div>
       <div class="card-body">
         <form method="post" enctype="multipart/form-data">
           {% csrf_token %}
+          <input type="hidden" name="year" value="{{ selected_year }}">
           <div class="mb-3">
-            <label class="form-label fw-semibold small">ไฟล์รายชื่อนักเรียน (.csv / .xlsx) <span class="text-danger">*</span></label>
-            <input type="file" name="file" class="form-control" accept=".csv,.xlsx" required>
+            <label class="form-label fw-semibold small">ไฟล์รายชื่อนักเรียน (.csv / .xlsx / .xlsm) <span class="text-danger">*</span></label>
+            <input type="file" name="file" class="form-control" accept=".csv,.xlsx,.xlsm" required>
           </div>
           <div class="d-flex gap-2 flex-wrap">
             <button type="submit" name="action" value="preview" class="btn btn-outline-primary flex-grow-1 fw-bold">
-              <i class="bi bi-eye me-1"></i>ตรวจสอบข้อมูลก่อน (Preview)
+              <i class="bi bi-eye me-1"></i>ตรวจสอบ (Preview)
             </button>
             <button type="submit" name="action" value="import" class="btn btn-primary flex-grow-1 fw-bold">
-              <i class="bi bi-cloud-arrow-up me-1"></i>อัปโหลดและนำเข้าทันที
+              <i class="bi bi-cloud-arrow-up me-1"></i>นำเข้าทันที
             </button>
           </div>
         </form>
@@ -62,9 +87,10 @@
         <hr class="my-3">
         <form method="post">
           {% csrf_token %}
+          <input type="hidden" name="year" value="{{ selected_year }}">
           <input type="hidden" name="action" value="load_default_csv">
           <button type="submit" class="btn btn-warning btn-sm w-100 fw-bold">
-            <i class="bi bi-arrow-repeat me-1"></i>โหลดข้อมูลเริ่มต้นจากไฟล์ students_data.csv ในโปรเจกต์
+            <i class="bi bi-arrow-repeat me-1"></i>โหลดค่าเริ่มต้น (students_data.csv)
           </button>
         </form>
       </div>
@@ -88,10 +114,10 @@
           </div>
         </div>
         <ul class="mt-2 mb-0 ps-3 text-muted">
-          <li>นำเข้าแยกตามปีการศึกษาปัจจุบัน (<b>ปี {{ current_academic_year|default:site_setting.current_academic_year }}</b>)</li>
-          <li>หากเลขประจำตัวซ้ำกับนักเรียน<b>ในปีการศึกษาเดียวกัน</b> ระบบจะอัปเดตข้อมูลให้เป็นปัจจุบัน</li>
-          <li>หากเลขประจำตัวซ้ำกับ<b>ปีการศึกษาที่ผ่านมา</b> ระบบจะสร้างบัญชีใหม่สำหรับปีนี้โดยไม่กระทบข้อมูลปีเก่า</li>
-          <li>หากเป็นรหัสใหม่ ระบบจะสร้างบัญชีพร้อมผูกอีเมล <code>s[เลขประจำตัว]@debsirin.ac.th</code> อัตโนมัติ</li>
+          <li>นำเข้าแยกตามปี (<b>{{ current_academic_year|default:site_setting.current_academic_year }}</b>)</li>
+          <li><b>สลับลำดับคอลัมน์ได้</b> ระบบจับคู่ตามชื่อหัวข้อคอลัมน์อัตโนมัติ</li>
+          <li>รหัสซ้ำในปีเดียวกัน = อัปเดต · ซ้ำปีเก่า = สร้างใหม่แยกปี</li>
+          <li>รหัสใหม่สร้างอีเมล <code>s[รหัส]@debsirin.ac.th</code> อัตโนมัติ</li>
         </ul>
       </div>
     </div>

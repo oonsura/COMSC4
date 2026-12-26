@@ -1,6 +1,6 @@
 {% extends 'base.html' %}
-{% block title %}นำเสนอใบงาน - COMSC4{% endblock %}
-{% block page_header %}นำเสนอใบงาน (สุ่มผู้นำเสนอ · ขยายผลงานเต็มจอ · ให้คะแนนทั้งหมดลดหลั่น){% endblock %}
+{% block title %}นำเสนอใบงาน - {{ effective_site_title|default:site_setting.site_title }}{% endblock %}
+{% block page_header %}นำเสนอใบงาน{% endblock %}
 {% block extra_css %}
 <style>
   .pres-topbar {
@@ -127,6 +127,48 @@
   .pres-stage-card:fullscreen .pres-stage-img {
     max-height: 80vh;
   }
+  /* พิจารณาคะแนน: งานเดี่ยวแถวละ 10 คน / งานกลุ่มเป็นกล่อง */
+  .consider-grid {
+    display: grid;
+    grid-template-columns: repeat(10, minmax(0, 1fr));
+    gap: 6px;
+  }
+  @media (max-width: 1199px) { .consider-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+  .consider-card {
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    background: #fff;
+    padding: 6px 4px;
+    text-align: center;
+    cursor: pointer;
+    min-width: 0;
+    transition: transform 0.08s, box-shadow 0.12s, border-color 0.12s;
+  }
+  .consider-card:hover { border-color: #0d6efd; box-shadow: 0 2px 8px rgba(13,110,253,0.18); transform: translateY(-1px); }
+  .consider-card.is-submitted { background: #f0fdf4; border-color: #86efac; }
+  .consider-card .cc-no { font-size: 1.15rem; font-weight: 800; color: #0f172a; line-height: 1.1; }
+  .consider-card .cc-sid { font-size: 0.66rem; color: #64748b; }
+  .consider-card .cc-name { font-size: 0.74rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .consider-card .cc-foot { display: flex; justify-content: center; gap: 3px; margin-top: 3px; flex-wrap: wrap; }
+  .consider-card .cc-foot .badge { font-size: 0.6rem; }
+  .consider-group-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+    gap: 8px;
+  }
+  .consider-group-box {
+    border: 2px solid #fcd34d;
+    background: #fffbeb;
+    border-radius: 10px;
+    padding: 8px;
+    cursor: pointer;
+    transition: box-shadow 0.12s, border-color 0.12s;
+  }
+  .consider-group-box:hover { border-color: #f59e0b; box-shadow: 0 3px 10px rgba(245,158,11,0.25); }
+  .consider-group-box .cg-head { display: flex; justify-content: space-between; align-items: center; gap: 4px; margin-bottom: 6px; cursor: default; }
+  .consider-group-box .cg-members { list-style: none; padding: 0; margin: 0 0 6px; font-size: 0.76rem; }
+  .consider-group-box .cg-members li { display: flex; gap: 6px; align-items: center; padding: 2px 0; border-bottom: 1px dashed #fde68a; }
+  .consider-group-box .cg-members li:last-child { border-bottom: none; }
 </style>
 {% endblock %}
 
@@ -136,7 +178,7 @@
   <div class="row g-2 align-items-end">
     <div class="col-lg-5">
       <form method="get" class="row g-2 align-items-end">
-        <div class="col-sm-4">
+        <div class="col-sm-3">
           <label class="small fw-bold mb-0">ห้องเรียน:</label>
           <select name="room" class="form-select form-select-sm fw-bold border-primary" onchange="this.form.submit()">
             <option value="all" {% if selected_room == 'all' %}selected{% endif %}>ทุกห้องเรียน</option>
@@ -145,17 +187,28 @@
             {% endfor %}
           </select>
         </div>
-        <div class="col-sm-5">
+        <div class="col-sm-3">
+          <label class="small fw-bold mb-0">ช่วงคะแนน (ภาคที่ {{ current_semester|default:'2' }}):</label>
+          <select name="period_id" class="form-select form-select-sm fw-bold border-primary" onchange="const a=this.form.querySelector('select[name=activity_id]'); if(a){a.value='';} this.form.submit()">
+            <option value="" {% if not selected_period_id %}selected{% endif %}>ทุกช่วงคะแนน</option>
+            {% for p in periods %}
+            <option value="{{ p.id }}" {% if selected_period_id == p.id %}selected{% endif %}>ช่วงที่ {{ p.order_no }}: {{ p.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-sm-4">
           <label class="small fw-bold mb-0">กิจกรรม / ใบงาน:</label>
           <select name="activity_id" class="form-select form-select-sm fw-bold border-primary" onchange="this.form.submit()">
             {% for act in activities %}
             <option value="{{ act.id }}" {% if selected_activity and act.id == selected_activity.id %}selected{% endif %}>
               {{ act.title }} — {{ act.room_submitted_count }}/{{ act.room_total_students }}
             </option>
+            {% empty %}
+            <option value="">ไม่มีใบงานในช่วงนี้</option>
             {% endfor %}
           </select>
         </div>
-        <div class="col-sm-3">
+        <div class="col-sm-2">
           <label class="small fw-bold mb-0">วันที่:</label>
           <input type="date" name="draw_date" class="form-control form-control-sm fw-bold" value="{{ draw_date_str }}" onchange="this.form.submit()">
         </div>
@@ -168,6 +221,7 @@
         {% csrf_token %}
         <input type="hidden" name="action" value="random_present">
         <input type="hidden" name="room" value="{{ selected_room }}">
+        <input type="hidden" name="period_id" value="{{ selected_period_id|default:'' }}">
         <input type="hidden" name="activity_id" value="{{ selected_activity.id }}">
         <input type="hidden" name="draw_date" value="{{ draw_date_str }}">
 
@@ -212,6 +266,7 @@
         {% csrf_token %}
         <input type="hidden" name="action" value="reset_presentation_round">
         <input type="hidden" name="room" value="{{ selected_room }}">
+        <input type="hidden" name="period_id" value="{{ selected_period_id|default:'' }}">
         <input type="hidden" name="activity_id" value="{{ selected_activity.id }}">
         <input type="hidden" name="draw_date" value="{{ draw_date_str }}">
         <button type="submit" class="btn btn-sm btn-outline-danger fw-bold" title="เริ่มรอบการสุ่มใหม่ (ล้างคิวรอบปัจจุบัน)">
@@ -229,6 +284,7 @@
         {% csrf_token %}
         <input type="hidden" name="action" value="grade_all_submitted">
         <input type="hidden" name="room" value="{{ selected_room }}">
+        <input type="hidden" name="period_id" value="{{ selected_period_id|default:'' }}">
         <input type="hidden" name="activity_id" value="{{ selected_activity.id }}">
         <input type="hidden" name="draw_date" value="{{ draw_date_str }}">
         {% if selected_draw %}<input type="hidden" name="selected_draw_id" value="{{ selected_draw.id }}">{% endif %}
@@ -254,8 +310,177 @@
   {% endif %}
 </div>
 
+<!-- แท็บมุมมอง: นำเสนอ / พิจารณาคะแนน (ระบบจดจำแท็บล่าสุดของครู) -->
+<ul class="nav nav-tabs mb-2" id="presViewTabs">
+  <li class="nav-item">
+    <a class="nav-link fw-bold {% if pres_view != 'consider' %}active{% endif %}" id="presStageTabLink"
+       href="?room={{ selected_room }}&amp;activity_id={{ selected_activity.id|default:'' }}&amp;draw_date={{ draw_date_str }}&amp;view=stage">
+      <i class="bi bi-easel2 me-1"></i>นำเสนอ
+    </a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link fw-bold {% if pres_view == 'consider' %}active{% endif %}" id="presConsiderTabLink"
+       href="?room={{ selected_room }}&amp;activity_id={{ selected_activity.id|default:'' }}&amp;draw_date={{ draw_date_str }}&amp;view=consider">
+      <i class="bi bi-clipboard-check me-1"></i>พิจารณาคะแนน
+    </a>
+  </li>
+</ul>
+
+<!-- มุมมอง: พิจารณาคะแนน -->
+<div id="presConsiderView" class="{% if pres_view != 'consider' %}d-none{% endif %}">
+  {% if not selected_activity %}
+    <div class="alert alert-warning">ยังไม่มีกิจกรรม / ใบงานให้พิจารณาคะแนน</div>
+  {% elif selected_room == 'all' %}
+    <div class="alert alert-info"><i class="bi bi-info-circle me-1"></i>กรุณาเลือกห้องเรียนด้านบนก่อนพิจารณาคะแนน</div>
+  {% elif consider_mode == 'single' %}
+    <div class="card shadow-sm">
+      <div class="card-header py-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span class="fw-bold"><i class="bi bi-person-check me-1 text-primary"></i>พิจารณาคะแนนรายบุคคล · {{ selected_activity.title }} ({{ selected_room_label }})</span>
+        <span class="small text-muted">กดที่รายชื่อเพื่อบวก / ลบคะแนน</span>
+      </div>
+      <div class="card-body p-2">
+        <div class="consider-grid" id="considerSingleGrid">
+          {% for s in consider_students %}
+          <button type="button" class="consider-card {% if s.submitted %}is-submitted{% endif %}"
+                  onclick="openConsiderModal(this)"
+                  data-ids="{{ s.id }}" data-group-id=""
+                  data-title="เลขที่ {{ s.class_number }} {{ s.first_name }} {{ s.last_name }}"
+                  data-sub="เลขประจำตัว {{ s.student_id }}">
+            <div class="cc-no">{{ s.class_number }}</div>
+            <div class="cc-sid">{{ s.student_id }}</div>
+            <div class="cc-name" title="{{ s.first_name }} {{ s.last_name }}">{{ s.first_name }}</div>
+            <div class="cc-name text-muted fw-normal">{{ s.last_name }}</div>
+            <div class="cc-foot">
+              {% if s.submitted %}<span class="badge bg-success">ส่งแล้ว</span>{% else %}<span class="badge bg-light text-muted border">ยังไม่ส่ง</span>{% endif %}
+              {% if s.consider_total %}<span class="badge {% if s.consider_total > 0 %}bg-primary{% else %}bg-danger{% endif %}">{% if s.consider_total > 0 %}+{% endif %}{{ s.consider_total|floatformat:"-1" }}</span>{% endif %}
+            </div>
+          </button>
+          {% empty %}
+          <div class="text-muted small p-3">ไม่พบนักเรียนในห้องนี้</div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  {% else %}
+    <div class="card shadow-sm mb-2">
+      <div class="card-header py-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span class="fw-bold"><i class="bi bi-people-fill me-1 text-warning"></i>พิจารณาคะแนนเป็นกลุ่ม · {{ selected_activity.title }} ({{ selected_room_label }})</span>
+        <span class="small text-muted">ครูกำหนดเลขกลุ่มได้ · กดที่กล่องเพื่อบวก / ลบคะแนนทั้งกลุ่ม</span>
+      </div>
+      <div class="card-body p-2">
+        <div class="consider-group-grid" id="considerGroupGrid">
+          {% for g in consider_groups %}
+          <div class="consider-group-box" onclick="openConsiderModal(this)"
+               data-ids="{{ g.member_ids_csv }}" data-group-id="{{ g.id }}"
+               data-title="{{ g.name }}" data-sub="สมาชิก {{ g.count }} คน">
+            <div class="cg-head" onclick="event.stopPropagation()">
+              <form method="post" class="d-flex align-items-center gap-1 m-0">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="set_group_no">
+                <input type="hidden" name="room" value="{{ selected_room }}">
+                <input type="hidden" name="activity_id" value="{{ selected_activity.id }}">
+                <input type="hidden" name="draw_date" value="{{ draw_date_str }}">
+                <input type="hidden" name="group_id" value="{{ g.id }}">
+                <span class="fw-bold small text-nowrap">กลุ่มที่</span>
+                <input type="number" name="group_no" value="{{ g.group_no }}" min="1" max="99"
+                       class="form-control form-control-sm text-center fw-bold" style="width:58px;">
+                <button type="submit" class="btn btn-sm btn-outline-primary py-0 px-2">บันทึก</button>
+              </form>
+              <span class="badge bg-dark">{{ g.count }} คน</span>
+            </div>
+            <ul class="cg-members">
+              {% for m in g.members %}
+              <li>
+                <span class="fw-bold" style="min-width:22px;">{{ m.class_number }}</span>
+                <span class="text-muted" style="font-size:0.68rem;">{{ m.student_id }}</span>
+                <span class="text-truncate flex-grow-1">{{ m.full_name }}</span>
+                {% if m.consider_total %}<span class="badge {% if m.consider_total > 0 %}bg-primary{% else %}bg-danger{% endif %}">{% if m.consider_total > 0 %}+{% endif %}{{ m.consider_total|floatformat:"-1" }}</span>{% endif %}
+              </li>
+              {% endfor %}
+            </ul>
+            <div class="small fw-bold text-primary text-center"><i class="bi bi-plus-slash-minus me-1"></i>กดเพื่อบวก / ลบคะแนนทั้งกลุ่ม</div>
+          </div>
+          {% empty %}
+          <div class="text-muted small p-3">ยังไม่มีนักเรียนเลือกกลุ่มในห้องนี้</div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+    {% if consider_ungrouped %}
+    <div class="card shadow-sm">
+      <div class="card-header py-2 small fw-bold text-danger">ยังไม่เลือกกลุ่ม ({{ consider_ungrouped|length }} คน) · กดเพื่อพิจารณารายบุคคล</div>
+      <div class="card-body p-2">
+        <div class="consider-grid">
+          {% for s in consider_ungrouped %}
+          <button type="button" class="consider-card" onclick="openConsiderModal(this)"
+                  data-ids="{{ s.id }}" data-group-id=""
+                  data-title="เลขที่ {{ s.class_number }} {{ s.first_name }} {{ s.last_name }}"
+                  data-sub="เลขประจำตัว {{ s.student_id }}">
+            <div class="cc-no">{{ s.class_number }}</div>
+            <div class="cc-sid">{{ s.student_id }}</div>
+            <div class="cc-name">{{ s.first_name }}</div>
+            <div class="cc-name text-muted fw-normal">{{ s.last_name }}</div>
+          </button>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+    {% endif %}
+  {% endif %}
+</div>
+
+{% if selected_activity and selected_room != 'all' %}
+<div class="modal fade" id="considerScoreModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <form method="post" id="considerScoreForm" onsubmit="return validateConsiderForm()">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="consider_score">
+        <input type="hidden" name="room" value="{{ selected_room }}">
+        <input type="hidden" name="period_id" value="{{ selected_period_id|default:'' }}">
+        <input type="hidden" name="activity_id" value="{{ selected_activity.id }}">
+        <input type="hidden" name="draw_date" value="{{ draw_date_str }}">
+        <input type="hidden" name="student_ids" id="considerIdsInput" value="">
+        <input type="hidden" name="group_id" id="considerGroupIdInput" value="">
+        <div class="modal-header py-2">
+          <div>
+            <h6 class="modal-title fw-bold mb-0" id="considerModalTitle">พิจารณาคะแนน</h6>
+            <div class="small text-muted" id="considerModalSub"></div>
+          </div>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <div class="d-flex align-items-center justify-content-center gap-2 my-2">
+            <button type="button" class="btn btn-outline-danger btn-lg fw-bold px-4" onclick="stepConsider(-1)">−</button>
+            <input type="number" step="0.5" name="points" id="considerPointsInput"
+                   class="form-control form-control-lg text-center fw-bold" style="width:110px;"
+                   value="{{ consider_default_points|floatformat:'-1' }}" oninput="updateConsiderPreview()">
+            <button type="button" class="btn btn-outline-success btn-lg fw-bold px-4" onclick="stepConsider(1)">+</button>
+          </div>
+          <div class="d-flex justify-content-center flex-wrap gap-1 mb-2">
+            {% for qv in "-2,-1,-0.5,0.5,1,2"|cut:" "|make_list|join:""|slice:":0" %}{% endfor %}
+            <button type="button" class="btn btn-sm btn-outline-danger" onclick="setConsider(-2)">-2</button>
+            <button type="button" class="btn btn-sm btn-outline-danger" onclick="setConsider(-1)">-1</button>
+            <button type="button" class="btn btn-sm btn-outline-danger" onclick="setConsider(-0.5)">-0.5</button>
+            <button type="button" class="btn btn-sm btn-outline-success" onclick="setConsider(0.5)">+0.5</button>
+            <button type="button" class="btn btn-sm btn-outline-success" onclick="setConsider(1)">+1</button>
+            <button type="button" class="btn btn-sm btn-outline-success" onclick="setConsider(2)">+2</button>
+          </div>
+          <div class="text-center fw-bold mb-2" id="considerPreviewText"></div>
+          <input type="text" name="reason" class="form-control form-control-sm" placeholder="เหตุผล (ไม่บังคับ)" maxlength="120">
+        </div>
+        <div class="modal-footer py-2">
+          <button type="button" class="btn btn-light btn-sm" data-bs-dismiss="modal">ยกเลิก</button>
+          <button type="submit" class="btn btn-primary btn-sm fw-bold"><i class="bi bi-save me-1"></i>บันทึกคะแนน</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
+
 <!-- พื้นที่หลัก: เวทีแสดงคำตอบนักเรียนขนาดใหญ่ + Zoom ได้ (ซ้าย) และคิวรายชื่อ 1 บรรทัด/คน (ขวา) -->
-<div class="row g-2">
+<div class="row g-2 {% if pres_view == 'consider' %}d-none{% endif %}" id="presStageView">
   <div class="col-lg-9" id="stageCol">
     <div class="pres-stage-card" id="presentationStageCard">
       <!-- มุมซ้ายบน: ชื่อ-นามสกุล เลขที่ ห้อง กิจกรรม (แสดงที่นี่ที่เดียว ไม่ซ้ำซ้อนบนเวที) -->
@@ -341,6 +566,7 @@
           {% csrf_token %}
           <input type="hidden" name="action" value="grade_draw">
           <input type="hidden" name="room" value="{{ selected_room }}">
+          <input type="hidden" name="period_id" value="{{ selected_period_id|default:'' }}">
           <input type="hidden" name="activity_id" value="{{ selected_activity.id|default:'' }}">
           <input type="hidden" name="draw_date" value="{{ draw_date_str }}">
           <input type="hidden" name="draw_id" id="stageGradeDrawId" value="{{ selected_draw.id|default:'' }}">
@@ -357,6 +583,7 @@
           {% csrf_token %}
           <input type="hidden" name="action" value="remove_draw">
           <input type="hidden" name="room" value="{{ selected_room }}">
+          <input type="hidden" name="period_id" value="{{ selected_period_id|default:'' }}">
           <input type="hidden" name="activity_id" value="{{ selected_activity.id|default:'' }}">
           <input type="hidden" name="draw_date" value="{{ draw_date_str }}">
           <input type="hidden" name="draw_id" id="stageRemoveDrawId" value="{{ selected_draw.id|default:'' }}">
@@ -422,6 +649,7 @@
               {% csrf_token %}
               <input type="hidden" name="action" value="restore_draw">
               <input type="hidden" name="room" value="{{ selected_room }}">
+              <input type="hidden" name="period_id" value="{{ selected_period_id|default:'' }}">
               <input type="hidden" name="activity_id" value="{{ selected_activity.id|default:'' }}">
               <input type="hidden" name="draw_date" value="{{ draw_date_str }}">
               <input type="hidden" name="draw_id" value="{{ rd.id }}">
@@ -453,6 +681,7 @@
               {% csrf_token %}
               <input type="hidden" name="action" value="reveal_all_answers">
               <input type="hidden" name="room" value="{{ selected_room }}">
+              <input type="hidden" name="period_id" value="{{ selected_period_id|default:'' }}">
               <input type="hidden" name="activity_id" value="{{ selected_activity.id }}">
               <input type="hidden" name="draw_date" value="{{ draw_date_str }}">
               <button type="submit" class="btn btn-sm btn-success fw-bold">เปิดทั้งหมด</button>
@@ -461,6 +690,7 @@
               {% csrf_token %}
               <input type="hidden" name="action" value="hide_all_answers">
               <input type="hidden" name="room" value="{{ selected_room }}">
+              <input type="hidden" name="period_id" value="{{ selected_period_id|default:'' }}">
               <input type="hidden" name="activity_id" value="{{ selected_activity.id }}">
               <input type="hidden" name="draw_date" value="{{ draw_date_str }}">
               <button type="submit" class="btn btn-sm btn-outline-secondary fw-bold">ปิดทั้งหมด</button>
@@ -820,6 +1050,66 @@ function projectAnswerItemToStage(itemId) {
   if (footerBox) footerBox.classList.add('d-none');
   const modalEl = document.getElementById('answerKeyControlModal');
   if (modalEl) bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+}
+
+function openConsiderModal(el) {
+  if (!el) return;
+  const idsInput = document.getElementById('considerIdsInput');
+  const gidInput = document.getElementById('considerGroupIdInput');
+  const titleEl = document.getElementById('considerModalTitle');
+  const subEl = document.getElementById('considerModalSub');
+  if (idsInput) idsInput.value = el.getAttribute('data-ids') || '';
+  if (gidInput) gidInput.value = el.getAttribute('data-group-id') || '';
+  if (titleEl) titleEl.innerText = el.getAttribute('data-title') || 'พิจารณาคะแนน';
+  if (subEl) subEl.innerText = el.getAttribute('data-sub') || '';
+  updateConsiderPreview();
+  const modalEl = document.getElementById('considerScoreModal');
+  if (modalEl) bootstrap.Modal.getOrCreateInstance(modalEl).show();
+}
+
+function stepConsider(delta) {
+  const inp = document.getElementById('considerPointsInput');
+  if (!inp) return;
+  let cur = parseFloat(inp.value);
+  if (isNaN(cur)) cur = 0;
+  let next = Math.round((cur + delta) * 10) / 10;
+  if (next === 0) next = delta > 0 ? 1 : -1;
+  inp.value = next;
+  updateConsiderPreview();
+}
+
+function setConsider(val) {
+  const inp = document.getElementById('considerPointsInput');
+  if (!inp) return;
+  inp.value = val;
+  updateConsiderPreview();
+}
+
+function updateConsiderPreview() {
+  const inp = document.getElementById('considerPointsInput');
+  const out = document.getElementById('considerPreviewText');
+  if (!inp || !out) return;
+  const v = parseFloat(inp.value);
+  if (isNaN(v) || v === 0) {
+    out.className = 'text-center fw-bold mb-2 text-muted';
+    out.innerText = 'กรุณาระบุคะแนน (+ หรือ -)';
+  } else if (v > 0) {
+    out.className = 'text-center fw-bold mb-2 text-success';
+    out.innerText = `เพิ่มคะแนน +${v} คะแนน`;
+  } else {
+    out.className = 'text-center fw-bold mb-2 text-danger';
+    out.innerText = `หักคะแนน ${v} คะแนน`;
+  }
+}
+
+function validateConsiderForm() {
+  const inp = document.getElementById('considerPointsInput');
+  const v = parseFloat(inp ? inp.value : '0');
+  if (isNaN(v) || v === 0) {
+    alert('กรุณาระบุคะแนนที่ไม่เป็น 0');
+    return false;
+  }
+  return true;
 }
 </script>
 {% endblock %}

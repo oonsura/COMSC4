@@ -1,8 +1,7 @@
 {% extends 'base.html' %}
-{% block title %}ตั้งค่าระบบ · Session (1 Session ต่อบัญชี) - COMSC4{% endblock %}
-{% block page_header %}ตั้งค่าระบบ · จำกัด 1 Session ต่อบัญชีและอุปกรณ์ที่ออนไลน์{% endblock %}
+{% block title %}ตั้งค่า 1-Session - {{ effective_site_title|default:site_setting.site_title }}{% endblock %}
+{% block page_header %}ตั้งค่า 1-Session{% endblock %}
 {% block content %}
-{% include 'admin_panel/_settings_nav.html' %}
 <div class="row g-3">
   <div class="col-lg-4">
     <div class="card">

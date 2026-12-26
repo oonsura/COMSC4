@@ -1,8 +1,9 @@
 {% extends 'base.html' %}
-{% block title %}ข้อมูลส่วนตัว - COMSC4{% endblock %}
-{% block page_header %}ข้อมูลส่วนตัว &amp; ระบบหมุน/Crop รูปประจำตัว{% endblock %}
+{% load static %}
+{% block title %}ข้อมูลส่วนตัว - {{ effective_site_title|default:site_setting.site_title }}{% endblock %}
+{% block page_header %}ข้อมูลส่วนตัว{% endblock %}
 {% block extra_css %}
-<link href="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.2/cropper.min.css" rel="stylesheet">
+<link href="{% static 'vendor/cropperjs/cropper.min.css' %}" rel="stylesheet">
 <style>
   .crop-preview-area {
     max-height: 360px;
@@ -32,7 +33,11 @@
             <div class="avatar-circle avatar-xl mx-auto mb-2">{{ user.avatar_initial }}</div>
           {% endif %}
           <div class="small text-muted">
-            รูปนี้จะแสดงในหน้าคะแนน หน้ากิจกรรม หน้าสุ่มนำเสนอ และระบบสุ่ม ID LOTTO
+            {% if user.is_teacher_role %}
+              รูปประจำตัวแสดงในแถบด้านข้างและแถบด้านบนของระบบ
+            {% else %}
+              รูปนี้จะแสดงในหน้าคะแนน หน้ากิจกรรม หน้าสุ่มนำเสนอ และ ID LOTTO
+            {% endif %}
           </div>
         </div>
 
@@ -73,6 +78,11 @@
             </div>
           </div>
 
+          <div class="alert alert-info text-start small py-2 mb-3">
+            <div class="fw-bold mb-1"><i class="bi bi-person-bounding-box me-1"></i>ข้อกำหนดรูปประจำตัว (ตรวจสอบอัตโนมัติ)</div>
+            <div>หน้าตรง เห็นรายละเอียดใบหน้าชัดเจน <strong>ไม่สวมแว่นดำ ไม่ใส่หมวก ไม่หันข้าง</strong> · ระบบจะ Crop และปรับขนาดให้มาตรฐานเดียวกันโดยอัตโนมัติ (หากอัปโหลดไม่ถูกต้องจะเข้าว่าที่อัตโนมัติ)</div>
+          </div>
+
           <button type="submit" class="btn btn-success w-100 fw-bold">
             <i class="bi bi-check2-circle me-1"></i>บันทึกรูปที่หมุนและ Crop แล้ว
           </button>
@@ -94,18 +104,46 @@
   <!-- กล่องข้อมูลนักเรียน (A.3) และ Session ที่ออนไลน์ -->
   <div class="col-lg-7">
     <div class="card mb-3">
-      <div class="card-header"><i class="bi bi-person-vcard text-primary me-2"></i>ข้อมูลนักเรียน </div>
+      <div class="card-header">
+        <i class="bi bi-person-vcard text-primary me-2"></i>{% if user.is_teacher_role %}ข้อมูลผู้ใช้งาน{% else %}ข้อมูลนักเรียน{% endif %}
+      </div>
       <div class="card-body">
         <form method="post">
           {% csrf_token %}
           <input type="hidden" name="action" value="update_info">
           <div class="row g-3">
+            {% if user.is_teacher_role %}
             <div class="col-md-6">
-              <label class="form-label small text-muted">เลขประจำตัวนักเรียน (รหัสอ้างอิงหลัก)</label>
+              <label class="form-label small text-muted">ชื่อผู้ใช้</label>
+              <input type="text" class="form-control bg-light fw-bold" value="{{ user.username }}" readonly>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label small text-muted">บทบาท</label>
+              <input type="text" class="form-control bg-light" value="{{ user.get_role_display }}" readonly>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label small text-muted">ชื่อ - นามสกุล</label>
+              <input type="text" class="form-control bg-light" value="{{ user.get_full_name }}" readonly>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label small text-muted">อีเมล</label>
+              <input type="text" class="form-control bg-light" value="{{ user.email|default:'-' }}" readonly>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label small fw-bold">เบอร์โทรศัพท์ติดต่อ</label>
+              <input type="text" name="phone" class="form-control" value="{{ profile.phone }}" placeholder="08x-xxx-xxxx">
+            </div>
+            <div class="col-md-6">
+              <label class="form-label small fw-bold">ข้อความแนะนำตัว (Bio)</label>
+              <input type="text" name="bio" class="form-control" value="{{ profile.bio }}">
+            </div>
+            {% else %}
+            <div class="col-md-6">
+              <label class="form-label small text-muted">เลขประจำตัวนักเรียน</label>
               <input type="text" class="form-control bg-light fw-bold" value="{{ user.student_id|default:user.username }}" readonly>
             </div>
             <div class="col-md-6">
-              <label class="form-label small text-muted">อีเมลโรงเรียน (Google OAuth)</label>
+              <label class="form-label small text-muted">อีเมลโรงเรียน</label>
               <input type="text" class="form-control bg-light" value="{{ user.email }}" readonly>
             </div>
             <div class="col-md-6">
@@ -121,7 +159,7 @@
               <input type="text" class="form-control bg-light" value="{{ user.class_number }}" readonly>
             </div>
             <div class="col-md-4">
-              <label class="form-label small fw-bold">กลุ่มเรียน (อนุญาตให้แก้ไข)</label>
+              <label class="form-label small fw-bold">กลุ่มเรียน</label>
               <input type="text" name="group_name" class="form-control" value="{{ user.group_name }}">
             </div>
             <div class="col-md-4">
@@ -129,13 +167,14 @@
               <input type="text" name="phone" class="form-control" value="{{ profile.phone }}" placeholder="08x-xxx-xxxx">
             </div>
             <div class="col-md-4">
-              <label class="form-label small text-muted">คะแนนรวมอัตโนมัติ</label>
+              <label class="form-label small text-muted">คะแนนรวม</label>
               <input type="text" class="form-control bg-warning-subtle fw-bold text-dark" value="{{ user.total_score|floatformat:1 }} คะแนน" readonly>
             </div>
             <div class="col-12">
               <label class="form-label small fw-bold">ข้อความแนะนำตัว (Bio)</label>
-              <input type="text" name="bio" class="form-control" value="{{ profile.bio }}" placeholder="เช่น ชอบเขียนโปรแกรม Python และอัลกอริทึม">
+              <input type="text" name="bio" class="form-control" value="{{ profile.bio }}" placeholder="แนะนำตัวสั้นๆ">
             </div>
+            {% endif %}
           </div>
           <div class="mt-3 text-end">
             <button type="submit" class="btn btn-primary fw-bold">
@@ -172,7 +211,7 @@
 </div>
 {% endblock %}
 {% block extra_js %}
-<script src="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.2/cropper.min.js"></script>
+<script src="{% static 'vendor/cropperjs/cropper.min.js' %}"></script>
 <script>
 let cropper = null;
 let totalRotation = 0;

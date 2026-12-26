@@ -1,0 +1,85 @@
+<div class="card shadow-sm hr-stat-card">
+  <div class="card-header bg-primary bg-opacity-10 d-flex flex-wrap justify-content-between align-items-center gap-2 py-2">
+    <strong class="text-primary"><i class="bi bi-graph-up-arrow me-1"></i>{{ stats.title }}</strong>
+    {% if stats.has_data %}
+      <div class="d-flex flex-wrap gap-2 small">
+        <span class="badge bg-white text-dark border">จำนวน {{ stats.count }} คน</span>
+        <span class="badge bg-white text-dark border">ค่าเฉลี่ย (Mean): {{ stats.mean_fmt }}</span>
+        <span class="badge bg-white text-dark border">ส่วนเบี่ยงเบนมาตรฐาน (SD): {{ stats.sd_fmt }}</span>
+        <span class="badge bg-white text-dark border">มัธยฐาน: {{ stats.median_fmt }}</span>
+        <span class="badge bg-white text-dark border">ต่ำสุด/สูงสุด: {{ stats.min_fmt }} / {{ stats.max_fmt }}</span>
+      </div>
+    {% endif %}
+  </div>
+  <div class="card-body">
+    {% if stats.has_data %}
+      <div class="row g-3 align-items-stretch mb-3">
+        <div class="col-lg-5">
+          <div class="border rounded p-2 h-100 bg-light" style="min-height:230px;">
+            <canvas id="{{ chart_dom_id }}"
+                    data-grade-chart="1"
+                    data-labels="{{ stats.chart_labels_json }}"
+                    data-counts="{{ stats.chart_counts_json }}"
+                    data-colors="{{ stats.chart_colors_json }}"></canvas>
+          </div>
+        </div>
+        <div class="col-lg-7">
+          <div class="table-responsive">
+            <table class="table table-sm table-bordered align-middle mb-0">
+              <thead class="table-light">
+                <tr>
+                  <th>กลุ่มผลการเรียน</th>
+                  <th class="text-center">เกณฑ์ GPA (Mean ± SD)</th>
+                  <th class="text-center">จำนวน (คน)</th>
+                  <th class="text-center">ร้อยละ</th>
+                  <th>หลักสถิติ</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for t in stats.tier_summary %}
+                <tr>
+                  <td><span class="badge bg-{{ t.badge }} tier-pill">{{ t.label }}</span></td>
+                  <td class="text-center fw-semibold small">{{ t.range_text }}</td>
+                  <td class="text-center fw-bold">{{ t.count }}</td>
+                  <td class="text-center small">{{ t.pct|floatformat:1 }}%</td>
+                  <td class="small text-muted">{{ t.rule }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- รายชื่อนักเรียนแยกตาม 5 กลุ่ม -->
+      <div class="row g-2">
+        {% for t in stats.tier_summary %}
+        <div class="col-md-6 col-xl-4">
+          <div class="border rounded p-2 h-100">
+            <div class="d-flex justify-content-between align-items-center mb-1 pb-1 border-bottom">
+              <span class="badge bg-{{ t.badge }}">{{ t.label }} ({{ t.count }} คน)</span>
+              <span class="small text-muted">{{ t.range_text }}</span>
+            </div>
+            {% if t.rows %}
+              <div class="small" style="max-height:175px; overflow-y:auto;">
+                {% for r in t.rows %}
+                  <div class="d-flex justify-content-between py-0.5 border-bottom border-light">
+                    <span>{{ r.class_number|default:"-" }}. {{ r.full_name }} <span class="text-muted">({{ r.student_id }})</span></span>
+                    <span class="fw-bold">{{ r.gpa_fmt }}</span>
+                  </div>
+                {% endfor %}
+              </div>
+            {% else %}
+              <div class="small text-muted fst-italic">ไม่มีนักเรียนในกลุ่มนี้</div>
+            {% endif %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    {% else %}
+      <div class="text-center text-muted py-4">
+        ยังไม่มีข้อมูลเกรดเฉลี่ยสำหรับสรุปผลส่วนนี้ — กรุณานำเข้าหรือบันทึก GPA ด้านบน
+      </div>
+    {% endif %}
+  </div>
+</div>

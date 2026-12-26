@@ -1,0 +1,331 @@
+{% extends "base.html" %}
+{% block title %}หน้าที่รับผิดชอบ{% endblock %}
+{% block extra_css %}
+<style>
+  .hr-cal-table th { text-align: center; background: #f8fafc; font-size: .78rem; padding: .35rem !important; }
+  .hr-cal-cell { width: 14.28%; vertical-align: top; min-height: 76px; height: 76px; padding: .3rem !important; font-size: .78rem; }
+  .hr-cal-weekend { background: #f1f5f9 !important; }
+  .hr-cal-holiday { background: #fff7ed; }
+  .hr-cal-today {
+    background: #fef9c3 !important;
+    border: 3px solid #2563eb !important;
+    box-shadow: inset 0 0 0 2px #2563eb, 0 0 8px rgba(37, 99, 235, 0.28) !important;
+  }
+  .hr-dropzone {
+    min-height: 68px;
+    border: 2px dashed #cbd5e1;
+    border-radius: .5rem;
+    padding: .5rem;
+    transition: background-color .15s ease, border-color .15s ease;
+  }
+  .hr-dropzone.drag-over {
+    background-color: #dcfce7 !important;
+    border-color: #16a34a !important;
+  }
+  .hr-stu-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: .22rem .5rem;
+    border-radius: 999px;
+    font-size: .78rem;
+    background: #fff;
+    border: 1px solid #cbd5e1;
+  }
+  .hr-stu-chip.is-me {
+    cursor: grab;
+    background: #fef9c3;
+    border-color: #eab308;
+    font-weight: 700;
+  }
+  .hr-stu-chip.is-me:active { cursor: grabbing; }
+  .hr-cal-day-num {
+    font-size: calc(0.78rem + 4px);
+    line-height: 1.1;
+  }
+</style>
+{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <h3 class="mb-0"><i class="bi bi-calendar-check me-2 text-success"></i>หน้าที่รับผิดชอบ</h3>
+    {% if hr_cls %}<small class="text-muted">ห้องประจำชั้น: <strong>{{ hr_cls.name }} ({{ hr_cls.code }})</strong></small>{% endif %}
+  </div>
+  {% if cal_nav %}
+  <div class="btn-group">
+    <a href="?year={{ cal_nav.prev_year }}&month={{ cal_nav.prev_month }}&tab={{ active_tab }}" class="btn btn-outline-secondary btn-sm">&laquo; เดือนก่อน</a>
+    <span class="btn btn-light btn-sm disabled fw-bold text-dark">{{ cal_nav.month_label }}</span>
+    <a href="?year={{ cal_nav.next_year }}&month={{ cal_nav.next_month }}&tab={{ active_tab }}" class="btn btn-outline-secondary btn-sm">เดือนถัดไป &raquo;</a>
+  </div>
+  {% endif %}
+</div>
+
+<!-- ตำแหน่งทั้งหมดในห้อง (ตำแหน่งล่าสุด) แสดงด้านบนก่อนเวรประจำวัน -->
+<div class="card shadow-sm mb-3 border-primary border-opacity-25">
+  <div class="card-header bg-primary bg-opacity-10 py-2">
+    <strong class="small text-primary"><i class="bi bi-award-fill me-1"></i>ตำแหน่งและหน้าที่รับผิดชอบประจำห้อง (ตำแหน่งล่าสุด)</strong>
+  </div>
+  <div class="card-body py-2">
+    <div class="row g-2">
+      {% for item in positions_summary %}
+      <div class="col-6 col-md-4 col-lg-3">
+        <div class="border rounded p-2 h-100 bg-light">
+          <div class="d-flex justify-content-between align-items-start gap-1 mb-1">
+            <span class="fw-semibold small">{{ item.duty.name }}</span>
+            <span class="badge bg-info text-dark" style="font-size:.66rem;">ใช้ {{ item.duty.waitlist_cost }} ว่าที่</span>
+          </div>
+          <div class="d-flex flex-wrap gap-1">
+            {% for h in item.holders %}
+              <span class="badge {% if h.student_id == request.user.id %}bg-warning text-dark{% else %}bg-primary{% endif %}">
+                {{ h.student.class_number }}. {{ h.student.get_full_name }}{% if h.student_id == request.user.id %} (ฉัน){% endif %}
+              </span>
+            {% empty %}
+              <span class="text-muted small">ยังไม่ได้กำหนด</span>
+            {% endfor %}
+          </div>
+        </div>
+      </div>
+      {% empty %}
+      <div class="col-12"><span class="text-muted small">ยังไม่ได้ตั้งค่าตำแหน่งประจำห้อง</span></div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+
+<ul class="nav nav-tabs mb-3">
+  <li class="nav-item">
+    <a class="nav-link {% if active_tab == 'groups' %}active fw-bold{% endif %}"
+       href="?year={{ cal_nav.year }}&month={{ cal_nav.month }}&tab=groups">
+      <i class="bi bi-people-fill me-1"></i>1. กลุ่มเวรประจำวัน (กลุ่มละ {{ slots_per_day }} คน)
+    </a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link {% if active_tab == 'calendar' %}active fw-bold{% endif %}"
+       href="?year={{ cal_nav.year }}&month={{ cal_nav.month }}&tab=calendar">
+      <i class="bi bi-calendar3 me-1"></i>2. ปฏิทินเวรประจำวัน ({{ cal_nav.month_label }})
+    </a>
+  </li>
+</ul>
+
+{% if active_tab == 'groups' %}
+<!-- ======================= TAB 1: นักเรียน Drag & Drop เฉพาะของตนเอง ======================= -->
+<div class="alert {% if duty_group_open %}alert-info{% else %}alert-secondary{% endif %} py-2 small d-flex justify-content-between align-items-center">
+  <div>
+    {% if duty_group_open %}
+      <i class="bi bi-hand-index-thumb me-1"></i>คุณสามารถ <strong>ลากชื่อของคุณเอง</strong> (แถบสีเหลือง) ไปวางในกลุ่มที่ต้องการ หรือกดปุ่ม <b>เลือกกลุ่มนี้</b> ได้
+    {% else %}
+      <i class="bi bi-lock me-1"></i>ขณะนี้ครูประจำชั้นปิดรับการย้ายกลุ่มเวรชั่วคราว
+    {% endif %}
+  </div>
+  <div>
+    {% if my_duty_group %}
+      <span class="badge bg-success">กลุ่มของคุณ: {{ my_duty_group }}</span>
+    {% else %}
+      <span class="badge bg-warning text-dark">คุณยังไม่ได้เลือกกลุ่มเวร</span>
+    {% endif %}
+  </div>
+</div>
+
+<!-- ยังไม่มีกลุ่ม -->
+<div class="card shadow-sm mb-3">
+  <div class="card-header bg-white py-2 small fw-bold">นักเรียนที่ยังไม่มีกลุ่ม ({{ unassigned_students|length }} คน)</div>
+  <div class="card-body py-2">
+    <div class="hr-dropzone bg-light d-flex flex-wrap gap-1 align-items-start" data-group-id="0">
+      {% for st in unassigned_students %}
+        <span class="hr-stu-chip {% if st.id == request.user.id %}is-me shadow-sm{% endif %}"
+              {% if st.id == request.user.id and duty_group_open %}draggable="true" data-student-id="{{ st.id }}"{% else %}draggable="false"{% endif %}>
+          {{ st.class_number }}. {{ st.first_name }}{% if st.id == request.user.id %} (ฉัน){% endif %}
+        </span>
+      {% empty %}
+        <span class="text-success small">นักเรียนทุกคนอยู่ในกลุ่มเวรครบแล้ว</span>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+
+<div class="row g-2">
+  {% for grp in duty_groups %}
+  <div class="col-sm-6 col-md-4 col-lg-3">
+    <div class="card shadow-sm h-100 {% if my_duty_group and my_duty_group.id == grp.id %}border-success{% endif %}">
+      <div class="card-header bg-white py-2 d-flex justify-content-between align-items-center">
+        <strong class="small">{{ grp }}</strong>
+        <span class="badge {% if grp.members_list|length >= slots_per_day %}bg-secondary{% else %}bg-primary{% endif %}">
+          {{ grp.members_list|length }}/{{ slots_per_day }} คน
+        </span>
+      </div>
+      <div class="card-body p-2 d-flex flex-column justify-content-between">
+        <div class="hr-dropzone d-flex flex-column gap-1 mb-2" data-group-id="{{ grp.id }}">
+          {% for m in grp.members_list %}
+          <span class="hr-stu-chip w-100 {% if m.student_id == request.user.id %}is-me shadow-sm{% endif %}"
+                {% if m.student_id == request.user.id and duty_group_open %}draggable="true" data-student-id="{{ m.student_id }}"{% else %}draggable="false"{% endif %}>
+            {{ m.student.class_number }}. {{ m.student.get_full_name }}{% if m.student_id == request.user.id %} (ฉัน){% endif %}
+          </span>
+          {% empty %}
+            <span class="text-muted small text-center my-auto">ว่าง</span>
+          {% endfor %}
+        </div>
+
+        {% if duty_group_open %}
+        <form method="post" class="m-0">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="student_move_duty_group">
+          <input type="hidden" name="tab" value="groups">
+          <input type="hidden" name="year" value="{{ cal_nav.year }}">
+          <input type="hidden" name="month" value="{{ cal_nav.month }}">
+          <input type="hidden" name="student_id" value="{{ request.user.id }}">
+          {% if my_duty_group and my_duty_group.id == grp.id %}
+            <input type="hidden" name="target_group_id" value="0">
+            <button type="submit" class="btn btn-outline-danger btn-sm w-100 py-0">ออกจากกลุ่มนี้</button>
+          {% else %}
+            <input type="hidden" name="target_group_id" value="{{ grp.id }}">
+            <button type="submit" class="btn btn-outline-primary btn-sm w-100 py-0"
+                    {% if grp.members_list|length >= slots_per_day %}disabled{% endif %}>
+              เลือกกลุ่มนี้
+            </button>
+          {% endif %}
+        </form>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  {% empty %}
+    <div class="col-12"><div class="alert alert-info">ครูประจำชั้นยังไม่ได้สร้างกลุ่มเวรประจำวัน</div></div>
+  {% endfor %}
+</div>
+
+{% else %}
+<!-- ======================= TAB 2: ปฏิทินเวรที่ครูเปิดแสดงผลให้นักเรียนเห็น ======================= -->
+{% if my_today_duty %}
+<div class="alert alert-warning d-flex align-items-center">
+  <i class="bi bi-bell-fill fs-4 me-2"></i>
+  <div><strong>แจ้งเตือนเวรประจำวันวันนี้ ({{ today|date:"d/m/Y" }}):</strong> คุณมีหน้าที่เวรประจำวันวันนี้ {% if my_today_duty.group_no %}(กลุ่ม {{ my_today_duty.group_no }}){% endif %} {% if my_today_duty.note %}· {{ my_today_duty.note }}{% endif %}</div>
+</div>
+{% endif %}
+
+<div class="card shadow-sm mb-3">
+  <div class="card-header bg-white fw-bold py-2"><i class="bi bi-clock-history me-1 text-primary"></i>เวรประจำวันของฉันที่กำลังจะมาถึง (เดือนที่ครูเปิดแสดงผล)</div>
+  <div class="card-body py-2">
+    {% if my_upcoming_duties %}
+      <div class="d-flex flex-wrap gap-2">
+        {% for d in my_upcoming_duties %}
+          <span class="badge {% if d.duty_date == today %}bg-warning text-dark{% else %}bg-primary{% endif %} fs-6">
+            {{ d.duty_date|date:"d/m/Y" }}{% if d.group_no %} (กลุ่ม {{ d.group_no }}){% endif %}{% if d.duty_date == today %} (วันนี้){% endif %}
+          </span>
+        {% endfor %}
+      </div>
+    {% else %}
+      <span class="text-muted small">ยังไม่มีรายการเวรประจำวันของฉันที่เปิดแสดงผลตั้งแต่วันนี้เป็นต้นไป</span>
+    {% endif %}
+  </div>
+</div>
+
+{% if is_month_published and cal %}
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 px-1 small">
+  <span class="text-muted fw-semibold">สีพื้นวันหยุด:</span>
+  {% for ht in holiday_types %}
+    <span class="d-inline-flex align-items-center gap-1 border rounded px-2 py-0" style="background-color: {{ ht.bg_color_hex|default:'#fff7ed' }};">
+      <span class="badge" style="background:{{ ht.color_hex }}; font-size:.66rem;">{{ ht.name }}</span>
+    </span>
+  {% endfor %}
+</div>
+<div class="card shadow-sm">
+  <div class="table-responsive">
+    <table class="table table-bordered hr-cal-table mb-0">
+      <thead>
+        <tr>
+          <th class="text-danger">อา.</th>
+          <th>จ.</th>
+          <th>อ.</th>
+          <th>พ.</th>
+          <th>พฤ.</th>
+          <th>ศ.</th>
+          <th class="text-primary">ส.</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for week in cal.weeks %}
+        <tr>
+          {% for cell in week %}
+          <td class="hr-cal-cell {% if not cell.in_month %}text-muted bg-light{% elif cell.is_off_day %}hr-cal-holiday{% endif %} {% if cell.is_today %}hr-cal-today{% endif %}"
+              {% if cell.in_month and cell.is_off_day %}style="background-color: {{ cell.off_bg_color_hex|default:'#e2e8f0' }};"{% endif %}>
+            {% if cell.in_month %}
+            <div class="d-flex justify-content-between align-items-center mb-1">
+              <span class="fw-bold hr-cal-day-num">{{ cell.day }}</span>
+              {% if cell.group_no %}
+                <span class="badge bg-primary" style="font-size:.66rem;">กลุ่ม {{ cell.group_no }}</span>
+              {% endif %}
+            </div>
+            {% if cell.is_off_day %}
+              <span class="badge w-100 text-wrap mb-1" style="background:{{ cell.off_color_hex|default:'#64748b' }}; font-size:.68rem;">
+                {{ cell.off_title }}
+              </span>
+            {% endif %}
+            {% for d in cell.duties %}
+              <div class="rounded px-1 py-0 mb-1 d-flex justify-content-between align-items-center {% if d.student_id == request.user.id %}bg-warning text-dark fw-bold border border-warning{% else %}bg-white border{% endif %}" style="font-size:.72rem;">
+                <span class="text-truncate">{{ d.student.class_number }}.{{ d.student.first_name }}</span>
+                {% if d.status == 'done' or d.is_completed %}
+                  <span class="text-success fw-bold">&check;</span>
+                {% elif d.status == 'not_done' %}
+                  <span class="text-danger fw-bold">&times;</span>
+                {% elif d.status == 'defer_next' %}
+                  <span class="text-dark fw-bold">&#8635;</span>
+                {% endif %}
+              </div>
+            {% endfor %}
+            {% else %}
+              <span class="hr-cal-day-num opacity-50">{{ cell.day }}</span>
+            {% endif %}
+          </td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% else %}
+<div class="alert alert-info">
+  <i class="bi bi-eye-slash me-2"></i>ครูประจำชั้นยังไม่ได้เปิดแสดงผลปฏิทินเวรประจำวันสำหรับเดือน <strong>{{ cal_nav.month_label }}</strong>
+</div>
+{% endif %}
+{% endif %}
+{% endblock %}
+{% block extra_js %}
+<script>
+const MY_STUDENT_ID = "{{ request.user.id }}";
+document.querySelectorAll('.hr-stu-chip.is-me[draggable="true"]').forEach(chip => {
+  chip.addEventListener('dragstart', e => {
+    e.dataTransfer.setData('text/plain', MY_STUDENT_ID);
+  });
+});
+document.querySelectorAll('.hr-dropzone').forEach(zone => {
+  zone.addEventListener('dragover', e => {
+    e.preventDefault();
+    zone.classList.add('drag-over');
+  });
+  zone.addEventListener('dragleave', () => zone.classList.remove('drag-over'));
+  zone.addEventListener('drop', e => {
+    e.preventDefault();
+    zone.classList.remove('drag-over');
+    const gid = zone.getAttribute('data-group-id');
+    if (gid === null) return;
+    const csrf = document.querySelector('input[name="csrfmiddlewaretoken"]')?.value || '';
+    const fd = new FormData();
+    fd.append('csrfmiddlewaretoken', csrf);
+    fd.append('action', 'student_move_duty_group');
+    fd.append('ajax', '1');
+    fd.append('student_id', MY_STUDENT_ID);
+    fd.append('target_group_id', gid);
+    fetch(window.location.href, { method: 'POST', body: fd })
+      .then(r => r.json().then(d => ({ ok: r.ok, data: d })))
+      .then(({ ok, data }) => {
+        if (!ok || !data.ok) {
+          alert(data.error || 'ไม่สามารถย้ายกลุ่มได้');
+          return;
+        }
+        window.location.reload();
+      })
+      .catch(() => alert('เกิดข้อผิดพลาดในการเชื่อมต่อ'));
+  });
+});
+</script>
+{% endblock %}

@@ -1,0 +1,112 @@
+{% extends 'base.html' %}
+{% block title %}การเข้าใช้บทเรียน - {{ effective_site_title|default:site_setting.site_title }}{% endblock %}
+{% block page_header %}ตรวจสอบการเข้าใช้บทเรียนของนักเรียน{% endblock %}
+{% block content %}
+<div class="card shadow-sm mb-3">
+  <div class="card-body">
+    <form method="get" class="row g-2 align-items-end">
+      <div class="col-md-3">
+        <label class="form-label small fw-bold mb-1">ห้องเรียน</label>
+        <select name="room" class="form-select form-select-sm" onchange="this.form.submit()">
+          <option value="all" {% if room_code == 'all' %}selected{% endif %}>ทุกห้องเรียน</option>
+          {% for c in classrooms %}
+          <option value="{{ c.code }}" {% if room_code == c.code %}selected{% endif %}>{{ c.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-4">
+        <label class="form-label small fw-bold mb-1">หน่วย</label>
+        <select name="lesson" class="form-select form-select-sm" onchange="this.form.submit()">
+          <option value="0">ทุกหน่วย</option>
+          {% for l in lessons %}
+          <option value="{{ l.id }}" {% if lesson_filter == l.id %}selected{% endif %}>{{ l.unit_number }}: {{ l.title }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small fw-bold mb-1">แสดงเฉพาะ</label>
+        <select name="status" class="form-select form-select-sm" onchange="this.form.submit()">
+          <option value="all" {% if status_filter == 'all' %}selected{% endif %}>นักเรียนทั้งหมด</option>
+          <option value="not_viewed" {% if status_filter == 'not_viewed' %}selected{% endif %}>ยังเปิดบทเรียนไม่ครบ</option>
+          <option value="not_lab" {% if status_filter == 'not_lab' %}selected{% endif %}>ยังทดลองไม่ครบ</option>
+          <option value="none" {% if status_filter == 'none' %}selected{% endif %}>ยังไม่เข้าใช้งานเลย</option>
+        </select>
+      </div>
+      <div class="col-md-2">
+        <span class="badge bg-dark w-100 py-2">นักเรียน {{ students_total }} คน</span>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="row g-2 mb-3">
+  {% for s in lesson_stats %}
+  <div class="col-md-6 col-xl-4">
+    <div class="border rounded-3 bg-white p-2 h-100 shadow-sm">
+      <div class="fw-bold small mb-1"><span class="badge bg-primary me-1">{{ s.lesson.unit_number }}</span>{{ s.lesson.title }}</div>
+      <div class="small d-flex justify-content-between"><span><i class="bi bi-eye-fill text-primary me-1"></i>เปิดบทเรียน</span><span>{{ s.viewed }}/{{ students_total }} ({{ s.viewed_pct }}%)</span></div>
+      <div class="progress mb-1" style="height:6px;"><div class="progress-bar bg-primary" style="width:{{ s.viewed_pct }}%"></div></div>
+      {% if s.lesson.interactive_module %}
+      <div class="small d-flex justify-content-between"><span><i class="bi bi-cpu-fill text-success me-1"></i>ทดลองชุดจำลอง</span><span>{{ s.lab }}/{{ students_total }} ({{ s.lab_pct }}%)</span></div>
+      <div class="progress" style="height:6px;"><div class="progress-bar bg-success" style="width:{{ s.lab_pct }}%"></div></div>
+      {% else %}
+      <div class="small text-muted">หน่วยนี้ไม่มีชุดจำลองให้ทดลอง</div>
+      {% endif %}
+    </div>
+  </div>
+  {% endfor %}
+</div>
+
+<div class="card shadow-sm">
+  <div class="card-header bg-light d-flex flex-wrap gap-3 small">
+    <span><span class="badge bg-primary"><i class="bi bi-eye-fill"></i></span> เปิดบทเรียนแล้ว</span>
+    <span><span class="badge bg-success"><i class="bi bi-cpu-fill"></i></span> ทดลองชุดจำลองแล้ว</span>
+    <span><span class="badge bg-warning text-dark"><i class="bi bi-trophy-fill"></i></span> ฝึกตอบครบทุกขั้น</span>
+    <span><span class="badge bg-light text-muted border">–</span> ยังไม่เข้าใช้งาน</span>
+    <span class="text-muted">(วางเมาส์บนช่องเพื่อดูเวลาและจำนวนครั้ง)</span>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-sm table-hover align-middle mb-0 small">
+      <thead class="table-light">
+        <tr>
+          <th style="min-width:60px;">ห้อง</th>
+          <th>เลขที่</th>
+          <th>รหัส</th>
+          <th style="min-width:180px;">ชื่อ - สกุล</th>
+          {% for l in shown_lessons %}
+          <th class="text-center" title="{{ l.title }}" style="min-width:70px;">{{ l.unit_number }}</th>
+          {% endfor %}
+          <th class="text-center">เปิด</th>
+          <th class="text-center">ทดลอง</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td>{{ r.student.room_display }}</td>
+          <td>{{ r.student.class_number }}</td>
+          <td>{{ r.student.student_id }}</td>
+          <td>{{ r.student.get_full_name }}</td>
+          {% for c in r.cells %}
+          <td class="text-center"
+              {% if c.log %}title="เปิดบทเรียน {{ c.log.view_count }} ครั้ง{% if c.log.last_viewed_at %} (ล่าสุด {{ c.log.last_viewed_at|date:'d/m/Y H:i' }}){% endif %}&#10;ทดลอง Animation {{ c.log.lab_anim_count }} ครั้ง · ฝึกตอบถูก {{ c.log.lab_practice_count }} ขั้น · ฝึกครบ {{ c.log.lab_practice_done_count }} รอบ{% if c.log.last_lab_at %}&#10;ทดลองล่าสุด {{ c.log.last_lab_at|date:'d/m/Y H:i' }}{% endif %}"{% endif %}>
+            {% if c.viewed or c.lab %}
+              {% if c.viewed %}<span class="badge bg-primary"><i class="bi bi-eye-fill"></i></span>{% endif %}
+              {% if c.lab %}<span class="badge bg-success"><i class="bi bi-cpu-fill"></i></span>{% endif %}
+              {% if c.log.lab_practice_done_count %}<span class="badge bg-warning text-dark"><i class="bi bi-trophy-fill"></i></span>{% endif %}
+            {% else %}
+              <span class="text-muted">–</span>
+            {% endif %}
+          </td>
+          {% endfor %}
+          <td class="text-center fw-bold {% if r.viewed_cnt == shown_lessons|length %}text-primary{% else %}text-danger{% endif %}">{{ r.viewed_cnt }}/{{ shown_lessons|length }}</td>
+          <td class="text-center fw-bold">{{ r.lab_cnt }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="{{ shown_lessons|length|add:6 }}" class="text-center text-muted py-4">ไม่พบข้อมูลนักเรียนตามเงื่อนไข</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,56 @@
+[
+  { "id": 1, "category": "BIG5", "trait": "O", "isReversed": false, "text": "ฉันเป็นคนมีความคิดสร้างสรรค์ ชอบคิดไอเดียหรือวิธีทำอะไรใหม่ๆ" },
+  { "id": 2, "category": "BIG5", "trait": "O", "isReversed": false, "text": "ฉันสนใจเรียนรู้เรื่องแปลกใหม่หรือทักษะที่ยังไม่เคยลอง" },
+  { "id": 3, "category": "BIG5", "trait": "O", "isReversed": true, "text": "ฉันไม่ค่อยชอบเรื่องที่เป็นนามธรรมหรือจินตนาการไกลตัว" },
+  { "id": 4, "category": "BIG5", "trait": "O", "isReversed": true, "text": "ฉันชอบทำตามขั้นตอนเดิมๆ มากกว่าจะเปลี่ยนวิธีใหม่" },
+
+  { "id": 5, "category": "BIG5", "trait": "C", "isReversed": false, "text": "ฉันวางแผนและเตรียมตัวล่วงหน้าก่อนถึงกำหนดส่งงานเสมอ" },
+  { "id": 6, "category": "BIG5", "trait": "C", "isReversed": false, "text": "ฉันทำงานให้เรียบร้อยตามรายละเอียดและมีความรับผิดชอบ" },
+  { "id": 7, "category": "BIG5", "trait": "C", "isReversed": true, "text": "ฉันมักจะผัดวันประกันพรุ่งจนใกล้เดดไลน์ค่อยทำ" },
+  { "id": 8, "category": "BIG5", "trait": "C", "isReversed": true, "text": "ฉันมักจะลืมเก็บของหรือทำงานตกหล่นบ่อยๆ" },
+
+  { "id": 9, "category": "BIG5", "trait": "E", "isReversed": false, "text": "ฉันรู้สึกมีพลังและสนุกเวลาได้พูดคุยหรือทำงานร่วมกับคนอื่น" },
+  { "id": 10, "category": "BIG5", "trait": "E", "isReversed": false, "text": "ฉันกล้าแสดงความคิดเห็นหรือเป็นฝ่ายเริ่มชวนคุยก่อน" },
+  { "id": 11, "category": "BIG5", "trait": "E", "isReversed": true, "text": "ฉันมักจะเงียบหรือเก็บตัวเมื่ออยู่ในกลุ่มคนที่ไม่คุ้นเคย" },
+  { "id": 12, "category": "BIG5", "trait": "E", "isReversed": true, "text": "ฉันชอบทำงานเงียบๆ คนเดียวมากกว่าการเข้าสังคมเยอะๆ" },
+
+  { "id": 13, "category": "BIG5", "trait": "A", "isReversed": false, "text": "ฉันรับฟังและเข้าใจความรู้สึกของเพื่อนเวลาที่พวกเขาไม่สบายใจ" },
+  { "id": 14, "category": "BIG5", "trait": "A", "isReversed": false, "text": "ฉันยินดีช่วยเหลือเพื่อนหรือแบ่งปันสิ่งที่ทำได้ให้กลุ่ม" },
+  { "id": 15, "category": "BIG5", "trait": "A", "isReversed": true, "text": "ฉันมักจะหงุดหงิดหรือจับผิดคนอื่นได้ง่าย" },
+  { "id": 16, "category": "BIG5", "trait": "A", "isReversed": true, "text": "เวลาเห็นต่าง ฉันมักยืนยันมุมมองตัวเองมากกว่าจะยอมรับฟังคนอื่น" },
+
+  { "id": 17, "category": "BIG5", "trait": "N", "isReversed": false, "text": "ฉันรู้สึกกังวลหรือเครียดได้ง่ายเมื่อเจอเรื่องกดดันหรือสอบ" },
+  { "id": 18, "category": "BIG5", "trait": "N", "isReversed": false, "text": "อารมณ์ของฉันเปลี่ยนแปลงหรือแปรปรวนได้ค่อนข้างง่าย" },
+  { "id": 19, "category": "BIG5", "trait": "N", "isReversed": true, "text": "ฉันเป็นคนอารมณ์มั่นคง ไม่ค่อยหวั่นไหวกับเรื่องเล็กน้อย" },
+  { "id": 20, "category": "BIG5", "trait": "N", "isReversed": true, "text": "เวลาเจอปัญหา ฉันยังตั้งสติและสงบใจได้ค่อนข้างดี" },
+
+  { "id": 21, "category": "MBTI", "trait": "EI", "isReversed": false, "text": "หลังเลิกเรียนหรือวันที่เหนื่อยล้า ฉันอยากเจอเพื่อนหรือหากิจกรรมทำข้างนอกมากกว่าอยู่บ้านคนเดียว" },
+  { "id": 22, "category": "MBTI", "trait": "EI", "isReversed": false, "text": "ฉันชอบคิดไปพูดไป แลกเปลี่ยนกับคนอื่นเพื่อหาคำตอบ" },
+  { "id": 23, "category": "MBTI", "trait": "EI", "isReversed": true, "text": "ฉันรู้สึกว่าพลังงานกลับมาเต็มเร็วที่สุดเมื่อได้อยู่เงียบๆ คนเดียว" },
+  { "id": 24, "category": "MBTI", "trait": "EI", "isReversed": true, "text": "ฉันมักคิดทบทวนในใจให้จบก่อน แล้วค่อยพูดหรือแสดงออก" },
+
+  { "id": 25, "category": "MBTI", "trait": "SN", "isReversed": false, "text": "ฉันเชื่อมั่นในข้อเท็จจริง ข้อมูลที่จับต้องได้ และประสบการณ์ตรงที่เคยเจอ" },
+  { "id": 26, "category": "MBTI", "trait": "SN", "isReversed": false, "text": "เวลาเรียนหรือทำงาน ฉันชอบคำแนะนำที่เป็นขั้นตอนชัดเจนและทำตามได้ทันที" },
+  { "id": 27, "category": "MBTI", "trait": "SN", "isReversed": true, "text": "ฉันสนใจภาพรวม ความเชื่อมโยง และความเป็นไปได้ใหม่ๆ ในอนาคตมากกว่าตัวเลขหรือรายละเอียดยิบย่อย" },
+  { "id": 28, "category": "MBTI", "trait": "SN", "isReversed": true, "text": "ฉันชอบตั้งคำถามว่า \"ทำไมต้องเป็นแบบนี้\" และลองคิดวิธีใหม่ที่แหวกแนว" },
+
+  { "id": 29, "category": "MBTI", "trait": "TF", "isReversed": false, "text": "เวลาตัดสินใจ ฉันยึดเหตุผล ตรรกะ และความถูกต้องเป็นหลัก" },
+  { "id": 30, "category": "MBTI", "trait": "TF", "isReversed": false, "text": "เวลาเพื่อนทำงานผิดพลาด ฉันมักมองตรงไปที่จุดที่ต้องแก้ไขมากกว่าเกรงใจ" },
+  { "id": 31, "category": "MBTI", "trait": "TF", "isReversed": true, "text": "เวลาตัดสินใจ ฉันคำนึงถึงความรู้สึกของคนรอบข้างและความสามัคคีในกลุ่มเป็นสำคัญ" },
+  { "id": 32, "category": "MBTI", "trait": "TF", "isReversed": true, "text": "ฉันสัมผัสบรรยากาศหรือความรู้สึกไม่สบายใจของคนอื่นได้ไว" },
+
+  { "id": 33, "category": "MBTI", "trait": "JP", "isReversed": false, "text": "ฉันชอบวางแผน ตารางเวลา และทำทุกอย่างให้เสร็จเรียบร้อยก่อนกำหนด" },
+  { "id": 34, "category": "MBTI", "trait": "JP", "isReversed": false, "text": "การมีกฎเกณฑ์หรือเป้าหมายที่ชัดเจนช่วยให้ฉันทำงานได้สบายใจขึ้น" },
+  { "id": 35, "category": "MBTI", "trait": "JP", "isReversed": true, "text": "ฉันชอบความยืดหยุ่น ปรับเปลี่ยนแผนได้ตามสถานการณ์หน้างาน" },
+  { "id": 36, "category": "MBTI", "trait": "JP", "isReversed": true, "text": "ฉันมักมีพลังหรือไอเดียพุ่งแรงช่วงใกล้กำหนดส่งมากกว่าทำล่วงหน้านานๆ" },
+
+  { "id": 37, "category": "GRIT", "trait": "CI", "isReversed": true, "text": "ความคิดหรือโปรเจกต์ใหม่ๆ มักทำให้ฉันไขว้เขวไปจากสิ่งที่ทำอยู่เดิม" },
+  { "id": 38, "category": "GRIT", "trait": "CI", "isReversed": true, "text": "ฉันมักตั้งเป้าหมายไว้ แต่ต่อมากลับเปลี่ยนไปเลือกเป้าหมายอื่นแทน" },
+  { "id": 39, "category": "GRIT", "trait": "CI", "isReversed": true, "text": "ฉันมีปัญหาในการจดจ่อกับงานหรือโปรเจกต์ที่ต้องใช้เวลาทำนานเกิน 2–3 เดือน" },
+  { "id": 40, "category": "GRIT", "trait": "CI", "isReversed": true, "text": "ความสนใจของฉันเปลี่ยนไปเรื่อยๆ ในแต่ละปี" },
+
+  { "id": 41, "category": "GRIT", "trait": "PE", "isReversed": false, "text": "อุปสรรคและความผิดหวังไม่เคยทำให้ฉันท้อถอย" },
+  { "id": 42, "category": "GRIT", "trait": "PE", "isReversed": false, "text": "ฉันเป็นคนทำงานหนักและทุ่มเทเต็มที่" },
+  { "id": 43, "category": "GRIT", "trait": "PE", "isReversed": false, "text": "สิ่งใดก็ตามที่ฉันเริ่มต้นทำ ฉันจะต้องทำให้สำเร็จจนจบ" },
+  { "id": 44, "category": "GRIT", "trait": "PE", "isReversed": false, "text": "ฉันเป็นคนขยันและไม่ยอมแพ้อะไรง่ายๆ" }
+]

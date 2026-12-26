@@ -39,7 +39,7 @@
       {% if pt.my_row %}
       <div class="px-3 py-2 bg-light border-bottom small d-flex flex-wrap justify-content-between align-items-center gap-2">
         <span><i class="bi bi-award-fill text-warning me-1"></i>อันดับของคุณใน<b>{{ pt.period.name }}</b>: <b>#{{ pt.my_row.rank_no }}</b> จาก {{ pt.total_students }} คน</span>
-        <span class="badge bg-primary">{{ pt.my_row.net_pts|floatformat:1 }} / {{ pt.period.max_score|floatformat:0 }} คะแนน ({{ pt.my_row.percent|floatformat:1 }}%)</span>
+        <span class="badge bg-primary">{{ pt.my_row.net_pts|floatformat:1 }} / {{ pt.max_score|floatformat:-1 }} คะแนน · {{ pt.my_row.percent|floatformat:1 }}%</span>
       </div>
       {% endif %}
       <div style="max-height:{{ max_list_height|default:'460px' }};overflow-y:auto;">

@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block title %}สมาชิกห้องของฉัน{% endblock %}
+{% block extra_css %}
+<style>
+  .hr-member-card { transition: transform .15s ease, box-shadow .15s ease; }
+  .hr-member-card:hover { transform: translateY(-2px); box-shadow: 0 .5rem 1rem rgba(0,0,0,.08) !important; }
+  .hr-photo-box {
+    height: 190px;
+    background: #f8fafc;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    cursor: zoom-in;
+    position: relative;
+  }
+  .hr-photo-box img { width: 100%; height: 100%; object-fit: cover; }
+  .hr-avatar-fallback {
+    width: 84px; height: 84px; border-radius: 50%;
+    background: #e2e8f0; color: #334155;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 2rem; font-weight: 700;
+  }
+  .hr-zoom-stage {
+    min-height: 360px; max-height: 70vh; overflow: auto;
+    background: #0f172a; display: flex; align-items: center; justify-content: center;
+    border-radius: .5rem;
+  }
+  .hr-zoom-stage img {
+    max-width: 100%; max-height: 66vh;
+    transition: transform .15s ease;
+    transform-origin: center center;
+  }
+</style>
+{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <h3 class="mb-0"><i class="bi bi-people-fill me-2 text-primary"></i>สมาชิกห้องของฉัน</h3>
+    {% if hr_cls %}<small class="text-muted">ห้องประจำชั้น: <strong>{{ hr_cls.name }} ({{ hr_cls.code }})</strong> · ปีการศึกษา {{ cur_yr }} · ทั้งหมด {{ member_cards|length }} คน (คลิกที่รูปเพื่อขยาย)</small>{% endif %}
+  </div>
+  <a href="{% url 'core:student_homeroom_contacts' %}" class="btn btn-outline-primary btn-sm"><i class="bi bi-telephone me-1"></i>ดูข้อมูลติดต่อเพื่อนและครู</a>
+</div>
+
+<div class="row row-cols-2 row-cols-md-3 row-cols-lg-5 g-3">
+  {% for mc in member_cards %}
+  <div class="col">
+    <div class="card h-100 shadow-sm hr-member-card border-0 {% if mc.is_me %}border border-2 border-success{% endif %}">
+      <div class="hr-photo-box rounded-top"
+           data-photo-url="{{ mc.student.avatar_url }}"
+           data-photo-title="เลขที่ {{ mc.student.class_number }} · {{ mc.student.get_full_name }}"
+           onclick="openStuPhotoZoom(this)">
+        {% if mc.student.avatar_url %}
+          <img src="{{ mc.student.avatar_url }}" alt="{{ mc.student.get_full_name }}">
+        {% else %}
+          <div class="hr-avatar-fallback">{{ mc.student.avatar_initial }}</div>
+        {% endif %}
+        {% if mc.is_me %}<span class="badge bg-success position-absolute top-0 end-0 m-1">ฉัน</span>{% endif %}
+      </div>
+      <div class="card-body p-2 text-center">
+        <div class="small text-muted">เลขที่ {{ mc.student.class_number }} · {{ mc.student.student_id }}</div>
+        <div class="fw-semibold text-primary text-truncate" title="{{ mc.student.get_full_name }}{% if mc.nickname %} ({{ mc.nickname }}){% endif %}">
+          {{ mc.student.get_full_name }}{% if mc.nickname %} ({{ mc.nickname }}){% endif %}
+        </div>
+        {% if mc.phone and mc.phone != '-' %}
+          <div class="small text-dark"><i class="bi bi-telephone me-1"></i>{{ mc.phone }}</div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  {% empty %}
+  <div class="col-12"><div class="alert alert-info">ไม่พบรายชื่อนักเรียนในห้อง</div></div>
+  {% endfor %}
+</div>
+
+<div class="modal fade" id="stuPhotoZoomModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="stuPhotoZoomTitle">รูปประจำตัวเพื่อนร่วมห้อง</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <div class="hr-zoom-stage">
+          <img id="stuPhotoZoomImg" src="" alt="Preview" style="display:none;">
+          <div id="stuPhotoZoomEmpty" class="text-white-50">ยังไม่ได้อัปโหลดรูปประจำตัว</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block extra_js %}
+<script>
+function openStuPhotoZoom(el) {
+  const url = el.getAttribute('data-photo-url') || '';
+  const title = el.getAttribute('data-photo-title') || 'รูปประจำตัว';
+  document.getElementById('stuPhotoZoomTitle').textContent = title;
+  const img = document.getElementById('stuPhotoZoomImg');
+  const empty = document.getElementById('stuPhotoZoomEmpty');
+  if (url) {
+    img.src = url;
+    img.style.display = 'block';
+    empty.style.display = 'none';
+  } else {
+    img.style.display = 'none';
+    empty.style.display = 'block';
+  }
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('stuPhotoZoomModal')).show();
+}
+</script>
+{% endblock %}

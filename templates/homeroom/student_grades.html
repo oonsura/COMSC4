@@ -1,0 +1,320 @@
+{% extends 'base.html' %}
+{% block title %}ผลการเรียนของฉัน — ห้องของฉัน ({{ hr_cls.name|default:hr_code }}){% endblock %}
+
+{% block extra_css %}
+<style>
+  .stu-grade-card {
+    border-radius: 14px;
+    border: 1px solid #dbeafe;
+  }
+  .target-chip {
+    border-radius: 8px;
+    padding: 4px 8px;
+    font-size: .78rem;
+    border: 1px solid #e2e8f0;
+  }
+  .target-achieved { background: #dcfce7; border-color: #86efac; color: #166534; }
+  .target-possible { background: #eff6ff; border-color: #bfdbfe; color: #1e40af; }
+  .target-impossible { background: #fee2e2; border-color: #fecaca; color: #991b1b; opacity: .75; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <h4 class="mb-0 fw-bold">
+      <i class="bi bi-award-fill text-primary me-2"></i>ผลการเรียนของฉัน — ห้อง {{ hr_cls.name|default:hr_code }}
+    </h4>
+    <div class="text-muted small">
+      ปีการศึกษา {{ cur_yr }} · คำนวณคะแนนกลางภาคและเป้าหมายคะแนนหลังกลางภาค (แสดงเฉพาะข้อมูลของตนเอง รักษาความเป็นส่วนตัวไม่แสดงผลของเพื่อน)
+    </div>
+  </div>
+  <div class="btn-group" role="group">
+    <a href="?semester=1" class="btn btn-sm {% if selected_semester == '1' %}btn-primary fw-bold{% else %}btn-outline-primary{% endif %}">
+      ภาคเรียนที่ 1
+    </a>
+    <a href="?semester=2" class="btn btn-sm {% if selected_semester == '2' %}btn-primary fw-bold{% else %}btn-outline-primary{% endif %}">
+      ภาคเรียนที่ 2
+    </a>
+  </div>
+</div>
+
+<!-- กลุ่มประเมินผลทางสถิติส่วนตัว -->
+<div class="card shadow-sm mb-4 border-primary border-opacity-25">
+  <div class="card-header bg-primary bg-opacity-10 d-flex justify-content-between align-items-center">
+    <strong class="text-primary"><i class="bi bi-shield-lock-fill me-1"></i>สถานะกลุ่มผลการเรียนทางสถิติของฉัน (เฉพาะตัวคุณเท่านั้น)</strong>
+    <span class="badge bg-primary">ไม่เปิดเผยคะแนนผู้อื่น</span>
+  </div>
+  <div class="card-body">
+    <div class="row g-3">
+      <!-- ภาคเรียนที่ 1 -->
+      <div class="col-md-4">
+        <div class="border rounded p-3 h-100 bg-light">
+          <div class="d-flex justify-content-between align-items-center mb-1">
+            <span class="fw-bold small">{{ my_term1_group.title }}</span>
+            <span class="badge bg-{{ my_term1_group.my_tier_badge }} fs-6">{{ my_term1_group.my_tier_label }}</span>
+          </div>
+          {% if my_term1_group.has_my_gpa %}
+            <div class="small mb-2">GPA ของคุณ: <strong>{{ my_term1_group.my_gpa_fmt }}</strong> (Z: {{ my_term1_group.my_z_fmt }})</div>
+          {% else %}
+            <div class="small text-muted mb-2">ครูที่ปรึกษายังไม่นำเข้า GPA ภาคเรียนที่ 1</div>
+          {% endif %}
+          {% if my_term1_group.has_room_data %}
+            <div class="text-muted mb-1" style="font-size:.75rem;">เกณฑ์ห้อง (Mean {{ my_term1_group.room_mean_fmt }}, SD {{ my_term1_group.room_sd_fmt }}):</div>
+            {% for t in my_term1_group.tiers_overview %}
+              <div class="d-flex justify-content-between px-2 py-0.5 rounded {% if t.is_mine %}bg-{{ t.badge }} bg-opacity-25 fw-bold{% endif %}" style="font-size:.75rem;">
+                <span>{{ t.label }}</span>
+                <span>{{ t.range_text }}</span>
+              </div>
+            {% endfor %}
+          {% endif %}
+        </div>
+      </div>
+
+      <!-- ภาคเรียนที่ 2 -->
+      <div class="col-md-4">
+        <div class="border rounded p-3 h-100 bg-light">
+          <div class="d-flex justify-content-between align-items-center mb-1">
+            <span class="fw-bold small">{{ my_term2_group.title }}</span>
+            <span class="badge bg-{{ my_term2_group.my_tier_badge }} fs-6">{{ my_term2_group.my_tier_label }}</span>
+          </div>
+          {% if my_term2_group.has_my_gpa %}
+            <div class="small mb-2">GPA ของคุณ: <strong>{{ my_term2_group.my_gpa_fmt }}</strong> (Z: {{ my_term2_group.my_z_fmt }})</div>
+          {% else %}
+            <div class="small text-muted mb-2">ครูที่ปรึกษายังไม่นำเข้า GPA ภาคเรียนที่ 2</div>
+          {% endif %}
+          {% if my_term2_group.has_room_data %}
+            <div class="text-muted mb-1" style="font-size:.75rem;">เกณฑ์ห้อง (Mean {{ my_term2_group.room_mean_fmt }}, SD {{ my_term2_group.room_sd_fmt }}):</div>
+            {% for t in my_term2_group.tiers_overview %}
+              <div class="d-flex justify-content-between px-2 py-0.5 rounded {% if t.is_mine %}bg-{{ t.badge }} bg-opacity-25 fw-bold{% endif %}" style="font-size:.75rem;">
+                <span>{{ t.label }}</span>
+                <span>{{ t.range_text }}</span>
+              </div>
+            {% endfor %}
+          {% endif %}
+        </div>
+      </div>
+
+      <!-- รวม 2 ภาคเรียน -->
+      <div class="col-md-4">
+        <div class="border rounded p-3 h-100 bg-light">
+          <div class="d-flex justify-content-between align-items-center mb-1">
+            <span class="fw-bold small">{{ my_combined_group.title }}</span>
+            <span class="badge bg-{{ my_combined_group.my_tier_badge }} fs-6">{{ my_combined_group.my_tier_label }}</span>
+          </div>
+          {% if my_combined_group.has_my_gpa %}
+            <div class="small mb-2">GPA รวม 2 เทอม: <strong>{{ my_combined_group.my_gpa_fmt }}</strong> (Z: {{ my_combined_group.my_z_fmt }})</div>
+          {% else %}
+            <div class="small text-muted mb-2">รอข้อมูลครบทั้ง 2 ภาคเรียน</div>
+          {% endif %}
+          {% if my_combined_group.has_room_data %}
+            <div class="text-muted mb-1" style="font-size:.75rem;">เกณฑ์ห้อง (Mean {{ my_combined_group.room_mean_fmt }}, SD {{ my_combined_group.room_sd_fmt }}):</div>
+            {% for t in my_combined_group.tiers_overview %}
+              <div class="d-flex justify-content-between px-2 py-0.5 rounded {% if t.is_mine %}bg-{{ t.badge }} bg-opacity-25 fw-bold{% endif %}" style="font-size:.75rem;">
+                <span>{{ t.label }}</span>
+                <span>{{ t.range_text }}</span>
+              </div>
+            {% endfor %}
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- กรอกคะแนนกลางภาค & จำลองผลการเรียนในอนาคต -->
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+  <h5 class="mb-0 fw-bold">
+    <i class="bi bi-calculator-fill text-primary me-1"></i>กรอกคะแนนกลางภาค &amp; คำนวณเป้าหมายเกรด (ภาคเรียนที่ {{ selected_semester }})
+  </h5>
+  <div class="d-flex align-items-center gap-2">
+    {% if is_input_open %}
+      <span class="badge bg-success"><i class="bi bi-unlock-fill me-1"></i>เปิดให้กรอกคะแนน</span>
+    {% else %}
+      <span class="badge bg-danger"><i class="bi bi-lock-fill me-1"></i>ปิดการกรอกคะแนนภาคเรียนนี้แล้ว</span>
+    {% endif %}
+    <span class="badge bg-primary fs-6">GPA จำลองจากวิชาที่กรอก: <span id="liveProjectedGpa">{{ projected_gpa }}</span></span>
+  </div>
+</div>
+
+{% if subject_cards %}
+<form method="post">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="save_scores">
+  <input type="hidden" name="semester" value="{{ selected_semester }}">
+
+  <div class="row g-3">
+    {% for card in subject_cards %}
+    <div class="col-12">
+      <div class="card shadow-sm stu-grade-card subject-calc-card"
+           data-credits="{{ card.subject.credits }}"
+           data-total-max="{{ card.total_max }}"
+           data-remaining-max="{{ card.remaining_max }}">
+        <div class="card-header bg-light d-flex flex-wrap justify-content-between align-items-center gap-2 py-2">
+          <div>
+            <span class="fw-bold">{{ card.subject.subject_code }} {{ card.subject.name }}</span>
+            <span class="badge bg-secondary ms-1">{{ card.subject.credits }} หน่วยกิต</span>
+          </div>
+          <div class="small text-muted">
+            สัดส่วน: เก็บก่อน <strong>{{ card.pre_max|floatformat:0 }}</strong> · กลางภาค <strong>{{ card.mid_max|floatformat:0 }}</strong> ·
+            หลังกลางภาค <strong>{{ card.post_max|floatformat:0 }}</strong> · ปลายภาค <strong>{{ card.final_max|floatformat:0 }}</strong>
+            (รวม {{ card.total_max|floatformat:0 }})
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="row g-2 align-items-end mb-3">
+            <div class="col-6 col-md-2">
+              <label class="form-label small fw-bold mb-1">ก่อนกลางภาค (/{{ card.pre_max|floatformat:0 }})</label>
+              <input type="number" step="0.1" min="0" max="{{ card.pre_max }}" name="pre_{{ card.subject.id }}"
+                     value="{% if card.pre_val != None %}{{ card.pre_val }}{% endif %}"
+                     class="form-control form-control-sm score-inp inp-pre" {% if not is_input_open %}readonly{% endif %}>
+            </div>
+            <div class="col-6 col-md-2">
+              <label class="form-label small fw-bold mb-1">สอบกลางภาค (/{{ card.mid_max|floatformat:0 }})</label>
+              <input type="number" step="0.1" min="0" max="{{ card.mid_max }}" name="mid_{{ card.subject.id }}"
+                     value="{% if card.mid_val != None %}{{ card.mid_val }}{% endif %}"
+                     class="form-control form-control-sm score-inp inp-mid" {% if not is_input_open %}readonly{% endif %}>
+            </div>
+            <div class="col-6 col-md-2">
+              <label class="form-label small text-muted mb-1">หลังกลางภาค (คาดการณ์ /{{ card.post_max|floatformat:0 }})</label>
+              <input type="number" step="0.1" min="0" max="{{ card.post_max }}" name="post_{{ card.subject.id }}"
+                     value="{% if card.post_val != None %}{{ card.post_val }}{% endif %}"
+                     class="form-control form-control-sm score-inp inp-post" {% if not is_input_open %}readonly{% endif %}>
+            </div>
+            <div class="col-6 col-md-2">
+              <label class="form-label small text-muted mb-1">ปลายภาค (คาดการณ์ /{{ card.final_max|floatformat:0 }})</label>
+              <input type="number" step="0.1" min="0" max="{{ card.final_max }}" name="final_{{ card.subject.id }}"
+                     value="{% if card.final_val != None %}{{ card.final_val }}{% endif %}"
+                     class="form-control form-control-sm score-inp inp-final" {% if not is_input_open %}readonly{% endif %}>
+            </div>
+            <div class="col-12 col-md-4">
+              <div class="border rounded p-2 bg-light d-flex justify-content-between align-items-center">
+                <div>
+                  <div class="small text-muted">สะสมกลางภาค: <strong class="live-mid-sum">{{ card.earned_midterm }}</strong> / {{ card.mid_total_max|floatformat:0 }}</div>
+                  <div class="small text-muted">คะแนนรวมคาดการณ์: <strong class="live-total-sum">{% if card.has_projected %}{{ card.projected_total }}{% else %}-{% endif %}</strong> / {{ card.total_max|floatformat:0 }}</div>
+                </div>
+                <div class="text-end">
+                  <div class="text-muted" style="font-size:.72rem;">เกรดคาดการณ์</div>
+                  <span class="badge bg-primary fs-6 live-grade-badge">{{ card.projected_grade_label }}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="small fw-semibold text-secondary mb-1">
+            เป้าหมายคะแนนที่ต้องทำเพิ่มจากครึ่งหลัง (คะแนนเก็บหลังกลางภาค + ปลายภาค รวม {{ card.remaining_max|floatformat:0 }} คะแนน):
+          </div>
+          <div class="d-flex flex-wrap gap-2">
+            {% for tg in card.targets %}
+              <div class="target-chip target-{{ tg.status }} live-target-chip" data-cutoff-pct="{{ tg.cutoff_pct }}" data-grade="{{ tg.grade }}">
+                <strong>เกรด {{ tg.grade }}</strong> (≥{{ tg.target_points|floatformat:1 }}):
+                <span class="live-target-msg">
+                  {% if tg.status == 'achieved' %}
+                    ถึงเกณฑ์แล้ว!
+                  {% elif tg.status == 'possible' %}
+                    ต้องเก็บเพิ่ม {{ tg.needed_after_midterm|floatformat:1 }} ({{ tg.needed_pct_of_remaining|floatformat:0 }}%)
+                  {% else %}
+                    เกินคะแนนที่เหลือ (ขาดอีก {{ tg.needed_after_midterm|floatformat:1 }})
+                  {% endif %}
+                </span>
+              </div>
+            {% endfor %}
+          </div>
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+
+  {% if is_input_open %}
+  <div class="mt-3 text-end">
+    <button type="submit" class="btn btn-primary px-4">
+      <i class="bi bi-save me-1"></i>บันทึกคะแนนภาคเรียนที่ {{ selected_semester }}
+    </button>
+  </div>
+  {% endif %}
+</form>
+{% else %}
+  <div class="alert alert-secondary text-center py-4">
+    ยังไม่มีรายวิชาที่เปิดใช้งานในภาคเรียนที่ {{ selected_semester }} กรุณารอครูที่ปรึกษาตั้งค่ารายวิชา
+  </div>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  const THRESHOLDS = [
+    [80, '4.0', 4.0], [75, '3.5', 3.5], [70, '3.0', 3.0],
+    [65, '2.5', 2.5], [60, '2.0', 2.0], [55, '1.5', 1.5],
+    [50, '1.0', 1.0], [0, '0.0', 0.0]
+  ];
+  function pctToGrade(pct) {
+    for (const [cut, lbl, num] of THRESHOLDS) {
+      if (pct >= cut - 1e-9) return [lbl, num];
+    }
+    return ['0.0', 0.0];
+  }
+  function recalcAll() {
+    let totalCr = 0;
+    let weightedSum = 0;
+    document.querySelectorAll('.subject-calc-card').forEach(card => {
+      const cr = parseFloat(card.dataset.credits || '0') || 0;
+      const totalMax = parseFloat(card.dataset.totalMax || '100') || 100;
+      const remMax = parseFloat(card.dataset.remainingMax || '60') || 60;
+      const preEl = card.querySelector('.inp-pre');
+      const midEl = card.querySelector('.inp-mid');
+      const postEl = card.querySelector('.inp-post');
+      const finEl = card.querySelector('.inp-final');
+
+      const hasAny = [preEl, midEl, postEl, finEl].some(el => el && el.value.trim() !== '');
+      const pre = parseFloat(preEl?.value || '0') || 0;
+      const mid = parseFloat(midEl?.value || '0') || 0;
+      const post = parseFloat(postEl?.value || '0') || 0;
+      const fin = parseFloat(finEl?.value || '0') || 0;
+
+      const midSum = pre + mid;
+      const totSum = midSum + post + fin;
+      card.querySelector('.live-mid-sum').textContent = midSum.toFixed(1).replace(/\.0$/, '');
+      card.querySelector('.live-total-sum').textContent = hasAny ? totSum.toFixed(1).replace(/\.0$/, '') : '-';
+
+      const badge = card.querySelector('.live-grade-badge');
+      if (hasAny && totalMax > 0) {
+        const [lbl, gNum] = pctToGrade((totSum / totalMax) * 100);
+        badge.textContent = lbl;
+        if (cr > 0) {
+          totalCr += cr;
+          weightedSum += cr * gNum;
+        }
+      } else {
+        badge.textContent = '-';
+      }
+
+      card.querySelectorAll('.live-target-chip').forEach(chip => {
+        const cutPct = parseFloat(chip.dataset.cutoffPct || '50');
+        const targetPts = (cutPct * totalMax) / 100.0;
+        const needed = targetPts - midSum;
+        const msgEl = chip.querySelector('.live-target-msg');
+        chip.classList.remove('target-achieved', 'target-possible', 'target-impossible');
+        if (needed <= 0) {
+          chip.classList.add('target-achieved');
+          msgEl.textContent = 'ถึงเกณฑ์แล้ว!';
+        } else if (needed <= remMax + 1e-9) {
+          chip.classList.add('target-possible');
+          const pct = remMax > 0 ? Math.round((needed / remMax) * 100) : 0;
+          msgEl.textContent = `ต้องเก็บเพิ่ม ${needed.toFixed(1)} (${pct}%)`;
+        } else {
+          chip.classList.add('target-impossible');
+          msgEl.textContent = `เกินคะแนนที่เหลือ (ขาดอีก ${needed.toFixed(1)})`;
+        }
+      });
+    });
+    const gpaEl = document.getElementById('liveProjectedGpa');
+    if (gpaEl) {
+      gpaEl.textContent = totalCr > 0 ? (weightedSum / totalCr).toFixed(2) : '-';
+    }
+  }
+  document.querySelectorAll('.score-inp').forEach(inp => inp.addEventListener('input', recalcAll));
+});
+</script>
+{% endblock %}

@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% block title %}วงล้อ Bingo - COMSC4{% endblock %}
+{% block title %}วงล้อ Bingo - {{ effective_site_title|default:site_setting.site_title }}{% endblock %}
 {% block page_header %}วงล้อ Bingo &amp; สถิติการเล่น{% endblock %}
 {% block content %}
 <div class="card mb-3 border-start border-4 border-warning">

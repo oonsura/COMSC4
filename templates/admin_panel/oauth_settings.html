@@ -1,382 +1,668 @@
 {% extends 'base.html' %}
-{% block title %}ตั้งค่าระบบ · ทั่วไป, สีธีม, Google OAuth &amp; AI - COMSC4{% endblock %}
-{% block page_header %}ตั้งค่าระบบ · ปรับแต่งสีธีมผู้ดูแล/นักเรียน, ข้อมูลทั่วไป, เมนูเกม, Google OAuth และ AI API{% endblock %}
+{% block title %}ตั้งค่าทั่วไป สีธีม OAuth &amp; AI - {{ effective_site_title|default:site_setting.site_title }}{% endblock %}
+{% block page_header %}ตั้งค่าทั่วไป สีธีม OAuth &amp; AI{% endblock %}
 {% block content %}
-{% include 'admin_panel/_settings_nav.html' %}
 
 <div class="card shadow-sm" style="max-width:1100px;">
   <div class="card-header bg-dark text-white d-flex flex-wrap justify-content-between align-items-center gap-2">
-    <span><i class="bi bi-sliders text-warning me-2"></i>ตั้งค่าระบบกลาง · ข้อมูลทั่วไป, สีธีมของระบบ, เมนูเกม, OAuth &amp; AI API</span>
-    <form method="post" class="m-0">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="reset_theme_colors">
-      <button type="submit" class="btn btn-sm btn-outline-warning fw-bold">
-        <i class="bi bi-arrow-counterclockwise me-1"></i>รีเซ็ตสีมาตรฐาน
+    <span><i class="bi bi-sliders text-warning me-2"></i>ตั้งค่าระบบกลาง</span>
+    <div class="d-flex flex-wrap gap-2 align-items-center">
+      <button type="submit" form="oauthSettingsMainForm" class="btn btn-sm btn-primary fw-bold px-3"
+              onclick="document.getElementById('oauthActionHidden').value='save_all';">
+        <i class="bi bi-save me-1"></i>บันทึกทั้งหมด
       </button>
-    </form>
+      <form method="post" class="m-0">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="reset_theme_colors">
+        <input type="hidden" name="theme_editing_semester" value="{{ setting.current_semester }}">
+        <button type="submit" class="btn btn-sm btn-outline-warning fw-bold">
+          <i class="bi bi-arrow-counterclockwise me-1"></i>รีเซ็ตสี
+        </button>
+      </form>
+    </div>
   </div>
   <div class="card-body">
+    <ul class="nav nav-tabs mb-3" id="oauthSettingsTabs" role="tablist">
+      <li class="nav-item" role="presentation">
+        <button class="nav-link active fw-semibold" id="tab-year-btn" data-bs-toggle="tab" data-bs-target="#setTabYear" type="button" role="tab">
+          <i class="bi bi-calendar2-week me-1"></i>1. ปีการศึกษา ภาคเรียน &amp; ห้องประจำชั้น
+        </button>
+      </li>
+      <li class="nav-item" role="presentation">
+        <button class="nav-link fw-semibold" id="tab-general-btn" data-bs-toggle="tab" data-bs-target="#setTabGeneral" type="button" role="tab">
+          <i class="bi bi-gear-wide-connected me-1"></i>2. ข้อมูลทั่วไป
+        </button>
+      </li>
+      <li class="nav-item" role="presentation">
+        <button class="nav-link fw-semibold" id="tab-theme-btn" data-bs-toggle="tab" data-bs-target="#setTabTheme" type="button" role="tab">
+          <i class="bi bi-palette-fill me-1"></i>3. สีธีมระบบ
+        </button>
+      </li>
+      <li class="nav-item" role="presentation">
+        <button class="nav-link fw-semibold" id="tab-oauth-btn" data-bs-toggle="tab" data-bs-target="#setTabOAuth" type="button" role="tab">
+          <i class="bi bi-google me-1"></i>4. Google OAuth &amp; IP เช็คชื่อ
+        </button>
+      </li>
+      <li class="nav-item" role="presentation">
+        <button class="nav-link fw-semibold" id="tab-aidrive-btn" data-bs-toggle="tab" data-bs-target="#setTabAiDrive" type="button" role="tab">
+          <i class="bi bi-robot me-1"></i>5. AI API &amp; Google Drive
+        </button>
+      </li>
+      <li class="nav-item" role="presentation">
+        <button class="nav-link fw-semibold" id="tab-eduprint-btn" data-bs-toggle="tab" data-bs-target="#setTabEduprint" type="button" role="tab">
+          <i class="bi bi-cloud-download-fill me-1"></i>6. EDUPRINT API
+        </button>
+      </li>
+    </ul>
+
     <form method="post" id="oauthSettingsMainForm">
       {% csrf_token %}
       <input type="hidden" name="action" id="oauthActionHidden" value="save_all">
-      <input type="hidden" name="game_toggles_present" value="1">
+      <input type="hidden" name="theme_editing_semester" value="{{ setting.current_semester }}">
+      <input type="hidden" name="semester_config_present" value="1">
+      <input type="hidden" name="eduprint_config_present" value="1">
 
-      <!-- 1. ตั้งค่าทั่วไปของระบบ & เมนูเกม -->
-      <h6 class="fw-bold text-dark mb-2">
-        <i class="bi bi-gear-wide-connected text-primary me-1"></i>1. ข้อมูลทั่วไปของระบบ, ขนาดหัวข้อเมนูข้าง &amp; การเปิด/ปิดเมนูเกมหลัก
-      </h6>
-      <div class="row g-3 mb-4 p-3 border rounded-3 bg-light">
-        <div class="col-md-4">
-          <label class="form-label small fw-bold">ชื่อระบบหลัก (Site Title)</label>
-          <input type="text" name="site_title" class="form-control fw-bold" value="{{ setting.site_title }}" maxlength="150" required>
-        </div>
-        <div class="col-md-5">
-          <label class="form-label small fw-bold">คำอธิบายระบบ / หัวข้อแถบบน (Subtitle)</label>
-          <input type="text" name="site_subtitle" class="form-control" value="{{ setting.site_subtitle }}" maxlength="200">
-        </div>
-        <div class="col-md-3">
-          <label class="form-label small fw-bold">ขนาดหัวข้อใหญ่เมนูข้าง (px)</label>
-          <div class="input-group">
-            <input type="number" name="sidebar_heading_size_px" class="form-control fw-bold text-center" min="11" max="22" value="{{ setting.sidebar_heading_size_px|default:14 }}">
-            <span class="input-group-text">px</span>
-          </div>
-          <div class="form-text">กำหนดได้ 11–22 px (มาตรฐาน 14 px)</div>
-        </div>
-        <div class="col-md-3">
-          <label class="form-label small fw-bold">คะแนนเต็มเริ่มต้นของกิจกรรมใหม่</label>
-          <input type="number" step="0.5" min="1" name="last_activity_max_score" class="form-control fw-bold text-center" value="{{ setting.last_activity_max_score|default:5.0|floatformat:-1 }}">
-        </div>
-        <div class="col-md-9 d-flex flex-wrap align-items-center gap-4 pt-md-3">
-          <div class="form-check form-switch mb-0">
-            <input class="form-check-input" type="checkbox" name="sorting_menu_open" value="1" id="swSortingMenu" {% if setting.sorting_menu_open %}checked{% endif %}>
-            <label class="form-check-label small fw-bold" for="swSortingMenu">เปิดเมนูเรียงลำดับ (Sorting)</label>
-          </div>
-          <div class="form-check form-switch mb-0">
-            <input class="form-check-input" type="checkbox" name="bingo_menu_open" value="1" id="swBingoMenu" {% if setting.bingo_menu_open %}checked{% endif %}>
-            <label class="form-check-label small fw-bold" for="swBingoMenu">เปิดเมนูเกม Bingo</label>
-          </div>
-          <div class="form-check form-switch mb-0">
-            <input class="form-check-input" type="checkbox" name="lotto_menu_open" value="1" id="swLottoMenu" {% if setting.lotto_menu_open %}checked{% endif %}>
-            <label class="form-check-label small fw-bold" for="swLottoMenu">เปิดเมนู Debsirin Lotto</label>
-          </div>
-        </div>
-      </div>
+      <div class="tab-content" id="oauthSettingsTabContent">
+        <!-- TAB 1: ปีการศึกษา ภาคเรียน & ห้องประจำชั้น -->
+        <div class="tab-pane fade show active" id="setTabYear" role="tabpanel">
+          <h6 class="fw-bold text-primary mb-2">
+            <i class="bi bi-calendar2-week-fill me-1"></i>1. ปีการศึกษา ภาคเรียน ({{ effective_site_title|default:site_setting.site_title }})
+          </h6>
+          <div class="row g-3 mb-2 p-3 border rounded-3 bg-light">
+            <div class="col-md-5">
+              <label class="form-label small fw-bold">ปีการศึกษาที่เปิดใช้งานอยู่</label>
+              <div class="d-flex flex-wrap gap-2 align-items-center">
+                <select name="current_academic_year" class="form-select fw-bold" style="max-width:130px;">
+                  {% for ay in academic_years %}
+                  <option value="{{ ay.year }}" {% if ay.year == setting.current_academic_year %}selected{% endif %}>{{ ay.year }}</option>
+                  {% endfor %}
+                </select>
+                <a href="{% url 'core:admin_data_files' %}#newAcademicYearCard" class="btn btn-sm btn-outline-primary fw-bold text-nowrap">
+                  <i class="bi bi-plus-circle-fill me-1"></i>ขึ้นปีการศึกษาใหม่
+                </a>
+              </div>
+              <div class="form-text">สร้างปีใหม่ / คัดลอกบทเรียน ได้ที่เมนู <a href="{% url 'core:admin_data_files' %}" class="fw-bold text-decoration-none">ไฟล์ข้อมูล</a></div>
+            </div>
+            <div class="col-md-7">
+              <label class="form-label small fw-bold">ภาคเรียนที่เปิดใช้งาน</label>
+              <div class="row g-2">
+                <div class="col-md-6">
+                  <label class="border rounded-3 p-2 bg-white d-block h-100" style="cursor:pointer;">
+                    <div class="form-check mb-1">
+                      <input class="form-check-input" type="radio" name="current_semester" value="1" id="semRadio1"
+                             {% if setting.current_semester == '1' %}checked{% endif %}>
+                      <span class="form-check-label fw-bold text-primary">ภาคเรียนที่ 1</span>
+                    </div>
+                    <div class="small text-muted">บทเรียน + วิดีโอ 18 บท</div>
+                  </label>
+                </div>
+                <div class="col-md-6">
+                  <label class="border rounded-3 p-2 bg-white d-block h-100" style="cursor:pointer;">
+                    <div class="form-check mb-1">
+                      <input class="form-check-input" type="radio" name="current_semester" value="2" id="semRadio2"
+                             {% if setting.current_semester != '1' %}checked{% endif %}>
+                      <span class="form-check-label fw-bold text-success">ภาคเรียนที่ 2</span>
+                    </div>
+                    <div class="small text-muted">บทเรียน ใบงาน กิจกรรม และเกมทั้งหมด</div>
+                  </label>
+                </div>
+              </div>
+            </div>
 
-      <!-- 2. Google OAuth & IP เช็คชื่อ -->
-      <h6 class="fw-bold text-success mb-2">2. การล็อกอินด้วย Google OAuth &amp; IP เช็คชื่อ</h6>
-      <div class="row g-3 mb-4">
-        <div class="col-md-6">
-          <label class="form-label small fw-bold">โดเมนอีเมลโรงเรียนที่อนุญาต</label>
-          <div class="input-group">
-            <span class="input-group-text">@</span>
-            <input type="text" name="allowed_oauth_domain" class="form-control fw-bold" value="{{ setting.allowed_oauth_domain }}" required>
-          </div>
-          <div class="form-text">รูปแบบอีเมลนักเรียน: <code>s[เลขประจำตัว 5 หลัก]@{{ setting.allowed_oauth_domain }}</code></div>
-        </div>
-        <div class="col-md-6">
-          <label class="form-label small fw-bold">Prefix IP ห้องเรียนสำหรับเช็คชื่อ</label>
-          <input type="text" name="attendance_check_ip_prefix" class="form-control" value="{{ setting.attendance_check_ip_prefix }}" placeholder="เว้นว่าง=อนุญาตทุก IP">
-        </div>
-        <div class="col-md-6">
-          <label class="form-label small fw-bold">Google OAuth Client ID (ตัวเลือกเสริมสำหรับ Production)</label>
-          <input type="text" name="google_client_id" class="form-control" value="{{ setting.google_client_id }}">
-        </div>
-        <div class="col-md-6">
-          <label class="form-label small fw-bold">Google OAuth Client Secret</label>
-          <input type="password" name="google_client_secret" class="form-control" value="{{ setting.google_client_secret }}">
-        </div>
-      </div>
+            <div class="col-md-6">
+              <div class="border rounded-3 p-2 bg-white h-100">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                  <span class="small fw-bold text-primary">ห้องที่เข้าใช้ได้ — ภาค 1</span>
+                  <div class="btn-group btn-group-sm">
+                    <button type="button" class="btn btn-outline-secondary py-0 px-2 text-nowrap" onclick="document.querySelectorAll('.sem1-room-chk').forEach(c=>c.checked=true)">ทั้งหมด</button>
+                    <button type="button" class="btn btn-outline-secondary py-0 px-2 text-nowrap" onclick="document.querySelectorAll('.sem1-room-chk').forEach(c=>c.checked=false)">ล้าง</button>
+                  </div>
+                </div>
+                <div class="d-flex flex-wrap gap-2">
+                  {% for c in classrooms_all %}
+                  <label class="form-check form-check-inline small m-0 border rounded px-2 py-1 bg-light">
+                    <input type="checkbox" class="form-check-input sem1-room-chk" name="semester1_rooms" value="{{ c.code }}"
+                           {% if c.code in semester1_rooms %}checked{% endif %}>
+                    <span>{{ c.name }}</span>
+                  </label>
+                  {% endfor %}
+                </div>
+              </div>
+            </div>
 
-      <!-- 3. AI API -->
-      <h6 class="fw-bold text-primary mb-2">3. การเชื่อมต่อ AI สร้างคำถาม (Claude API หรือ Gemini API)</h6>
-      <div class="row g-3 mb-4">
-        <div class="col-md-4">
-          <label class="form-label small fw-bold">ผู้ให้บริการ AI หลัก</label>
-          <select name="ai_provider" class="form-select">
-            <option value="gemini" {% if setting.ai_provider == 'gemini' %}selected{% endif %}>Google Gemini API</option>
-            <option value="claude" {% if setting.ai_provider == 'claude' %}selected{% endif %}>Anthropic Claude API</option>
-          </select>
-        </div>
-        <div class="col-md-4">
-          <label class="form-label small fw-bold">Gemini API Key</label>
-          <input type="password" name="gemini_api_key" class="form-control" value="{{ setting.gemini_api_key }}" placeholder="เว้นว่าง=ใช้ Smart CS AI ในตัว">
-        </div>
-        <div class="col-md-4">
-          <label class="form-label small fw-bold">Claude API Key</label>
-          <input type="password" name="claude_api_key" class="form-control" value="{{ setting.claude_api_key }}" placeholder="เว้นว่าง=ใช้ Smart CS AI ในตัว">
-        </div>
-      </div>
+            <div class="col-md-6">
+              <div class="border rounded-3 p-2 bg-white h-100">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                  <span class="small fw-bold text-success">ห้องที่เข้าใช้ได้ — ภาค 2</span>
+                  <div class="btn-group btn-group-sm">
+                    <button type="button" class="btn btn-outline-secondary py-0 px-2 text-nowrap" onclick="document.querySelectorAll('.sem2-room-chk').forEach(c=>c.checked=true)">ทั้งหมด</button>
+                    <button type="button" class="btn btn-outline-secondary py-0 px-2 text-nowrap" onclick="document.querySelectorAll('.sem2-room-chk').forEach(c=>c.checked=false)">ล้าง</button>
+                  </div>
+                </div>
+                <div class="d-flex flex-wrap gap-2">
+                  {% for c in classrooms_all %}
+                  <label class="form-check form-check-inline small m-0 border rounded px-2 py-1 bg-light">
+                    <input type="checkbox" class="form-check-input sem2-room-chk" name="semester2_rooms" value="{{ c.code }}"
+                           {% if c.code in semester2_rooms %}checked{% endif %}>
+                    <span>{{ c.name }}</span>
+                  </label>
+                  {% endfor %}
+                </div>
+              </div>
+            </div>
+            <div class="col-12 mt-1">
+              <div class="form-text mt-0">ไม่ติ๊ก = เปิดทุกห้อง · ติ๊กเฉพาะห้อง = เข้าได้เฉพาะที่เลือก</div>
+            </div>
 
-      <!-- 4. ปรับแต่งสีธีมของระบบอย่างละเอียด -->
-      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-        <h6 class="fw-bold text-danger mb-0">
-          <i class="bi bi-palette-fill me-1"></i>4. ปรับแต่งสีธีมของระบบ (ผู้ดูแล/ครู, นักเรียน และส่วนแสดงผลต่างๆ)
-        </h6>
-        <div class="d-flex flex-wrap gap-1 align-items-center small">
-          <span class="text-muted fw-semibold me-1">ชุดสีด่วน:</span>
-          <button type="button" class="btn btn-xs btn-outline-success py-0 px-2 fw-bold" onclick="applyThemePreset('default')">เทพศิรินทร์มาตรฐาน</button>
-          <button type="button" class="btn btn-xs btn-outline-primary py-0 px-2 fw-bold" onclick="applyThemePreset('navy_gold')">น้ำเงิน-ทองวิชาการ</button>
-          <button type="button" class="btn btn-xs btn-outline-secondary py-0 px-2 fw-bold" onclick="applyThemePreset('emerald_soft')">เขียวมินิมอลสว่าง</button>
-        </div>
-      </div>
-
-      <div class="row g-3 mb-3">
-        <!-- ฝั่งผู้ดูแล / ครู -->
-        <div class="col-lg-6">
-          <div class="border rounded-3 p-3 bg-light h-100">
-            <div class="fw-bold text-primary mb-2"><i class="bi bi-person-badge-fill me-1"></i>สีสำหรับฝั่งผู้ดูแล / ครูผู้สอน</div>
-            <div class="row g-2 small">
-              <div class="col-6">
-                <label class="form-label fw-semibold mb-0">แถบเมนูข้าง (บน)</label>
-                <div class="input-group input-group-sm">
-                  <input type="color" name="theme_teacher_sidebar_bg_1" class="form-control form-control-color theme-color-input" value="{{ theme_colors.teacher_sidebar_bg_1 }}">
-                  <span class="input-group-text font-monospace hex-code">{{ theme_colors.teacher_sidebar_bg_1 }}</span>
-                </div>
-              </div>
-              <div class="col-6">
-                <label class="form-label fw-semibold mb-0">แถบเมนูข้าง (ล่าง)</label>
-                <div class="input-group input-group-sm">
-                  <input type="color" name="theme_teacher_sidebar_bg_2" class="form-control form-control-color theme-color-input" value="{{ theme_colors.teacher_sidebar_bg_2 }}">
-                  <span class="input-group-text font-monospace hex-code">{{ theme_colors.teacher_sidebar_bg_2 }}</span>
-                </div>
-              </div>
-              <div class="col-6">
-                <label class="form-label fw-semibold mb-0">สีหลัก (Primary)</label>
-                <div class="input-group input-group-sm">
-                  <input type="color" name="theme_teacher_primary" class="form-control form-control-color theme-color-input" value="{{ theme_colors.teacher_primary }}">
-                  <span class="input-group-text font-monospace hex-code">{{ theme_colors.teacher_primary }}</span>
-                </div>
-              </div>
-              <div class="col-6">
-                <label class="form-label fw-semibold mb-0">สีเน้นหัวข้อเมนู (Accent)</label>
-                <div class="input-group input-group-sm">
-                  <input type="color" name="theme_teacher_accent" class="form-control form-control-color theme-color-input" value="{{ theme_colors.teacher_accent }}">
-                  <span class="input-group-text font-monospace hex-code">{{ theme_colors.teacher_accent }}</span>
-                </div>
-              </div>
-              <div class="col-6">
-                <label class="form-label fw-semibold mb-0">พื้นหลังแถบด้านบน</label>
-                <div class="input-group input-group-sm">
-                  <input type="color" name="theme_teacher_topbar_bg" class="form-control form-control-color theme-color-input" value="{{ theme_colors.teacher_topbar_bg }}">
-                  <span class="input-group-text font-monospace hex-code">{{ theme_colors.teacher_topbar_bg }}</span>
-                </div>
-              </div>
-              <div class="col-6">
-                <label class="form-label fw-semibold mb-0">สีตัวอักษรแถบด้านบน</label>
-                <div class="input-group input-group-sm">
-                  <input type="color" name="theme_teacher_topbar_text" class="form-control form-control-color theme-color-input" value="{{ theme_colors.teacher_topbar_text }}">
-                  <span class="input-group-text font-monospace hex-code">{{ theme_colors.teacher_topbar_text }}</span>
-                </div>
-              </div>
-              <div class="col-6">
-                <label class="form-label fw-semibold mb-0">พื้นหลังหน้าเว็บ</label>
-                <div class="input-group input-group-sm">
-                  <input type="color" name="theme_teacher_body_bg" class="form-control form-control-color theme-color-input" value="{{ theme_colors.teacher_body_bg }}">
-                  <span class="input-group-text font-monospace hex-code">{{ theme_colors.teacher_body_bg }}</span>
-                </div>
-              </div>
-              <div class="col-6">
-                <label class="form-label fw-semibold mb-0">กล่องเช็คชื่อ</label>
-                <div class="input-group input-group-sm">
-                  <input type="color" name="theme_teacher_checkin_bg" class="form-control form-control-color theme-color-input" value="{{ theme_colors.teacher_checkin_bg }}">
-                  <span class="input-group-text font-monospace hex-code">{{ theme_colors.teacher_checkin_bg }}</span>
-                </div>
-              </div>
-              <div class="col-6">
-                <label class="form-label fw-semibold mb-0">พื้นหลังการ์ด (Card)</label>
-                <div class="input-group input-group-sm">
-                  <input type="color" name="theme_teacher_card_bg" class="form-control form-control-color theme-color-input" value="{{ theme_colors.teacher_card_bg }}">
-                  <span class="input-group-text font-monospace hex-code">{{ theme_colors.teacher_card_bg }}</span>
-                </div>
-              </div>
-              <div class="col-6">
-                <label class="form-label fw-semibold mb-0">หัวการ์ด (Card Header)</label>
-                <div class="input-group input-group-sm">
-                  <input type="color" name="theme_teacher_card_header_bg" class="form-control form-control-color theme-color-input" value="{{ theme_colors.teacher_card_header_bg }}">
-                  <span class="input-group-text font-monospace hex-code">{{ theme_colors.teacher_card_header_bg }}</span>
+            <div class="col-12">
+              <div class="border rounded-3 p-2 bg-white">
+                <div class="row g-2 align-items-center">
+                  <div class="col-md-5">
+                    <label class="form-label small fw-bold text-dark mb-1">
+                      <i class="bi bi-house-heart-fill text-danger me-1"></i>ห้องประจำชั้น (เมนู "ห้องของฉัน")
+                    </label>
+                    <select name="homeroom_class_code" class="form-select fw-bold">
+                      <option value="">-- ยังไม่กำหนด --</option>
+                      {% for c in classrooms_all %}
+                        <option value="{{ c.code }}" {% if setting.get_homeroom_code == c.code %}selected{% endif %}>{{ c.name }}</option>
+                      {% endfor %}
+                    </select>
+                  </div>
+                  <div class="col-md-7 small text-muted">
+                    เปิดเมนู <b>ห้องของฉัน</b> สำหรับครูและนักเรียนในห้องนี้
+                  </div>
                 </div>
               </div>
             </div>
           </div>
         </div>
 
-        <!-- ฝั่งนักเรียน -->
-        <div class="col-lg-6">
-          <div class="border rounded-3 p-3 bg-light h-100">
-            <div class="fw-bold text-success mb-2"><i class="bi bi-mortarboard-fill me-1"></i>สีสำหรับฝั่งนักเรียน</div>
-            <div class="row g-2 small">
-              <div class="col-6">
-                <label class="form-label fw-semibold mb-0">แถบเมนูข้าง (บน)</label>
-                <div class="input-group input-group-sm">
-                  <input type="color" name="theme_student_sidebar_bg_1" class="form-control form-control-color theme-color-input" value="{{ theme_colors.student_sidebar_bg_1 }}">
-                  <span class="input-group-text font-monospace hex-code">{{ theme_colors.student_sidebar_bg_1 }}</span>
-                </div>
+        <!-- TAB 2: ข้อมูลทั่วไปของระบบ -->
+        <div class="tab-pane fade" id="setTabGeneral" role="tabpanel">
+          <h6 class="fw-bold text-dark mb-2">
+            <i class="bi bi-gear-wide-connected text-primary me-1"></i>2. ข้อมูลทั่วไป
+          </h6>
+          <div class="row g-3 mb-2 p-3 border rounded-3 bg-light">
+            <div class="col-md-4">
+              <label class="form-label small fw-bold">ชื่อระบบหลัก (Site Title)</label>
+              <input type="text" name="site_title" class="form-control fw-bold" value="{{ setting.site_title }}" maxlength="150" required>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-bold">คำอธิบายระบบ (Subtitle)</label>
+              <input type="text" name="site_subtitle" class="form-control" value="{{ setting.site_subtitle }}" maxlength="200">
+            </div>
+            <div class="col-md-2">
+              <label class="form-label small fw-bold">ขนาดหัวข้อเมนู (px)</label>
+              <div class="input-group">
+                <input type="number" name="sidebar_heading_size_px" class="form-control fw-bold text-center" min="11" max="22" value="{{ setting.sidebar_heading_size_px|default:14 }}">
+                <span class="input-group-text">px</span>
               </div>
-              <div class="col-6">
-                <label class="form-label fw-semibold mb-0">แถบเมนูข้าง (ล่าง)</label>
-                <div class="input-group input-group-sm">
-                  <input type="color" name="theme_student_sidebar_bg_2" class="form-control form-control-color theme-color-input" value="{{ theme_colors.student_sidebar_bg_2 }}">
-                  <span class="input-group-text font-monospace hex-code">{{ theme_colors.student_sidebar_bg_2 }}</span>
-                </div>
-              </div>
-              <div class="col-6">
-                <label class="form-label fw-semibold mb-0">สีหลัก (Primary)</label>
-                <div class="input-group input-group-sm">
-                  <input type="color" name="theme_student_primary" class="form-control form-control-color theme-color-input" value="{{ theme_colors.student_primary }}">
-                  <span class="input-group-text font-monospace hex-code">{{ theme_colors.student_primary }}</span>
-                </div>
-              </div>
-              <div class="col-6">
-                <label class="form-label fw-semibold mb-0">สีเน้นหัวข้อเมนู (Accent)</label>
-                <div class="input-group input-group-sm">
-                  <input type="color" name="theme_student_accent" class="form-control form-control-color theme-color-input" value="{{ theme_colors.student_accent }}">
-                  <span class="input-group-text font-monospace hex-code">{{ theme_colors.student_accent }}</span>
-                </div>
-              </div>
-              <div class="col-6">
-                <label class="form-label fw-semibold mb-0">พื้นหลังแถบด้านบน</label>
-                <div class="input-group input-group-sm">
-                  <input type="color" name="theme_student_topbar_bg" class="form-control form-control-color theme-color-input" value="{{ theme_colors.student_topbar_bg }}">
-                  <span class="input-group-text font-monospace hex-code">{{ theme_colors.student_topbar_bg }}</span>
-                </div>
-              </div>
-              <div class="col-6">
-                <label class="form-label fw-semibold mb-0">สีตัวอักษรแถบด้านบน</label>
-                <div class="input-group input-group-sm">
-                  <input type="color" name="theme_student_topbar_text" class="form-control form-control-color theme-color-input" value="{{ theme_colors.student_topbar_text }}">
-                  <span class="input-group-text font-monospace hex-code">{{ theme_colors.student_topbar_text }}</span>
-                </div>
-              </div>
-              <div class="col-6">
-                <label class="form-label fw-semibold mb-0">พื้นหลังหน้าเว็บ</label>
-                <div class="input-group input-group-sm">
-                  <input type="color" name="theme_student_body_bg" class="form-control form-control-color theme-color-input" value="{{ theme_colors.student_body_bg }}">
-                  <span class="input-group-text font-monospace hex-code">{{ theme_colors.student_body_bg }}</span>
-                </div>
-              </div>
-              <div class="col-6">
-                <label class="form-label fw-semibold mb-0">กล่องเช็คชื่อ</label>
-                <div class="input-group input-group-sm">
-                  <input type="color" name="theme_student_checkin_bg" class="form-control form-control-color theme-color-input" value="{{ theme_colors.student_checkin_bg }}">
-                  <span class="input-group-text font-monospace hex-code">{{ theme_colors.student_checkin_bg }}</span>
-                </div>
-              </div>
-              <div class="col-6">
-                <label class="form-label fw-semibold mb-0">พื้นหลังการ์ด (Card)</label>
-                <div class="input-group input-group-sm">
-                  <input type="color" name="theme_student_card_bg" class="form-control form-control-color theme-color-input" value="{{ theme_colors.student_card_bg }}">
-                  <span class="input-group-text font-monospace hex-code">{{ theme_colors.student_card_bg }}</span>
-                </div>
-              </div>
-              <div class="col-6">
-                <label class="form-label fw-semibold mb-0">หัวการ์ด (Card Header)</label>
-                <div class="input-group input-group-sm">
-                  <input type="color" name="theme_student_card_header_bg" class="form-control form-control-color theme-color-input" value="{{ theme_colors.student_card_header_bg }}">
-                  <span class="input-group-text font-monospace hex-code">{{ theme_colors.student_card_header_bg }}</span>
-                </div>
-              </div>
+            </div>
+            <div class="col-md-2">
+              <label class="form-label small fw-bold">คะแนนเต็มกิจกรรม</label>
+              <input type="number" step="0.5" min="1" name="last_activity_max_score" class="form-control fw-bold text-center" value="{{ setting.last_activity_max_score|default:5.0|floatformat:-1 }}">
             </div>
           </div>
         </div>
 
-        <!-- องค์ประกอบเฉพาะส่วน: ผังที่นั่งเช็คชื่อ, กิจกรรมกลุ่ม และวงล้อ Bingo -->
-        <div class="col-12">
-          <div class="border rounded-3 p-3 bg-light">
-            <div class="fw-bold text-dark mb-2">
-              <i class="bi bi-grid-3x3-gap-fill text-warning me-1"></i>สีองค์ประกอบพิเศษ (ผังที่นั่งเช็คชื่อ · กิจกรรมกลุ่ม · วงล้อ Bingo)
+        <!-- TAB 3: ปรับแต่งสีธีมของระบบอย่างละเอียด -->
+        <div class="tab-pane fade" id="setTabTheme" role="tabpanel">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+            <div class="d-flex flex-wrap align-items-center gap-2">
+              <h6 class="fw-bold text-danger mb-0">
+                <i class="bi bi-palette-fill me-1"></i>3. สีธีมระบบ
+              </h6>
+              {% if setting.current_semester == '1' %}
+                <span class="badge text-dark border" style="background:#fef9c3;">ภาคเรียนที่ 1</span>
+              {% else %}
+                <span class="badge text-dark border" style="background:#e0f2fe;">ภาคเรียนที่ 2</span>
+              {% endif %}
             </div>
-            <div class="row g-2 small">
-              <div class="col-md-4 col-lg-2">
-                <label class="form-label fw-semibold mb-0">ที่นั่งปกติ (เริ่มต้น)</label>
-                <input type="color" name="theme_seat_default_bg" class="form-control form-control-color w-100 theme-color-input" value="{{ theme_colors.seat_default_bg }}">
-              </div>
-              <div class="col-md-4 col-lg-2">
-                <label class="form-label fw-semibold mb-0">ที่นั่ง Login (เขียว 1)</label>
-                <input type="color" name="theme_seat_online_bg_1" class="form-control form-control-color w-100 theme-color-input" value="{{ theme_colors.seat_online_bg_1 }}">
-              </div>
-              <div class="col-md-4 col-lg-2">
-                <label class="form-label fw-semibold mb-0">ที่นั่ง Login (เขียว 2)</label>
-                <input type="color" name="theme_seat_online_bg_2" class="form-control form-control-color w-100 theme-color-input" value="{{ theme_colors.seat_online_bg_2 }}">
-              </div>
-              <div class="col-md-4 col-lg-2">
-                <label class="form-label fw-semibold mb-0">เส้นขอบ Login ชัด</label>
-                <input type="color" name="theme_seat_online_border" class="form-control form-control-color w-100 theme-color-input" value="{{ theme_colors.seat_online_border }}">
-              </div>
-              <div class="col-md-4 col-lg-2">
-                <label class="form-label fw-semibold mb-0">ที่นั่งเช็คชื่อแล้ว</label>
-                <input type="color" name="theme_seat_checked_bg" class="form-control form-control-color w-100 theme-color-input" value="{{ theme_colors.seat_checked_bg }}">
-              </div>
-              <div class="col-md-4 col-lg-2">
-                <label class="form-label fw-semibold mb-0">พื้นหลังกิจกรรมกลุ่ม</label>
-                <input type="color" name="theme_group_activity_bg" class="form-control form-control-color w-100 theme-color-input" value="{{ theme_colors.group_activity_bg }}">
-              </div>
-              <div class="col-md-4 col-lg-3">
-                <label class="form-label fw-semibold mb-0">เส้นขอบกิจกรรมกลุ่ม</label>
-                <input type="color" name="theme_group_activity_border" class="form-control form-control-color w-100 theme-color-input" value="{{ theme_colors.group_activity_border }}">
-              </div>
-              <div class="col-md-4 col-lg-3">
-                <label class="form-label fw-semibold mb-0">Bingo เลขออกทั้งระดับ</label>
-                <input type="color" name="theme_bingo_all_color" class="form-control form-control-color w-100 theme-color-input" value="{{ theme_colors.bingo_all_color }}">
-              </div>
-              <div class="col-md-4 col-lg-3">
-                <label class="form-label fw-semibold mb-0">Bingo เลขออกเฉพาะห้อง</label>
-                <input type="color" name="theme_bingo_room_color" class="form-control form-control-color w-100 theme-color-input" value="{{ theme_colors.bingo_room_color }}">
-              </div>
+            <div class="d-flex flex-wrap gap-1 align-items-center small">
+              <span class="text-muted fw-semibold me-1">ชุดสีด่วน:</span>
+              <button type="button" class="btn btn-xs btn-outline-warning text-dark py-0 px-2 fw-bold" style="border-color:#d97706;" onclick="applyThemePreset('clang_sem1')">ธีมภาค 1</button>
+              <button type="button" class="btn btn-xs btn-outline-success py-0 px-2 fw-bold" onclick="applyThemePreset('default')">ธีมภาค 2</button>
+              <button type="button" class="btn btn-xs btn-outline-primary py-0 px-2 fw-bold" onclick="applyThemePreset('navy_gold')">น้ำเงิน-ทอง</button>
+              <button type="button" class="btn btn-xs btn-outline-secondary py-0 px-2 fw-bold" onclick="applyThemePreset('emerald_soft')">เขียวมินิมอล</button>
+              <button type="button" class="btn btn-xs btn-outline-dark py-0 px-2 fw-bold ms-1" data-bs-toggle="collapse" data-bs-target="#advancedThemeColorsCollapse" aria-expanded="false">
+                <i class="bi bi-sliders me-1"></i>ปรับสีละเอียด
+              </button>
             </div>
           </div>
-        </div>
-      </div>
 
-      <!-- 5. ปีการศึกษา & Google Drive Folder -->
-      <h6 class="fw-bold text-primary mb-2">
-        <i class="bi bi-calendar2-week-fill me-1"></i>5. ปีการศึกษาปัจจุบัน &amp; Google Drive Folder เก็บไฟล์กิจกรรม
-      </h6>
-      <div class="row g-3 mb-4 p-3 border rounded-3 bg-light">
-        <div class="col-md-5">
-          <label class="form-label small fw-bold">ปีการศึกษาที่เปิดใช้งานอยู่</label>
-          <div class="d-flex flex-wrap gap-2 align-items-center">
-            <select name="current_academic_year" class="form-select fw-bold" style="max-width:190px;">
-              {% for ay in academic_years %}
-              <option value="{{ ay.year }}" {% if ay.year == setting.current_academic_year %}selected{% endif %}>
-                ปีการศึกษา {{ ay.year }}{% if ay.is_current %} (ปัจจุบัน){% endif %}
-              </option>
-              {% endfor %}
-            </select>
-            <a href="{% url 'core:admin_data_files' %}#newAcademicYearCard" class="btn btn-sm btn-outline-primary fw-bold text-nowrap">
-              <i class="bi bi-plus-circle-fill me-1"></i>ขึ้นปีการศึกษาใหม่
-            </a>
+          <div class="collapse" id="advancedThemeColorsCollapse">
+          <div class="row g-3 mb-2">
+            <!-- ฝั่งผู้ดูแล / ครู -->
+            <div class="col-lg-6">
+              <div class="border rounded-3 p-3 bg-light h-100">
+                <div class="fw-bold text-primary mb-2"><i class="bi bi-person-badge-fill me-1"></i>สีสำหรับฝั่งผู้ดูแล / ครูผู้สอน</div>
+                <div class="row g-2 small">
+                  <div class="col-6">
+                    <label class="form-label fw-semibold mb-0">แถบเมนูข้าง (บน)</label>
+                    <div class="input-group input-group-sm">
+                      <input type="color" name="theme_teacher_sidebar_bg_1" class="form-control form-control-color theme-color-input" value="{{ theme_colors.teacher_sidebar_bg_1 }}">
+                      <span class="input-group-text font-monospace hex-code">{{ theme_colors.teacher_sidebar_bg_1 }}</span>
+                    </div>
+                  </div>
+                  <div class="col-6">
+                    <label class="form-label fw-semibold mb-0">แถบเมนูข้าง (ล่าง)</label>
+                    <div class="input-group input-group-sm">
+                      <input type="color" name="theme_teacher_sidebar_bg_2" class="form-control form-control-color theme-color-input" value="{{ theme_colors.teacher_sidebar_bg_2 }}">
+                      <span class="input-group-text font-monospace hex-code">{{ theme_colors.teacher_sidebar_bg_2 }}</span>
+                    </div>
+                  </div>
+                  <div class="col-6">
+                    <label class="form-label fw-semibold mb-0">สีหลัก (Primary)</label>
+                    <div class="input-group input-group-sm">
+                      <input type="color" name="theme_teacher_primary" class="form-control form-control-color theme-color-input" value="{{ theme_colors.teacher_primary }}">
+                      <span class="input-group-text font-monospace hex-code">{{ theme_colors.teacher_primary }}</span>
+                    </div>
+                  </div>
+                  <div class="col-6">
+                    <label class="form-label fw-semibold mb-0">สีเน้นหัวข้อเมนู (Accent)</label>
+                    <div class="input-group input-group-sm">
+                      <input type="color" name="theme_teacher_accent" class="form-control form-control-color theme-color-input" value="{{ theme_colors.teacher_accent }}">
+                      <span class="input-group-text font-monospace hex-code">{{ theme_colors.teacher_accent }}</span>
+                    </div>
+                  </div>
+                  <div class="col-6">
+                    <label class="form-label fw-semibold mb-0">พื้นหลังแถบด้านบน</label>
+                    <div class="input-group input-group-sm">
+                      <input type="color" name="theme_teacher_topbar_bg" class="form-control form-control-color theme-color-input" value="{{ theme_colors.teacher_topbar_bg }}">
+                      <span class="input-group-text font-monospace hex-code">{{ theme_colors.teacher_topbar_bg }}</span>
+                    </div>
+                  </div>
+                  <div class="col-6">
+                    <label class="form-label fw-semibold mb-0">สีตัวอักษรแถบด้านบน</label>
+                    <div class="input-group input-group-sm">
+                      <input type="color" name="theme_teacher_topbar_text" class="form-control form-control-color theme-color-input" value="{{ theme_colors.teacher_topbar_text }}">
+                      <span class="input-group-text font-monospace hex-code">{{ theme_colors.teacher_topbar_text }}</span>
+                    </div>
+                  </div>
+                  <div class="col-6">
+                    <label class="form-label fw-semibold mb-0">พื้นหลังหน้าเว็บ</label>
+                    <div class="input-group input-group-sm">
+                      <input type="color" name="theme_teacher_body_bg" class="form-control form-control-color theme-color-input" value="{{ theme_colors.teacher_body_bg }}">
+                      <span class="input-group-text font-monospace hex-code">{{ theme_colors.teacher_body_bg }}</span>
+                    </div>
+                  </div>
+                  <div class="col-6">
+                    <label class="form-label fw-semibold mb-0">กล่องเช็คชื่อ</label>
+                    <div class="input-group input-group-sm">
+                      <input type="color" name="theme_teacher_checkin_bg" class="form-control form-control-color theme-color-input" value="{{ theme_colors.teacher_checkin_bg }}">
+                      <span class="input-group-text font-monospace hex-code">{{ theme_colors.teacher_checkin_bg }}</span>
+                    </div>
+                  </div>
+                  <div class="col-6">
+                    <label class="form-label fw-semibold mb-0">พื้นหลังการ์ด (Card)</label>
+                    <div class="input-group input-group-sm">
+                      <input type="color" name="theme_teacher_card_bg" class="form-control form-control-color theme-color-input" value="{{ theme_colors.teacher_card_bg }}">
+                      <span class="input-group-text font-monospace hex-code">{{ theme_colors.teacher_card_bg }}</span>
+                    </div>
+                  </div>
+                  <div class="col-6">
+                    <label class="form-label fw-semibold mb-0">หัวการ์ด (Card Header)</label>
+                    <div class="input-group input-group-sm">
+                      <input type="color" name="theme_teacher_card_header_bg" class="form-control form-control-color theme-color-input" value="{{ theme_colors.teacher_card_header_bg }}">
+                      <span class="input-group-text font-monospace hex-code">{{ theme_colors.teacher_card_header_bg }}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- ฝั่งนักเรียน -->
+            <div class="col-lg-6">
+              <div class="border rounded-3 p-3 bg-light h-100">
+                <div class="fw-bold text-success mb-2"><i class="bi bi-mortarboard-fill me-1"></i>สีสำหรับฝั่งนักเรียน</div>
+                <div class="row g-2 small">
+                  <div class="col-6">
+                    <label class="form-label fw-semibold mb-0">แถบเมนูข้าง (บน)</label>
+                    <div class="input-group input-group-sm">
+                      <input type="color" name="theme_student_sidebar_bg_1" class="form-control form-control-color theme-color-input" value="{{ theme_colors.student_sidebar_bg_1 }}">
+                      <span class="input-group-text font-monospace hex-code">{{ theme_colors.student_sidebar_bg_1 }}</span>
+                    </div>
+                  </div>
+                  <div class="col-6">
+                    <label class="form-label fw-semibold mb-0">แถบเมนูข้าง (ล่าง)</label>
+                    <div class="input-group input-group-sm">
+                      <input type="color" name="theme_student_sidebar_bg_2" class="form-control form-control-color theme-color-input" value="{{ theme_colors.student_sidebar_bg_2 }}">
+                      <span class="input-group-text font-monospace hex-code">{{ theme_colors.student_sidebar_bg_2 }}</span>
+                    </div>
+                  </div>
+                  <div class="col-6">
+                    <label class="form-label fw-semibold mb-0">สีหลัก (Primary)</label>
+                    <div class="input-group input-group-sm">
+                      <input type="color" name="theme_student_primary" class="form-control form-control-color theme-color-input" value="{{ theme_colors.student_primary }}">
+                      <span class="input-group-text font-monospace hex-code">{{ theme_colors.student_primary }}</span>
+                    </div>
+                  </div>
+                  <div class="col-6">
+                    <label class="form-label fw-semibold mb-0">สีเน้นหัวข้อเมนู (Accent)</label>
+                    <div class="input-group input-group-sm">
+                      <input type="color" name="theme_student_accent" class="form-control form-control-color theme-color-input" value="{{ theme_colors.student_accent }}">
+                      <span class="input-group-text font-monospace hex-code">{{ theme_colors.student_accent }}</span>
+                    </div>
+                  </div>
+                  <div class="col-6">
+                    <label class="form-label fw-semibold mb-0">พื้นหลังแถบด้านบน</label>
+                    <div class="input-group input-group-sm">
+                      <input type="color" name="theme_student_topbar_bg" class="form-control form-control-color theme-color-input" value="{{ theme_colors.student_topbar_bg }}">
+                      <span class="input-group-text font-monospace hex-code">{{ theme_colors.student_topbar_bg }}</span>
+                    </div>
+                  </div>
+                  <div class="col-6">
+                    <label class="form-label fw-semibold mb-0">สีตัวอักษรแถบด้านบน</label>
+                    <div class="input-group input-group-sm">
+                      <input type="color" name="theme_student_topbar_text" class="form-control form-control-color theme-color-input" value="{{ theme_colors.student_topbar_text }}">
+                      <span class="input-group-text font-monospace hex-code">{{ theme_colors.student_topbar_text }}</span>
+                    </div>
+                  </div>
+                  <div class="col-6">
+                    <label class="form-label fw-semibold mb-0">พื้นหลังหน้าเว็บ</label>
+                    <div class="input-group input-group-sm">
+                      <input type="color" name="theme_student_body_bg" class="form-control form-control-color theme-color-input" value="{{ theme_colors.student_body_bg }}">
+                      <span class="input-group-text font-monospace hex-code">{{ theme_colors.student_body_bg }}</span>
+                    </div>
+                  </div>
+                  <div class="col-6">
+                    <label class="form-label fw-semibold mb-0">กล่องเช็คชื่อ</label>
+                    <div class="input-group input-group-sm">
+                      <input type="color" name="theme_student_checkin_bg" class="form-control form-control-color theme-color-input" value="{{ theme_colors.student_checkin_bg }}">
+                      <span class="input-group-text font-monospace hex-code">{{ theme_colors.student_checkin_bg }}</span>
+                    </div>
+                  </div>
+                  <div class="col-6">
+                    <label class="form-label fw-semibold mb-0">พื้นหลังการ์ด (Card)</label>
+                    <div class="input-group input-group-sm">
+                      <input type="color" name="theme_student_card_bg" class="form-control form-control-color theme-color-input" value="{{ theme_colors.student_card_bg }}">
+                      <span class="input-group-text font-monospace hex-code">{{ theme_colors.student_card_bg }}</span>
+                    </div>
+                  </div>
+                  <div class="col-6">
+                    <label class="form-label fw-semibold mb-0">หัวการ์ด (Card Header)</label>
+                    <div class="input-group input-group-sm">
+                      <input type="color" name="theme_student_card_header_bg" class="form-control form-control-color theme-color-input" value="{{ theme_colors.student_card_header_bg }}">
+                      <span class="input-group-text font-monospace hex-code">{{ theme_colors.student_card_header_bg }}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- องค์ประกอบเฉพาะส่วน -->
+            <div class="col-12">
+              <div class="border rounded-3 p-3 bg-light">
+                <div class="fw-bold text-dark mb-2">
+                  <i class="bi bi-grid-3x3-gap-fill text-warning me-1"></i>สีองค์ประกอบพิเศษ
+                </div>
+                <div class="row g-2 small">
+                  <div class="col-md-4 col-lg-2">
+                    <label class="form-label fw-semibold mb-0">ที่นั่งปกติ (เริ่มต้น)</label>
+                    <input type="color" name="theme_seat_default_bg" class="form-control form-control-color w-100 theme-color-input" value="{{ theme_colors.seat_default_bg }}">
+                  </div>
+                  <div class="col-md-4 col-lg-2">
+                    <label class="form-label fw-semibold mb-0">ที่นั่ง Login (1)</label>
+                    <input type="color" name="theme_seat_online_bg_1" class="form-control form-control-color w-100 theme-color-input" value="{{ theme_colors.seat_online_bg_1 }}">
+                  </div>
+                  <div class="col-md-4 col-lg-2">
+                    <label class="form-label fw-semibold mb-0">ที่นั่ง Login (2)</label>
+                    <input type="color" name="theme_seat_online_bg_2" class="form-control form-control-color w-100 theme-color-input" value="{{ theme_colors.seat_online_bg_2 }}">
+                  </div>
+                  <div class="col-md-4 col-lg-2">
+                    <label class="form-label fw-semibold mb-0">เส้นขอบ Login ชัด</label>
+                    <input type="color" name="theme_seat_online_border" class="form-control form-control-color w-100 theme-color-input" value="{{ theme_colors.seat_online_border }}">
+                  </div>
+                  <div class="col-md-4 col-lg-2">
+                    <label class="form-label fw-semibold mb-0">ที่นั่งเช็คชื่อแล้ว</label>
+                    <input type="color" name="theme_seat_checked_bg" class="form-control form-control-color w-100 theme-color-input" value="{{ theme_colors.seat_checked_bg }}">
+                  </div>
+                  <div class="col-md-4 col-lg-2">
+                    <label class="form-label fw-semibold mb-0">พื้นหลังกิจกรรมกลุ่ม</label>
+                    <input type="color" name="theme_group_activity_bg" class="form-control form-control-color w-100 theme-color-input" value="{{ theme_colors.group_activity_bg }}">
+                  </div>
+                  <div class="col-md-4 col-lg-3">
+                    <label class="form-label fw-semibold mb-0">เส้นขอบกิจกรรมกลุ่ม</label>
+                    <input type="color" name="theme_group_activity_border" class="form-control form-control-color w-100 theme-color-input" value="{{ theme_colors.group_activity_border }}">
+                  </div>
+                  {% if games_enabled %}
+                  <div class="col-md-4 col-lg-3">
+                    <label class="form-label fw-semibold mb-0">Bingo เลขออกทั้งระดับ</label>
+                    <input type="color" name="theme_bingo_all_color" class="form-control form-control-color w-100 theme-color-input" value="{{ theme_colors.bingo_all_color }}">
+                  </div>
+                  <div class="col-md-4 col-lg-3">
+                    <label class="form-label fw-semibold mb-0">Bingo เลขออกเฉพาะห้อง</label>
+                    <input type="color" name="theme_bingo_room_color" class="form-control form-control-color w-100 theme-color-input" value="{{ theme_colors.bingo_room_color }}">
+                  </div>
+                  {% endif %}
+                </div>
+              </div>
+            </div>
           </div>
-          <div class="form-text">การขึ้นปีการศึกษาใหม่ต้องกดสร้างที่เมนู <b>ปีการศึกษา &amp; ไฟล์ข้อมูล</b> เพื่อคัดลอกบทเรียน/กิจกรรมและรีเซ็ตเกม</div>
+          </div>
         </div>
-        <div class="col-md-7">
-          <label class="form-label small fw-bold">Google Drive Folder เริ่มต้น</label>
-          <div class="input-group">
-            <input type="text" name="gdrive_default_folder_url" class="form-control" value="{{ setting.gdrive_default_folder_url }}" placeholder="https://drive.google.com/drive/folders/...">
-            <button type="submit" class="btn btn-outline-success fw-bold"
-                    onclick="document.getElementById('oauthActionHidden').value='verify_default_gdrive';">
-              <i class="bi bi-shield-check me-1"></i>ตรวจสอบ Folder
-            </button>
-          </div>
-          <div class="mt-1">
-            {% if setting.gdrive_default_folder_verified %}
-              <span class="badge bg-success"><i class="bi bi-check-circle-fill me-1"></i>ตรวจสอบ Google Drive Folder เริ่มต้นผ่านแล้ว</span>
-            {% elif setting.gdrive_default_folder_url %}
-              <span class="badge bg-warning text-dark"><i class="bi bi-exclamation-triangle-fill me-1"></i>ยังไม่ผ่านการตรวจสอบ (กดปุ่มตรวจสอบ Folder เพื่ออนุมัติ)</span>
+
+        <!-- TAB 4: Google OAuth & IP เช็คชื่อ -->
+        <div class="tab-pane fade" id="setTabOAuth" role="tabpanel">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+            <h6 class="fw-bold text-success mb-0">4. Google OAuth 2.0 &amp; IP เช็คชื่อ</h6>
+            {% if google_oauth_config.is_configured %}
+              <span class="badge bg-success"><i class="bi bi-check-circle-fill me-1"></i>พร้อมใช้งาน</span>
             {% else %}
-              <span class="text-muted small">ระบุลิงก์ Google Drive Folder และกดตรวจสอบสิทธิ์ก่อนใช้งาน</span>
+              <span class="badge bg-warning text-dark"><i class="bi bi-exclamation-triangle-fill me-1"></i>ยังไม่ได้ตั้งค่า Client ID / Secret</span>
             {% endif %}
           </div>
+          <div class="alert alert-info small py-2 mb-3">
+            <div class="fw-bold mb-1"><i class="bi bi-info-circle-fill me-1"></i>ตั้งค่า Google Cloud Console (@{{ setting.allowed_oauth_domain }})</div>
+            <div class="mb-2">สร้าง OAuth 2.0 Client ID (Web application) แล้วใส่ Redirect URI ด้านล่าง:</div>
+            <div class="input-group input-group-sm">
+              <span class="input-group-text fw-bold">
+                Redirect URI
+                {% if google_oauth_config.redirect_uri_source == 'env' %}
+                  <span class="badge bg-info text-dark ms-1">Env</span>
+                {% endif %}
+              </span>
+              <input type="text" class="form-control font-monospace bg-white" id="oauthRedirectUriInput" value="{{ google_oauth_redirect_uri }}" readonly>
+              <button type="button" class="btn btn-outline-primary fw-bold" onclick="navigator.clipboard && navigator.clipboard.writeText(document.getElementById('oauthRedirectUriInput').value)">
+                <i class="bi bi-clipboard me-1"></i>คัดลอก
+              </button>
+            </div>
+            <div class="small text-muted mt-1">
+              <i class="bi bi-terminal me-1"></i>รองรับ <code>.env</code>: <code>GOOGLE_OAUTH_CLIENT_ID</code>, <code>GOOGLE_OAUTH_CLIENT_SECRET</code>, <code>GOOGLE_OAUTH_REDIRECT_URI</code>
+            </div>
+          </div>
+          <div class="row g-3 mb-2">
+            <div class="col-md-6">
+              <label class="form-label small fw-bold">โดเมนอีเมลโรงเรียนที่อนุญาต</label>
+              <div class="input-group">
+                <span class="input-group-text">@</span>
+                <input type="text" name="allowed_oauth_domain" class="form-control fw-bold" value="{{ setting.allowed_oauth_domain }}" required>
+              </div>
+              <div class="form-text">รูปแบบอีเมลนักเรียน: <code>s[เลขประจำตัว 5 หลัก]@{{ setting.allowed_oauth_domain }}</code></div>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label small fw-bold">Prefix IP ห้องเรียนสำหรับเช็คชื่อ</label>
+              <input type="text" name="attendance_check_ip_prefix" class="form-control" value="{{ setting.attendance_check_ip_prefix }}" placeholder="เว้นว่าง=อนุญาตทุก IP">
+            </div>
+            <div class="col-md-6">
+              <label class="form-label small fw-bold">การเปิดรอบเช็คชื่อพร้อมกัน</label>
+              <select name="allow_multi_room_attendance" class="form-select">
+                <option value="0" {% if not setting.allow_multi_room_attendance %}selected{% endif %}>เปิดได้ครั้งละ 1 ห้อง</option>
+                <option value="1" {% if setting.allow_multi_room_attendance %}selected{% endif %}>เปิดพร้อมกันได้มากกว่า 1 ห้อง</option>
+              </select>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label small fw-bold">
+                Google OAuth Client ID
+                {% if google_oauth_config.client_id_source == 'env' %}
+                  <span class="badge bg-info text-dark ms-1">ใช้งานจาก Env Var</span>
+                {% endif %}
+              </label>
+              <input type="text" name="google_client_id" class="form-control" value="{{ setting.google_client_id }}">
+            </div>
+            <div class="col-md-6">
+              <label class="form-label small fw-bold">
+                Google OAuth Client Secret
+                {% if google_oauth_config.client_secret_source == 'env' %}
+                  <span class="badge bg-info text-dark ms-1">ใช้งานจาก Env Var</span>
+                {% endif %}
+              </label>
+              <input type="password" name="google_client_secret" class="form-control" value="{{ setting.google_client_secret }}">
+            </div>
+          </div>
         </div>
-        <div class="col-12">
-          <label class="form-label small fw-bold">Google Drive Service Account JSON (ตัวเลือกเสริมสำหรับอัปโหลดไฟล์นักเรียนขึ้น Drive อัตโนมัติ)</label>
-          <textarea name="gdrive_service_account_json" rows="3" class="form-control font-monospace small" placeholder='{"type": "service_account", "client_email": "...", "private_key": "..."}'>{{ setting.gdrive_service_account_json }}</textarea>
-          <div class="form-text">หากเว้นว่าง ระบบจะตรวจสอบการเข้าถึงผ่านลิงก์ Folder สาธารณะ ("ทุกคนที่มีลิงก์") ก่อนอนุมัติใช้งาน</div>
+
+        <!-- TAB 5: AI API & Google Drive -->
+        <div class="tab-pane fade" id="setTabAiDrive" role="tabpanel">
+          <h6 class="fw-bold text-primary mb-2">5.1 AI API (Claude / Gemini)</h6>
+          <div class="row g-3 mb-4">
+            <div class="col-md-4">
+              <label class="form-label small fw-bold">ผู้ให้บริการ AI หลัก</label>
+              <select name="ai_provider" class="form-select">
+                <option value="gemini" {% if setting.ai_provider == 'gemini' %}selected{% endif %}>Google Gemini API</option>
+                <option value="claude" {% if setting.ai_provider == 'claude' %}selected{% endif %}>Anthropic Claude API</option>
+              </select>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-bold">Gemini API Key</label>
+              <input type="password" name="gemini_api_key" class="form-control" value="{{ setting.gemini_api_key }}" placeholder="เว้นว่าง=ใช้ Smart CS AI ในตัว">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-bold">Claude API Key</label>
+              <input type="password" name="claude_api_key" class="form-control" value="{{ setting.claude_api_key }}" placeholder="เว้นว่าง=ใช้ Smart CS AI ในตัว">
+            </div>
+          </div>
+
+          <h6 class="fw-bold text-primary mb-2">
+            <i class="bi bi-google me-1"></i>5.2 Google Drive
+          </h6>
+          <div class="row g-3 p-3 border rounded-3 bg-light">
+            <div class="col-12">
+              <label class="form-label small fw-bold">Google Drive Folder เริ่มต้น</label>
+              <div class="input-group">
+                <input type="text" name="gdrive_default_folder_url" class="form-control" value="{{ setting.gdrive_default_folder_url }}" placeholder="https://drive.google.com/drive/folders/...">
+                <button type="submit" class="btn btn-outline-success fw-bold"
+                        onclick="document.getElementById('oauthActionHidden').value='verify_default_gdrive';">
+                  <i class="bi bi-shield-check me-1"></i>ตรวจสอบ Folder
+                </button>
+              </div>
+              <div class="mt-1">
+                {% if setting.gdrive_default_folder_verified %}
+                  <span class="badge bg-success"><i class="bi bi-check-circle-fill me-1"></i>ตรวจสอบผ่านแล้ว</span>
+                {% elif setting.gdrive_default_folder_url %}
+                  <span class="badge bg-warning text-dark"><i class="bi bi-exclamation-triangle-fill me-1"></i>ยังไม่ผ่านการตรวจสอบ</span>
+                {% else %}
+                  <span class="text-muted small">ระบุลิงก์ Folder แล้วกดตรวจสอบสิทธิ์</span>
+                {% endif %}
+              </div>
+            </div>
+            <div class="col-12">
+              <label class="form-label small fw-bold">Service Account JSON (ไม่บังคับ)</label>
+              <textarea name="gdrive_service_account_json" rows="3" class="form-control font-monospace small" placeholder='{"type": "service_account", "client_email": "...", "private_key": "..."}'>{{ setting.gdrive_service_account_json }}</textarea>
+              <div class="form-text">เว้นว่าง = ตรวจสิทธิ์จากลิงก์ Folder สาธารณะ</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 6: EDUPRINT Directory API (บันทึกลงไฟล์ .env เท่านั้น ไม่เก็บลงฐานข้อมูล) -->
+        <div class="tab-pane fade" id="setTabEduprint" role="tabpanel">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+            <h6 class="fw-bold text-primary mb-0">
+              <i class="bi bi-cloud-arrow-down-fill me-1"></i>6. เชื่อมต่อ EDUPRINT Directory API (Server-to-Server)
+            </h6>
+            <a href="{% url 'core:teacher_eduprint_import' %}" class="btn btn-sm btn-outline-primary fw-bold">
+              <i class="bi bi-people-fill me-1"></i>ไปหน้านำเข้ารายชื่อจาก EDUPRINT
+            </a>
+          </div>
+
+          <div class="alert alert-info small py-2 mb-3">
+            <i class="bi bi-shield-lock-fill me-1"></i>
+            <strong>ความปลอดภัย:</strong> ค่าที่บันทึกจะถูกเขียนลงไฟล์ <code>{{ eduprint_config.env_file_name|default:".env" }}</code> บนเซิร์ฟเวอร์โดยตรง
+            (<strong>ไม่เก็บ API Key ลงฐานข้อมูล <code>db.sqlite3</code></strong> และไม่ส่งค่า Key เต็มกลับไปฝั่ง Browser) · โหลดค่าใหม่มีผลทันทีโดยไม่ต้องรีสตาร์ตเซิร์ฟเวอร์
+          </div>
+
+          <!-- สถานะปัจจุบัน -->
+          <div class="p-3 border rounded-3 bg-light mb-3">
+            <div class="d-flex flex-wrap align-items-center gap-3 small">
+              <div>
+                {% if eduprint_status.is_offline_fallback %}
+                  <span class="badge bg-warning text-dark px-2 py-1"><i class="bi bi-wifi-off me-1"></i>แคชสำรองออฟไลน์</span>
+                {% elif eduprint_status.source == 'online' or eduprint_status.source == 'memory_cache' %}
+                  <span class="badge bg-success px-2 py-1"><i class="bi bi-check-circle-fill me-1"></i>ออนไลน์</span>
+                {% elif not eduprint_status.configured %}
+                  <span class="badge bg-secondary px-2 py-1"><i class="bi bi-gear-fill me-1"></i>ยังไม่ได้ตั้งค่า</span>
+                {% else %}
+                  <span class="badge bg-danger px-2 py-1"><i class="bi bi-exclamation-triangle-fill me-1"></i>เชื่อมต่อไม่ได้</span>
+                {% endif %}
+              </div>
+              <span><strong>ปีข้อมูล:</strong> {{ eduprint_status.academic_year|default:"-" }}</span>
+              <span><strong>data_version:</strong> <code>{{ eduprint_status.data_version|default:"-" }}</code></span>
+              <span><strong>นักเรียน:</strong> {{ eduprint_status.student_count|default:0 }} คน</span>
+              <span><strong>ห้อง:</strong> {{ eduprint_status.room_count|default:0 }} ห้อง</span>
+              <span><strong>ซิงก์ล่าสุด:</strong> {{ eduprint_status.last_sync_at|default:"-" }}</span>
+            </div>
+            {% if eduprint_status.last_error %}
+              <div class="small text-danger mt-2 mb-0"><i class="bi bi-exclamation-circle me-1"></i>{{ eduprint_status.last_error }}</div>
+            {% endif %}
+          </div>
+
+          <div class="row g-3 p-3 border rounded-3 bg-white">
+            <div class="col-md-6">
+              <label class="form-label small fw-bold">EDUPRINT_API_BASE_URL</label>
+              <input type="text" name="eduprint_api_base_url" class="form-control font-monospace"
+                     value="{{ eduprint_config.base_url }}"
+                     placeholder="https://eduprint.debsirin.ac.th/api/v1 หรือ http://127.0.0.1:8000/api/v1">
+              <div class="form-text">Production: <code>https://eduprint.debsirin.ac.th/api/v1</code> · Local Dev: <code>http://127.0.0.1:8000/api/v1</code></div>
+            </div>
+
+            <div class="col-md-6">
+              <label class="form-label small fw-bold d-flex flex-wrap align-items-center gap-2">
+                <span>EDUPRINT_API_KEY (X-API-Key)</span>
+                {% if eduprint_config.has_api_key %}
+                  <span class="badge bg-success bg-opacity-10 text-success border border-success-subtle font-monospace">ตั้งค่าแล้ว: {{ eduprint_config.masked_api_key }}</span>
+                {% else %}
+                  <span class="badge bg-secondary bg-opacity-10 text-secondary border">ยังไม่ได้ตั้งค่า Key</span>
+                {% endif %}
+              </label>
+              <input type="password" name="eduprint_api_key_new" class="form-control font-monospace"
+                     value="" autocomplete="new-password"
+                     placeholder="{% if eduprint_config.has_api_key %}เว้นว่างเพื่อใช้ Key เดิม (หรือวาง Key ใหม่เพื่อเปลี่ยน){% else %}edp_comsc4_...{% endif %}">
+              <div class="form-text">ระบบจะไม่แสดง Key เต็มในหน้านี้ กรอกเฉพาะเมื่อต้องการตั้งค่าครั้งแรกหรือหมุน Key (Rotate)</div>
+            </div>
+
+            <div class="col-md-4">
+              <label class="form-label small fw-bold">รอบเช็ก data_version อัตโนมัติ (วินาที)</label>
+              <input type="number" name="eduprint_meta_ttl_seconds" class="form-control"
+                     min="60" max="600" step="30" value="{{ eduprint_config.ttl_seconds }}">
+              <div class="form-text">แนะนำ 300–600 วินาที (5–10 นาที)</div>
+            </div>
+
+            <div class="col-md-4">
+              <label class="form-label small fw-bold">Timeout การเชื่อมต่อ (วินาที)</label>
+              <input type="number" name="eduprint_api_timeout_seconds" class="form-control"
+                     min="2" max="60" step="1" value="{{ eduprint_config.timeout_seconds|floatformat:0 }}">
+              <div class="form-text">หากเกินเวลาจะสลับไปใช้แคชสำรองออฟไลน์</div>
+            </div>
+
+            <div class="col-12 d-flex flex-wrap gap-2 pt-2 border-top">
+              <button type="submit" class="btn btn-primary btn-sm fw-bold"
+                      onclick="document.getElementById('oauthActionHidden').value='save_eduprint_api';">
+                <i class="bi bi-save me-1"></i>บันทึกการตั้งค่า EDUPRINT ลง .env
+              </button>
+              <button type="submit" class="btn btn-success btn-sm fw-bold"
+                      onclick="document.getElementById('oauthActionHidden').value='test_eduprint_api';">
+                <i class="bi bi-arrow-repeat me-1"></i>บันทึก &amp; ทดสอบเชื่อมต่อ / ซิงก์ทันที
+              </button>
+              {% if eduprint_config.has_api_key %}
+              <button type="submit" class="btn btn-outline-danger btn-sm fw-bold ms-auto"
+                      onclick="if(!confirm('ยืนยันล้างค่า EDUPRINT_API_KEY ในไฟล์ .env?')){return false;} document.getElementById('oauthActionHidden').value='clear_eduprint_key';">
+                <i class="bi bi-trash3 me-1"></i>ล้าง API Key
+              </button>
+              {% endif %}
+            </div>
+          </div>
         </div>
       </div>
-
-      <button type="submit" class="btn btn-primary fw-bold px-4" onclick="document.getElementById('oauthActionHidden').value='save_all';">
-        <i class="bi bi-save me-1"></i>บันทึกการตั้งค่าและสีธีมทั้งหมด
-      </button>
     </form>
   </div>
 </div>
@@ -385,17 +671,29 @@
 {% block extra_js %}
 <script>
 const THEME_PRESETS = {
+  clang_sem1: {
+    teacher_sidebar_bg_1: '#fef9c3', teacher_sidebar_bg_2: '#ffedd5', teacher_primary: '#0284c7',
+    teacher_accent: '#111827', teacher_topbar_bg: '#fffbeb', teacher_topbar_text: '#111827',
+    teacher_body_bg: '#fffdf5', teacher_card_bg: '#ffffff', teacher_card_header_bg: '#ffedd5', teacher_checkin_bg: '#e0f2fe',
+    student_sidebar_bg_1: '#fce7f3', student_sidebar_bg_2: '#fef9c3', student_primary: '#16a34a',
+    student_accent: '#be185d', student_topbar_bg: '#ffffff', student_topbar_text: '#14532d',
+    student_body_bg: '#fffdf5', student_card_bg: '#ffffff', student_card_header_bg: '#fef9c3', student_checkin_bg: '#dcfce7',
+    seat_default_bg: '#ffffff', seat_online_bg_1: '#fef08a', seat_online_bg_2: '#fde68a',
+    seat_online_border: '#0284c7', seat_checked_bg: '#dcfce7',
+    group_activity_bg: '#ffedd5', group_activity_border: '#fdba74',
+    bingo_all_color: '#16a34a', bingo_room_color: '#0284c7'
+  },
   default: {
-    teacher_sidebar_bg_1: '#0f4c5c', teacher_sidebar_bg_2: '#1a759f', teacher_primary: '#0f4c5c',
-    teacher_accent: '#facc15', teacher_topbar_bg: '#ffffff', teacher_topbar_text: '#0f172a',
-    teacher_body_bg: '#f1f5f9', teacher_card_bg: '#ffffff', teacher_card_header_bg: '#ffffff', teacher_checkin_bg: '#ecfdf5',
-    student_sidebar_bg_1: '#14532d', student_sidebar_bg_2: '#166534', student_primary: '#15803d',
-    student_accent: '#eab308', student_topbar_bg: '#ffffff', student_topbar_text: '#0f172a',
-    student_body_bg: '#f1f5f9', student_card_bg: '#ffffff', student_card_header_bg: '#ffffff', student_checkin_bg: '#ecfdf5',
+    teacher_sidebar_bg_1: '#e0f2fe', teacher_sidebar_bg_2: '#fef9c3', teacher_primary: '#0284c7',
+    teacher_accent: '#111827', teacher_topbar_bg: '#fff7ed', teacher_topbar_text: '#111827',
+    teacher_body_bg: '#f8fbff', teacher_card_bg: '#ffffff', teacher_card_header_bg: '#ffedd5', teacher_checkin_bg: '#fef9c3',
+    student_sidebar_bg_1: '#dcfce7', student_sidebar_bg_2: '#fef9c3', student_primary: '#15803d',
+    student_accent: '#db2777', student_topbar_bg: '#ffffff', student_topbar_text: '#14532d',
+    student_body_bg: '#f8fdf9', student_card_bg: '#ffffff', student_card_header_bg: '#fce7f3', student_checkin_bg: '#fef9c3',
     seat_default_bg: '#ffffff', seat_online_bg_1: '#bbf7d0', seat_online_bg_2: '#86efac',
     seat_online_border: '#15803d', seat_checked_bg: '#dcfce7',
-    group_activity_bg: '#fefce8', group_activity_border: '#fde047',
-    bingo_all_color: '#16a34a', bingo_room_color: '#eab308'
+    group_activity_bg: '#fce7f3', group_activity_border: '#f9a8d4',
+    bingo_all_color: '#16a34a', bingo_room_color: '#0284c7'
   },
   navy_gold: {
     teacher_sidebar_bg_1: '#0f172a', teacher_sidebar_bg_2: '#1e3a8a', teacher_primary: '#1d4ed8',
@@ -441,6 +739,28 @@ document.querySelectorAll('.theme-color-input').forEach(inp => {
   inp.addEventListener('input', () => {
     const badge = inp.closest('.input-group')?.querySelector('.hex-code');
     if (badge) badge.textContent = inp.value;
+  });
+});
+
+document.addEventListener('DOMContentLoaded', () => {
+  const hashTarget = window.location.hash;
+  if (hashTarget) {
+    const hashBtn = document.querySelector(`#oauthSettingsTabs button[data-bs-target="${hashTarget}"]`);
+    if (hashBtn) {
+      bootstrap.Tab.getOrCreateInstance(hashBtn).show();
+      sessionStorage.setItem('oauthSettingsActiveTab', hashTarget);
+    }
+  } else {
+    const savedTab = sessionStorage.getItem('oauthSettingsActiveTab');
+    if (savedTab) {
+      const btn = document.querySelector(`#oauthSettingsTabs button[data-bs-target="${savedTab}"]`);
+      if (btn) bootstrap.Tab.getOrCreateInstance(btn).show();
+    }
+  }
+  document.querySelectorAll('#oauthSettingsTabs button[data-bs-toggle="tab"]').forEach(btn => {
+    btn.addEventListener('shown.bs.tab', ev => {
+      sessionStorage.setItem('oauthSettingsActiveTab', ev.target.getAttribute('data-bs-target'));
+    });
   });
 });
 </script>

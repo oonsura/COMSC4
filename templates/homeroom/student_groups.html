@@ -1,0 +1,257 @@
+{% extends "base.html" %}
+{% block title %}กลุ่มงาน (ห้องของฉัน){% endblock %}
+{% block extra_css %}
+<style>
+  .wg-set-header {
+    cursor: pointer;
+    transition: background-color .15s ease;
+  }
+  .wg-set-card.is-open {
+    border: 1.5px solid #2563eb !important;
+  }
+  .wg-set-card.is-open > .wg-set-header {
+    background-color: #dbeafe !important;
+  }
+  .wg-chevron {
+    transition: transform .15s ease;
+    display: inline-block;
+  }
+  .wg-set-header[aria-expanded="true"] .wg-chevron {
+    transform: rotate(180deg);
+  }
+  .wg-dropzone {
+    min-height: 68px;
+    border: 2px dashed rgba(51, 65, 85, 0.35);
+    border-radius: .5rem;
+    padding: .5rem;
+    background: rgba(255, 255, 255, 0.68);
+    transition: background-color .15s ease, border-color .15s ease;
+  }
+  .wg-dropzone.drag-over {
+    background-color: #dcfce7 !important;
+    border-color: #16a34a !important;
+  }
+  .wg-stu-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: .22rem .55rem;
+    border-radius: 999px;
+    font-size: .78rem;
+    background: #fff;
+    border: 1px solid #cbd5e1;
+  }
+  .wg-stu-chip.is-me {
+    cursor: grab;
+    background: #fef9c3;
+    border-color: #eab308;
+    font-weight: 700;
+  }
+  .wg-stu-chip.is-me:active { cursor: grabbing; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="mb-3">
+  <h3 class="mb-0"><i class="bi bi-diagram-3 me-2 text-success"></i>กลุ่มงาน (ห้องของฉัน)</h3>
+  {% if hr_cls %}<small class="text-muted">ห้องประจำชั้น: <strong>{{ hr_cls.name }} ({{ hr_cls.code }})</strong> · กดที่หัวข้อชุดกลุ่มงานเพื่อเปิด dropdown · ลากชื่อของคุณหรือกดปุ่มเพื่อเลือกกลุ่มงาน</small>{% endif %}
+</div>
+
+{% for row in group_sets_data %}
+<div class="card shadow-sm mb-3 wg-set-card {% if forloop.first %}is-open{% endif %}">
+  <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2 wg-set-header"
+       data-bs-toggle="collapse"
+       data-bs-target="#stuWgBody_{{ row.group_set.id }}"
+       aria-expanded="{% if forloop.first %}true{% else %}false{% endif %}">
+    <div class="d-flex flex-wrap align-items-center gap-1">
+      <i class="bi bi-chevron-down text-primary wg-chevron me-1"></i>
+      <span class="fw-bold fs-6">{{ row.group_set.title }}</span>
+      {% if row.my_group %}
+        <span class="badge bg-success ms-1">กลุ่มของฉัน: {{ row.my_group.name }}</span>
+      {% else %}
+        <span class="badge bg-warning text-dark ms-1">ยังไม่ได้เลือกกลุ่ม</span>
+      {% endif %}
+    </div>
+    {% if row.group_set.is_set %}
+      <span class="badge bg-primary"><i class="bi bi-lock-fill me-1"></i>ยืนยันกลุ่มแล้ว (ล็อก)</span>
+    {% elif row.group_set.selection_open %}
+      <span class="badge bg-primary">เปิดให้ลาก/เลือกกลุ่มเอง</span>
+    {% else %}
+      <span class="badge bg-secondary">ปิดรับการเลือก</span>
+    {% endif %}
+  </div>
+  <div class="collapse {% if forloop.first %}show{% endif %}" id="stuWgBody_{{ row.group_set.id }}">
+    <div class="card-body">
+      {% if row.group_set.description %}<p class="text-muted mb-2">{{ row.group_set.description }}</p>{% endif %}
+
+      <div class="alert {% if row.group_set.is_set %}alert-secondary{% elif row.group_set.selection_open %}alert-info{% else %}alert-secondary{% endif %} py-2 small mb-3">
+        {% if row.group_set.is_set %}
+          <i class="bi bi-lock-fill me-1"></i>ครูประจำชั้นยืนยันกลุ่มงานชุดนี้ (SET) แล้ว ไม่สามารถย้ายหรือเปลี่ยนแปลงกลุ่มได้
+        {% elif row.group_set.selection_open %}
+          <i class="bi bi-hand-index-thumb me-1"></i>คุณสามารถ <strong>ลากชื่อของคุณเอง</strong> (แถบสีเหลือง) ไปวางในกลุ่มที่ต้องการ หรือกดปุ่ม <b>เข้าร่วมกลุ่มนี้</b> ได้
+        {% else %}
+          <i class="bi bi-lock me-1"></i>ขณะนี้ครูประจำชั้นปิดรับการเลือก/ย้ายกลุ่มงานชุดนี้ชั่วคราว
+        {% endif %}
+      </div>
+
+      <!-- Unassigned pool -->
+      <div class="mb-3">
+        <div class="small fw-semibold text-secondary mb-1">นักเรียนที่ยังไม่มีกลุ่ม ({{ row.ungrouped|length }} คน)</div>
+        <div class="wg-dropzone bg-light d-flex flex-wrap gap-1 align-items-start"
+             data-group-set-id="{{ row.group_set.id }}"
+             data-group-id="0">
+          {% for st in row.ungrouped %}
+            <span class="wg-stu-chip {% if st.id == request.user.id %}is-me shadow-sm{% endif %}"
+                  data-group-set-id="{{ row.group_set.id }}"
+                  {% if st.id == request.user.id and row.group_set.selection_open and not row.group_set.is_set %}draggable="true" data-student-id="{{ st.id }}"{% else %}draggable="false"{% endif %}>
+              {{ st.class_number }}. {{ st.first_name }}{% if st.id == request.user.id %} (ฉัน){% endif %}
+            </span>
+          {% empty %}
+            <span class="text-success small">นักเรียนทุกคนเข้ากลุ่มงานครบแล้ว</span>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div class="row g-3">
+        {% for grp in row.groups %}
+        <div class="col-md-6 col-lg-4">
+          <div class="border rounded p-3 h-100 d-flex flex-column justify-content-between {% if row.my_group and row.my_group.id == grp.id %}border-success border-2{% endif %}"
+               style="background-color: {{ grp.bg_color|default:'#dbeafe' }};">
+            <div>
+              <div class="d-flex justify-content-between align-items-center mb-2">
+                <strong>{{ grp.name }}</strong>
+                <span class="badge {% if grp.members_list|length >= grp.capacity %}bg-secondary{% else %}bg-primary{% endif %}">
+                  {{ grp.members_list|length }}/{{ grp.capacity }} คน
+                </span>
+              </div>
+              <div class="wg-dropzone d-flex flex-column gap-1 mb-3"
+                   data-group-set-id="{{ row.group_set.id }}"
+                   data-group-id="{{ grp.id }}">
+                {% for m in grp.members_list %}
+                  <span class="wg-stu-chip w-100 {% if m.student_id == request.user.id %}is-me shadow-sm{% endif %}"
+                        data-group-set-id="{{ row.group_set.id }}"
+                        {% if m.student_id == request.user.id and row.group_set.selection_open and not row.group_set.is_set %}draggable="true" data-student-id="{{ m.student_id }}"{% else %}draggable="false"{% endif %}>
+                    {{ m.student.class_number }}. {{ m.student.get_full_name }}{% if m.student_id == request.user.id %} (ฉัน){% endif %}
+                  </span>
+                {% empty %}
+                  <span class="text-muted small text-center my-auto">ว่าง</span>
+                {% endfor %}
+              </div>
+            </div>
+            {% if row.group_set.selection_open and not row.group_set.is_set %}
+              <div class="d-flex flex-column gap-1">
+              {% if row.my_group and row.my_group.id == grp.id %}
+              <form method="post" class="m-0">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="student_move_work_group">
+                <input type="hidden" name="group_set_id" value="{{ row.group_set.id }}">
+                <input type="hidden" name="student_id" value="{{ request.user.id }}">
+                <input type="hidden" name="target_group_id" value="0">
+                <button type="submit" class="btn btn-sm w-100 btn-outline-danger bg-white">ออกจากกลุ่มนี้</button>
+              </form>
+              {% else %}
+              <form method="post" class="m-0">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="join_group">
+                <input type="hidden" name="group_id" value="{{ grp.id }}">
+                <button type="submit" class="btn btn-sm w-100 btn-outline-primary bg-white"
+                  {% if grp.members_list|length >= grp.capacity %}disabled{% endif %}>
+                  เข้าร่วมกลุ่มนี้
+                </button>
+              </form>
+              {% endif %}
+              <select class="form-select form-select-sm stu-wg-mobile-move bg-white" data-group-set-id="{{ row.group_set.id }}" aria-label="ย้ายกลุ่มด่วนบนมือถือ">
+                <option value="">ย้ายกลุ่มด่วน (มือถือ)...</option>
+                <option value="0">ออกจากกลุ่ม</option>
+                {% for tg in row.groups %}{% if not row.my_group or tg.id != row.my_group.id %}<option value="{{ tg.id }}">ย้ายไป {{ tg.name }} ({{ tg.members_list|length }}/{{ tg.capacity }})</option>{% endif %}{% endfor %}
+              </select>
+              </div>
+            {% endif %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
+{% empty %}
+  <div class="alert alert-info">ยังไม่มีชุดกลุ่มงานในห้อง</div>
+{% endfor %}
+{% endblock %}
+{% block extra_js %}
+<script>
+document.querySelectorAll('.wg-set-card .collapse').forEach(colEl => {
+  colEl.addEventListener('show.bs.collapse', () => colEl.closest('.wg-set-card')?.classList.add('is-open'));
+  colEl.addEventListener('hide.bs.collapse', () => colEl.closest('.wg-set-card')?.classList.remove('is-open'));
+});
+
+const MY_WG_STUDENT_ID = "{{ request.user.id }}";
+let draggedMyWgSetId = null;
+document.querySelectorAll('.wg-stu-chip.is-me[draggable="true"]').forEach(chip => {
+  chip.addEventListener('dragstart', e => {
+    draggedMyWgSetId = chip.getAttribute('data-group-set-id');
+    e.dataTransfer.setData('text/plain', MY_WG_STUDENT_ID);
+  });
+});
+document.querySelectorAll('.wg-dropzone').forEach(zone => {
+  zone.addEventListener('dragover', e => {
+    const zSetId = zone.getAttribute('data-group-set-id');
+    if (draggedMyWgSetId && zSetId !== draggedMyWgSetId) return;
+    e.preventDefault();
+    zone.classList.add('drag-over');
+  });
+  zone.addEventListener('dragleave', () => zone.classList.remove('drag-over'));
+  zone.addEventListener('drop', e => {
+    e.preventDefault();
+    zone.classList.remove('drag-over');
+    const zSetId = zone.getAttribute('data-group-set-id');
+    const gid = zone.getAttribute('data-group-id');
+    if (!zSetId || gid === null) return;
+    if (draggedMyWgSetId && zSetId !== draggedMyWgSetId) return;
+    const csrf = document.querySelector('input[name="csrfmiddlewaretoken"]')?.value || '';
+    const fd = new FormData();
+    fd.append('csrfmiddlewaretoken', csrf);
+    fd.append('action', 'student_move_work_group');
+    fd.append('ajax', '1');
+    fd.append('group_set_id', zSetId);
+    fd.append('student_id', MY_WG_STUDENT_ID);
+    fd.append('target_group_id', gid);
+    fetch(window.location.href, { method: 'POST', body: fd })
+      .then(r => r.json().then(d => ({ ok: r.ok, data: d })))
+      .then(({ ok, data }) => {
+        if (!ok || !data.ok) {
+          alert(data.error || 'ไม่สามารถย้ายกลุ่มได้');
+          return;
+        }
+        window.location.reload();
+      })
+      .catch(() => alert('เกิดข้อผิดพลาดในการเชื่อมต่อ'));
+  });
+});
+
+document.querySelectorAll('.stu-wg-mobile-move').forEach(sel => {
+  sel.addEventListener('change', () => {
+    const gid = sel.value;
+    const zSetId = sel.getAttribute('data-group-set-id');
+    if (gid === '' || !zSetId) return;
+    const csrf = document.querySelector('input[name="csrfmiddlewaretoken"]')?.value || '';
+    const fd = new FormData();
+    fd.append('csrfmiddlewaretoken', csrf);
+    fd.append('action', 'student_move_work_group');
+    fd.append('ajax', '1');
+    fd.append('group_set_id', zSetId);
+    fd.append('student_id', MY_WG_STUDENT_ID);
+    fd.append('target_group_id', gid);
+    fetch(window.location.href, { method: 'POST', body: fd })
+      .then(r => r.json().then(d => ({ ok: r.ok, data: d })))
+      .then(({ ok, data }) => {
+        if (!ok || !data.ok) {
+          alert(data.error || 'ไม่สามารถย้ายกลุ่มได้');
+          sel.value = '';
+          return;
+        }
+        window.location.reload();
+      })
+      .catch(() => { sel.value = ''; });
+  });
+});
+</script>
+{% endblock %}

@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% load comsc4_tags %}
-{% block title %}เช็คชื่อ & แผนผังที่นั่งห้องเรียน - COMSC4{% endblock %}
-{% block page_header %}เช็คชื่อเข้าเรียน (Google OAuth + โค้ดผู้ดูแล + ตรวจ IP + แผนผังที่นั่ง){% endblock %}
+{% block title %}เช็คชื่อเข้าเรียน - {{ effective_site_title|default:site_setting.site_title }}{% endblock %}
+{% block page_header %}เช็คชื่อเข้าเรียน{% endblock %}
 {% block extra_css %}
 <style>
   .student-seat-grid-wrap {
@@ -299,7 +299,7 @@ document.addEventListener('DOMContentLoaded', () => {
   </div>
   <div class="card-body">
     <div class="alert alert-light border border-success-subtle mb-0">
-      <i class="bi bi-lock-fill text-secondary me-2"></i>ขณะนี้ยังไม่ได้เปิดการเช็คชื่อเข้าเรียนสำหรับชั้น/ห้องของนักเรียน{% if student_classroom %} (<b>{{ student_classroom.name }}</b>){% endif %} — เมื่อครูผู้สอนเปิดเช็คชื่อ (รอบละ 25 นาที) ปุ่มยืนยันการเข้าเรียนจะแสดงขึ้นที่นี่โดยอัตโนมัติ
+      <i class="bi bi-lock-fill text-secondary me-2"></i>ขณะนี้ยังไม่ได้เปิดการเช็คชื่อเข้าเรียนสำหรับชั้น/ห้องของนักเรียน{% if student_classroom %} (<b>{{ student_classroom.name }}</b>){% endif %} — เมื่อครูผู้สอนเปิดเช็คชื่อ ปุ่มยืนยันการเข้าเรียนจะแสดงขึ้นที่นี่โดยอัตโนมัติ
     </div>
   </div>
 </div>

@@ -1,0 +1,158 @@
+<script>
+const PROFILE_AUTOSAVE_TIMERS = {};
+
+function goProfileTab(idx) {
+  const btn = document.getElementById('hrProfileTabBtn_' + idx);
+  if (btn) {
+    bootstrap.Tab.getOrCreateInstance(btn).show();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+}
+
+function collectSectionFormData(secIndex, actionName) {
+  const fd = new FormData();
+  const csrf = document.querySelector('#hrProfileTabsForm input[name="csrfmiddlewaretoken"]')?.value || '';
+  fd.append('csrfmiddlewaretoken', csrf);
+  fd.append('action', actionName);
+  fd.append('ajax', '1');
+  fd.append('section_index', String(secIndex));
+  const stuIdInp = document.querySelector('#hrProfileTabsForm input[name="student_id"]');
+  if (stuIdInp && stuIdInp.value) fd.append('student_id', stuIdInp.value);
+
+  const pane = document.getElementById('hrProfileSec_' + secIndex);
+  if (!pane) return fd;
+
+  const handledNames = new Set();
+  pane.querySelectorAll('.hr-sec-input').forEach(el => {
+    const name = el.getAttribute('name');
+    if (!name) return;
+    if (el.type === 'checkbox') {
+      if (el.checked) fd.append(name, el.value);
+      handledNames.add(name);
+    } else {
+      fd.append(name, el.value || '');
+    }
+  });
+  return fd;
+}
+
+function applySectionValidationUI(secIndex, data) {
+  const pane = document.getElementById('hrProfileSec_' + secIndex);
+  const badge = document.getElementById('secTabBadge_' + secIndex);
+  const invalidSet = new Set(data.invalid_keys || []);
+
+  if (pane) {
+    pane.querySelectorAll('[data-field-wrap]').forEach(wrap => {
+      const fkey = wrap.getAttribute('data-field-wrap');
+      const isBad = invalidSet.has(fkey);
+      wrap.querySelectorAll('.hr-sec-input').forEach(inp => {
+        if (inp.type !== 'checkbox') inp.classList.toggle('is-invalid', isBad);
+      });
+      const chkBox = wrap.querySelector('.hr-chk-box');
+      if (chkBox) {
+        chkBox.classList.toggle('border-danger', isBad);
+        const checkedVals = Array.from(chkBox.querySelectorAll('input[type="checkbox"]:checked')).map(c => c.value);
+        const curStrong = chkBox.querySelector('.chk-current-val');
+        if (curStrong) curStrong.textContent = checkedVals.length ? checkedVals.join(', ') : '-';
+      }
+      const fb = wrap.querySelector('[data-feedback-for]');
+      if (fb) {
+        if (isBad) {
+          fb.textContent = 'กรุณากรอกข้อมูลให้ครบถ้วนและถูกต้อง';
+          fb.style.removeProperty('display');
+        } else {
+          fb.textContent = '';
+          fb.style.setProperty('display', 'none', 'important');
+        }
+      }
+    });
+  }
+
+  if (badge) {
+    if (data.valid) {
+      badge.className = 'badge ms-1 bg-success';
+      badge.innerHTML = '&#10003;';
+    } else {
+      badge.className = 'badge ms-1 bg-warning text-dark';
+      badge.textContent = '! ' + (data.errors ? data.errors.length : invalidSet.size);
+    }
+  }
+
+  const overall = document.getElementById('profileOverallBadge');
+  if (overall && typeof data.is_completed === 'boolean') {
+    if (data.is_completed) {
+      overall.className = 'badge bg-success fs-6';
+      overall.innerHTML = '<i class="bi bi-check-circle me-1"></i>กรอกข้อมูลที่บังคับครบแล้ว';
+    } else {
+      overall.className = 'badge bg-warning text-dark fs-6';
+      overall.innerHTML = '<i class="bi bi-exclamation-circle me-1"></i>กรุณากรอกข้อมูลที่มีเครื่องหมาย * ให้ครบ';
+    }
+  }
+}
+
+function showSectionFeedback(type, message, errors) {
+  const box = document.getElementById('sectionFeedbackBox');
+  if (!box) return;
+  box.className = `alert alert-${type} mb-3`;
+  let html = `<div><strong>${message}</strong></div>`;
+  if (errors && errors.length) {
+    html += '<ul class="mb-0 mt-1 small">' + errors.slice(0, 6).map(e => `<li>${e}</li>`).join('') + '</ul>';
+  }
+  box.innerHTML = html;
+}
+
+function autosaveSection(secIndex) {
+  const statusEl = document.getElementById('secAutosaveStatus_' + secIndex);
+  if (statusEl) statusEl.textContent = 'กำลังบันทึกอัตโนมัติ...';
+  const fd = collectSectionFormData(secIndex, 'autosave_section');
+  return fetch(window.location.href, { method: 'POST', body: fd })
+    .then(r => r.json())
+    .then(data => {
+      if (data && data.ok) {
+        if (statusEl) statusEl.textContent = `บันทึกอัตโนมัติแล้ว (${data.saved_at})`;
+        applySectionValidationUI(secIndex, data);
+      }
+      return data;
+    })
+    .catch(() => {
+      if (statusEl) statusEl.textContent = 'ไม่สามารถบันทึกอัตโนมัติได้';
+    });
+}
+
+function submitProfileNext(secIndex) {
+  if (PROFILE_AUTOSAVE_TIMERS[secIndex]) {
+    clearTimeout(PROFILE_AUTOSAVE_TIMERS[secIndex]);
+    delete PROFILE_AUTOSAVE_TIMERS[secIndex];
+  }
+  const statusEl = document.getElementById('secAutosaveStatus_' + secIndex);
+  if (statusEl) statusEl.textContent = 'กำลังบันทึกและตรวจสอบ...';
+  const fd = collectSectionFormData(secIndex, 'next_section');
+  fetch(window.location.href, { method: 'POST', body: fd })
+    .then(r => r.json())
+    .then(data => {
+      if (!data || !data.ok) return;
+      if (statusEl) statusEl.textContent = 'บันทึกหมวดนี้เรียบร้อยแล้ว';
+      applySectionValidationUI(secIndex, data);
+      if (data.valid) {
+        showSectionFeedback('success', data.message || 'บันทึกข้อมูลเรียบร้อยแล้ว', []);
+      } else {
+        showSectionFeedback(data.waitlisted ? 'danger' : 'warning', data.message || 'ข้อมูลยังไม่ครบหรือไม่ถูกต้อง', data.errors || []);
+      }
+      if (!data.is_last && typeof data.next_index === 'number') {
+        goProfileTab(data.next_index);
+      }
+    })
+    .catch(() => showSectionFeedback('danger', 'เกิดข้อผิดพลาดในการเชื่อมต่อ', []));
+}
+
+document.querySelectorAll('#hrProfileSectionTabContent .tab-pane[data-section-index]').forEach(pane => {
+  const secIndex = Number(pane.getAttribute('data-section-index'));
+  pane.querySelectorAll('.hr-sec-input').forEach(el => {
+    const evt = (el.tagName === 'SELECT' || el.type === 'checkbox' || el.type === 'date') ? 'change' : 'input';
+    el.addEventListener(evt, () => {
+      if (PROFILE_AUTOSAVE_TIMERS[secIndex]) clearTimeout(PROFILE_AUTOSAVE_TIMERS[secIndex]);
+      PROFILE_AUTOSAVE_TIMERS[secIndex] = setTimeout(() => autosaveSection(secIndex), 700);
+    });
+  });
+});
+</script>

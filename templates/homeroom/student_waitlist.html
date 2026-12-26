@@ -1,0 +1,186 @@
+{% extends "base.html" %}
+{% block title %}ตารางว่าที่ (ห้องของฉัน){% endblock %}
+{% block extra_css %}
+<style>
+  .wl-summary-row { cursor: pointer; transition: background-color .15s ease; }
+  .wl-summary-row:hover { background-color: #f8fafc !important; }
+  .wl-summary-row.wl-open,
+  .wl-summary-row[aria-expanded="true"] {
+    background-color: #dbeafe !important;
+    border-left: 4px solid #2563eb;
+  }
+  .wl-detail-panel {
+    background-color: #eef6ff !important;
+    border-left: 4px solid #2563eb;
+    box-shadow: inset 0 2px 6px rgba(37, 99, 235, 0.08);
+  }
+  .wl-chevron { transition: transform .2s ease; display: inline-block; }
+  .wl-summary-row[aria-expanded="true"] .wl-chevron { transform: rotate(180deg); }
+</style>
+{% endblock %}
+{% block content %}
+<div class="mb-3">
+  <h3 class="mb-0"><i class="bi bi-exclamation-diamond me-2 text-warning"></i>ตารางว่าที่ (ห้องของฉัน)</h3>
+  {% if hr_cls %}<small class="text-muted">ห้องประจำชั้น: <strong>{{ hr_cls.name }} ({{ hr_cls.code }})</strong></small>{% endif %}
+</div>
+
+{% if my_active_positions %}
+<div class="alert alert-primary py-2 mb-3 d-flex flex-wrap align-items-center gap-2">
+  <strong><i class="bi bi-award-fill me-1"></i>ตำแหน่งล่าสุดของฉัน:</strong>
+  {% for ph in my_active_positions %}
+    <span class="badge bg-primary">{{ ph.duty.name }}{% if ph.note %} ({{ ph.note }}){% endif %}</span>
+  {% endfor %}
+</div>
+{% endif %}
+
+<!-- รายการเข้าว่าที่ของฉัน -->
+<div class="card shadow-sm mb-4 border-warning">
+  <div class="card-header bg-warning bg-opacity-25 fw-bold"><i class="bi bi-person-exclamation me-1"></i>รายการเข้าว่าที่ของฉัน ({{ my_entries|length }} รายการ)</div>
+  <div class="card-body">
+    {% if my_entries %}
+      <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+          <thead><tr><th>วันที่เข้าว่าที่</th><th>เหตุผล</th><th>หน้าที่ที่ได้รับมอบหมาย</th><th>สถานะ</th></tr></thead>
+          <tbody>
+            {% for e in my_entries %}
+            <tr>
+              <td>{{ e.created_at|date:"d/m/Y H:i" }}</td>
+              <td>{{ e.reason }}</td>
+              <td>
+                {% if e.assigned_duty %}
+                  <strong>{{ e.assigned_duty.name }}</strong>
+                  {% if e.assigned_duty_note %}<div class="small text-muted">{{ e.assigned_duty_note }}</div>{% endif %}
+                {% else %}
+                  <span class="text-muted">รอครูกำหนดหน้าที่</span>
+                {% endif %}
+              </td>
+              <td>
+                {% if e.is_resolved %}
+                  <span class="badge bg-success">กำหนดหน้าที่แล้ว</span>
+                {% else %}
+                  <span class="badge bg-warning text-dark">รอรับหน้าที่</span>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <span class="text-success"><i class="bi bi-check-circle me-1"></i>คุณไม่มีรายชื่อเข้าว่าที่</span>
+    {% endif %}
+  </div>
+</div>
+
+<!-- ตารางรวมทั้งห้อง (กดเพื่อดูรายละเอียดเป็น Dropdown + ตัวกรอง) -->
+<div class="card shadow-sm">
+  <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <span class="fw-bold">สรุปตารางว่าที่สมาชิกทั้งห้อง (คลิกที่รายชื่อเพื่อดูรายละเอียด)</span>
+    <span class="badge bg-info text-dark">แสดง {{ filtered_count }} / {{ total_students_count }} คน</span>
+  </div>
+  <div class="card-body py-2 border-bottom bg-light">
+    <form method="get" class="row g-2 align-items-end">
+      <div class="col-md-4">
+        <input type="text" name="q" value="{{ filter_q }}" class="form-control form-control-sm" placeholder="ค้นหา ชื่อ / ชื่อเล่น / เลขที่ / รหัส / เหตุผล">
+      </div>
+      <div class="col-md-3">
+        <select name="duty_id" class="form-select form-select-sm">
+          <option value="">-- ทุกหน้าที่/ตำแหน่ง --</option>
+          <option value="active_any" {% if filter_duty_id == 'active_any' %}selected{% endif %}>มีตำแหน่งล่าสุด</option>
+          <option value="no_position" {% if filter_duty_id == 'no_position' %}selected{% endif %}>ยังไม่มีตำแหน่ง</option>
+          {% for d in duties %}
+            <option value="{{ d.id }}" {% if filter_duty_id == d.id|stringformat:'s' %}selected{% endif %}>{{ d.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3">
+        <select name="status_filter" class="form-select form-select-sm">
+          <option value="">-- ทุกสถานะว่าที่ --</option>
+          <option value="has_pending" {% if filter_status == 'has_pending' %}selected{% endif %}>มีว่าที่ค้าง (&gt; 0)</option>
+          <option value="no_pending" {% if filter_status == 'no_pending' %}selected{% endif %}>ไม่มีว่าที่ค้าง (0)</option>
+        </select>
+      </div>
+      <div class="col-md-2 d-flex gap-1">
+        <button type="submit" class="btn btn-primary btn-sm flex-fill"><i class="bi bi-funnel me-1"></i>กรอง</button>
+        {% if has_active_filters %}
+          <a href="{% url 'core:student_homeroom_waitlist' %}" class="btn btn-outline-secondary btn-sm">ล้าง</a>
+        {% endif %}
+      </div>
+    </form>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-hover table-sm align-middle mb-0">
+      <thead class="table-light">
+        <tr>
+          <th style="width:65px;">เลขที่</th>
+          <th style="width:115px;">เลขประจำตัว</th>
+          <th>ชื่อ - นามสกุล (ชื่อเล่น)</th>
+          <th class="text-center" style="width:140px;">จำนวนว่าที่</th>
+          <th style="width:36px;"></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in rows %}
+        <tr class="wl-summary-row {% if r.is_me %}table-warning{% endif %}"
+            data-bs-toggle="collapse"
+            data-bs-target="#stWlDetail_{{ r.student.id }}"
+            aria-expanded="false"
+            aria-controls="stWlDetail_{{ r.student.id }}">
+          <td class="fw-semibold">{{ r.student.class_number }}</td>
+          <td><code>{{ r.student.student_id }}</code></td>
+          <td>
+            <span class="fw-semibold">{{ r.student.get_full_name }}</span>
+            {% if r.nickname %}<span class="text-muted">({{ r.nickname }})</span>{% endif %}
+          </td>
+          <td class="text-center text-nowrap">
+            <span class="badge {% if r.pending_count %}bg-warning text-dark{% else %}bg-secondary{% endif %}">({{ r.pending_count }} ว่าที่)</span>
+            {% if r.total_count %}<small class="text-muted ms-1">รวม {{ r.total_count }}</small>{% endif %}
+          </td>
+          <td class="text-center text-muted">
+            <i class="bi bi-chevron-down wl-chevron"></i>
+          </td>
+        </tr>
+        <tr>
+          <td colspan="5" class="p-0 border-0">
+            <div class="collapse" id="stWlDetail_{{ r.student.id }}">
+              <div class="p-3 wl-detail-panel border-bottom small">
+                <div class="mb-2">
+                  <span class="fw-semibold me-1">ตำแหน่งล่าสุด:</span>
+                  {% for ph in r.active_positions %}
+                    <span class="badge bg-primary me-1">{{ ph.duty.name }}</span>
+                  {% empty %}
+                    <span class="text-muted">ยังไม่มีตำแหน่ง</span>
+                  {% endfor %}
+                </div>
+                <div class="fw-semibold mb-1">ประวัติเข้าว่าที่และหน้าที่ที่ได้รับมอบหมาย:</div>
+                {% for e in r.entries %}
+                  <div class="mb-1">
+                    &bull; <strong>{{ e.reason }}</strong>
+                    {% if e.assigned_duty %} &rarr; <span class="text-primary">{{ e.assigned_duty.name }}</span>{% endif %}
+                  </div>
+                {% empty %}
+                  <span class="text-muted">ยังไม่มีประวัติเข้าว่าที่</span>
+                {% endfor %}
+              </div>
+            </div>
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="5" class="text-center text-muted py-3">ไม่พบรายชื่อที่ตรงกับเงื่อนไขตัวกรอง</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+{% block extra_js %}
+<script>
+document.querySelectorAll('[id^="stWlDetail_"]').forEach(col => {
+  const sid = col.id.replace('stWlDetail_', '');
+  const row = document.querySelector(`[data-bs-target="#stWlDetail_${sid}"]`);
+  if (!row) return;
+  col.addEventListener('show.bs.collapse', () => row.classList.add('wl-open'));
+  col.addEventListener('hide.bs.collapse', () => row.classList.remove('wl-open'));
+});
+</script>
+{% endblock %}

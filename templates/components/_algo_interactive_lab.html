@@ -1,0 +1,109 @@
+<style>
+  .algo-stage-array {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: flex-end;
+    gap: 0.65rem;
+    min-height: 155px;
+    padding: 0.75rem 0.5rem 0.35rem;
+  }
+  .algo-cell {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 58px;
+    transition: transform 0.32s ease, opacity 0.32s ease;
+  }
+  .algo-ptr-row {
+    min-height: 22px;
+    display: flex;
+    gap: 3px;
+    margin-bottom: 4px;
+  }
+  .algo-ptr-badge {
+    font-size: 0.7rem;
+    font-weight: 800;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: #1e293b;
+    color: #fff;
+  }
+  .algo-bar {
+    width: 34px;
+    border-radius: 6px 6px 0 0;
+    background: #93c5fd;
+    border: 1px solid #3b82f6;
+    transition: height 0.35s ease, background-color 0.25s ease;
+  }
+  .algo-box {
+    width: 56px;
+    height: 46px;
+    border-radius: 10px;
+    border: 2px solid #94a3b8;
+    background: #f8fafc;
+    font-size: 1.15rem;
+    font-weight: 800;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.25s ease;
+  }
+  .algo-idx {
+    font-size: 0.72rem;
+    color: #64748b;
+    margin-top: 3px;
+    font-weight: 700;
+  }
+  .algo-cell.is-active {
+    transform: translateY(-7px);
+  }
+  .algo-cell.is-active .algo-bar { background: #facc15; border-color: #ca8a04; }
+  .algo-cell.is-active .algo-box { background: #fef08a; border-color: #eab308; color: #0f172a; box-shadow: 0 4px 12px rgba(234,179,8,0.35); }
+  .algo-cell.is-swap {
+    transform: translateY(-9px);
+  }
+  .algo-cell.is-swap .algo-bar { background: #a855f7; border-color: #7e22ce; }
+  .algo-cell.is-swap .algo-box { background: #f3e8ff; border-color: #9333ea; color: #581c87; box-shadow: 0 4px 12px rgba(147,51,234,0.35); }
+  .algo-cell.is-found .algo-bar { background: #22c55e; border-color: #15803d; }
+  .algo-cell.is-found .algo-box { background: #dcfce7; border-color: #16a34a; color: #14532d; box-shadow: 0 4px 12px rgba(22,163,74,0.35); }
+  .algo-cell.is-sorted .algo-bar { background: #86efac; border-color: #22c55e; }
+  .algo-cell.is-sorted .algo-box { background: #f0fdf4; border-color: #22c55e; color: #166534; }
+  .algo-cell.is-checked .algo-box { background: #e2e8f0; border-color: #cbd5e1; color: #475569; }
+  .algo-cell.is-min .algo-bar { background: #38bdf8; border-color: #0284c7; }
+  .algo-cell.is-min .algo-box { background: #e0f2fe; border-color: #0284c7; color: #0c4a6e; box-shadow: 0 4px 10px rgba(2,132,199,0.28); }
+  .algo-cell.is-hole .algo-bar { background: transparent; border-color: transparent; }
+  .algo-cell.is-hole .algo-box { background: #faf5ff; border: 2px dashed #9333ea; color: transparent; }
+  .algo-cell.is-dimmed { opacity: 0.35; }
+  .algo-leap-flow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 0.6rem;
+  }
+  .algo-leap-node {
+    min-width: 155px;
+    padding: 0.75rem 0.9rem;
+    border-radius: 12px;
+    border: 2px solid #cbd5e1;
+    background: #f8fafc;
+    text-align: center;
+    transition: all 0.3s ease;
+  }
+  .algo-leap-node.is-active {
+    border-color: #eab308;
+    background: #fef9c3;
+    transform: scale(1.04);
+    box-shadow: 0 4px 12px rgba(234,179,8,0.28);
+  }
+  .algo-leap-node.is-passed {
+    border-color: #22c55e;
+    background: #f0fdf4;
+  }
+  .algo-leap-arrow { color: #64748b; font-size: 1.2rem; }
+</style>
+<div class="my-3" data-algo-lab data-algo-type="{{ algo_type }}"{% if track_url %} data-track-url="{{ track_url }}"{% endif %}></div>
+{% if load_algo_js %}
+<script src="/static/js/algo_interactive_lab.js?v=20261203b"></script>
+{% endif %}

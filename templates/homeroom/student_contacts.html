@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}ข้อมูลการติดต่อ (ห้องของฉัน){% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <h3 class="mb-0"><i class="bi bi-telephone-fill me-2 text-primary"></i>ข้อมูลการติดต่อ (ห้องของฉัน)</h3>
+    {% if hr_cls %}<small class="text-muted">ห้องประจำชั้น: <strong>{{ hr_cls.name }} ({{ hr_cls.code }})</strong> · ปีการศึกษา {{ cur_yr }} · แสดงข้อมูลครูที่ปรึกษาและเบอร์ติดต่อเพื่อนร่วมห้อง (สงวนสิทธิ์ข้อมูลผู้ปกครอง)</small>{% endif %}
+  </div>
+  <a href="{% url 'core:student_homeroom_members' %}" class="btn btn-outline-primary btn-sm"><i class="bi bi-people me-1"></i>ดูรูปสมาชิกทั้งหมด</a>
+</div>
+
+<div class="card shadow-sm mb-3 border-primary">
+  <div class="card-header bg-primary bg-opacity-10 fw-bold text-primary">
+    <i class="bi bi-person-lines-fill me-1"></i>ครูที่ปรึกษาประจำห้อง {{ room_short }} ปีการศึกษา {{ cur_yr }}
+  </div>
+  <div class="card-body py-2">
+    {% if advisors %}
+      <div class="row g-2">
+        {% for adv in advisors %}
+          {% if adv.full_name or adv.phone or adv.office_room %}
+          <div class="col-md-6">
+            <div class="border rounded p-2 bg-light small">
+              <div class="fw-bold">{{ adv.full_name|default:"ครูที่ปรึกษา" }}</div>
+              <div><i class="bi bi-telephone me-1 text-primary"></i>โทร: <strong>{{ adv.phone|default:"-" }}</strong> · <i class="bi bi-door-open me-1 text-success"></i>ห้องพัก: <strong>{{ adv.office_room|default:"-" }}</strong></div>
+            </div>
+          </div>
+          {% endif %}
+        {% endfor %}
+      </div>
+    {% elif advisors_line %}
+      <div class="small fw-semibold">{{ advisors_line }}</div>
+    {% else %}
+      <div class="small text-muted">ยังไม่มีข้อมูลครูที่ปรึกษา</div>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card shadow-sm">
+  <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <span class="fw-bold">รายชื่อและเบอร์ติดต่อเพื่อนร่วมห้อง ({{ contact_rows|length }} คน)</span>
+    <form method="get" class="d-flex gap-2">
+      <input type="text" name="q" value="{{ q }}" class="form-control form-control-sm" placeholder="ค้นหาชื่อ, ชื่อเล่น, รหัส, เบอร์...">
+      <button type="submit" class="btn btn-outline-primary btn-sm text-nowrap">ค้นหา</button>
+      {% if q %}<a href="{% url 'core:student_homeroom_contacts' %}" class="btn btn-outline-secondary btn-sm">ล้าง</a>{% endif %}
+    </form>
+  </div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-sm table-bordered table-hover align-middle mb-0">
+        <thead class="table-light text-center">
+          <tr>
+            <th style="width:65px;">เลขที่</th>
+            <th style="width:95px;">เลขประจำตัว</th>
+            <th>ชื่อ - นามสกุล</th>
+            <th style="width:120px;">ชื่อเล่น</th>
+            <th style="width:150px;">เบอร์โทรศัพท์นักเรียน</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in contact_rows %}
+          <tr class="{% if r.is_me %}table-success{% endif %}">
+            <td class="text-center fw-bold">{{ r.class_number }}</td>
+            <td class="text-center"><code>{{ r.student_id }}</code></td>
+            <td>{{ r.full_name }}{% if r.is_me %} <span class="badge bg-success ms-1">ฉัน</span>{% endif %}</td>
+            <td class="text-center">{{ r.nickname }}</td>
+            <td class="text-center fw-bold text-primary">{{ r.phone }}</td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="5" class="text-center text-muted py-3">ไม่พบรายชื่อนักเรียน</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

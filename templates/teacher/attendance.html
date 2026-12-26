@@ -1,6 +1,6 @@
 {% extends 'base.html' %}
 {% load comsc4_tags %}
-{% block title %}เช็คชื่อ &amp; แผนผังที่นั่ง - COMSC4{% endblock %}
+{% block title %}เช็คชื่อ &amp; แผนผังที่นั่ง - {{ effective_site_title|default:site_setting.site_title }}{% endblock %}
 {% block page_header %}เช็คชื่อ แผนผังที่นั่ง &amp; เช็คหนังสือ/สมุด{% endblock %}
 {% block extra_css %}
 <style>
@@ -40,6 +40,9 @@
     font-size: 0.75rem;
     padding: 0.14rem 0.42rem;
     line-height: 1.3;
+  }
+  #topbarLabRoomSelect {
+    padding-right: calc(0.42rem + 20px) !important;
   }
   .seating-tabs-mini .nav-link {
     padding: 0.16rem 0.52rem;
@@ -706,8 +709,8 @@
     padding: 4px 6px;
   }
   #liveSidePanel {
-    width: 272px;
-    flex: 0 0 272px;
+    width: 332px;
+    flex: 0 0 332px;
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -723,6 +726,53 @@
     border: 1px solid #cbd5e1;
     border-radius: 6px;
     background: #fff;
+    overflow: hidden;
+  }
+  .live-side-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px;
+    padding: 4px;
+    background: #f1f5f9;
+    border-bottom: 1px solid #e2e8f0;
+    flex-shrink: 0;
+  }
+  .live-side-tab-btn {
+    flex: 1 1 auto;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    background: transparent;
+    color: #475569;
+    font-size: 0.71rem;
+    font-weight: 700;
+    padding: 4px 6px;
+    line-height: 1.25;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.12s, color 0.12s;
+  }
+  .live-side-tab-btn:hover {
+    background: #e2e8f0;
+    color: #0f172a;
+  }
+  .live-side-tab-btn.active {
+    background: #0f4c5c;
+    color: #ffffff;
+    border-color: #0f4c5c;
+  }
+  .live-side-tab-btn.active .badge {
+    background: #ffffff !important;
+    color: #0f4c5c !important;
+  }
+  .live-side-pane {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
     overflow: hidden;
   }
   .live-side-hdr {
@@ -762,6 +812,52 @@
   .live-absent-row:hover {
     background: #fef2f2;
   }
+  .consider-dd-group {
+    border-bottom: 1px solid #e2e8f0;
+    background: #f8fafc;
+    flex-shrink: 0;
+  }
+  .consider-dd-btn {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px 8px;
+    border: none;
+    background: #f1f5f9;
+    color: #0f172a;
+    font-size: 0.74rem;
+    font-weight: 700;
+    text-align: left;
+    cursor: pointer;
+  }
+  .consider-dd-btn:hover {
+    background: #e2e8f0;
+  }
+  .consider-dd-chevron {
+    transition: transform 0.15s ease;
+    font-size: 0.72rem;
+  }
+  .consider-dd-btn.is-collapsed .consider-dd-chevron {
+    transform: rotate(-90deg);
+  }
+  .consider-dd-body {
+    padding: 6px 8px;
+    background: #ffffff;
+    border-top: 1px solid #e2e8f0;
+  }
+  .consider-dd-amber { border-left: 3px solid #f59e0b; }
+  .consider-dd-amber > .consider-dd-btn { background: #fffbeb; color: #92400e; }
+  .consider-dd-amber > .consider-dd-btn:hover { background: #fef3c7; }
+  .consider-dd-indigo { border-left: 3px solid #6366f1; }
+  .consider-dd-indigo > .consider-dd-btn { background: #eef2ff; color: #3730a3; }
+  .consider-dd-indigo > .consider-dd-btn:hover { background: #e0e7ff; }
+  .consider-dd-rose { border-left: 3px solid #ef4444; }
+  .consider-dd-rose > .consider-dd-btn { background: #fef2f2; color: #991b1b; }
+  .consider-dd-rose > .consider-dd-btn:hover { background: #fee2e2; }
+  .consider-dd-emerald { border-left: 3px solid #10b981; }
+  .consider-dd-emerald > .consider-dd-btn { background: #ecfdf5; color: #065f46; }
+  .consider-dd-emerald > .consider-dd-btn:hover { background: #d1fae5; }
 
   @media (max-width: 991.98px) {
     .live-workspace-body {
@@ -801,120 +897,86 @@
 {% endblock %}
 
 {% block content %}
+{% block top_messages %}{% endblock %}
 {% if edit_classroom %}
 <!-- Slim Unified Top Control Bar -->
-<div class="seating-topbar d-flex flex-wrap align-items-center justify-content-between gap-2">
+<div class="seating-topbar d-flex flex-wrap align-items-center justify-content-between gap-2" style="font-size: 0.92rem;">
   <div class="d-flex flex-wrap align-items-center gap-1">
-    <!-- เลือกห้องเรียน (4/1..4/14) -->
-    <form method="get" class="d-inline-flex align-items-center gap-1 m-0">
-      <input type="hidden" name="check_date" value="{{ check_date_str }}">
-      <input type="hidden" name="tab" class="sync-active-tab" value="{{ active_tab }}">
-      <select name="classroom_id" id="classroomSelectorSelect"
-              class="form-select form-select-sm fw-bold border-primary classroom-select-status {% if not edit_classroom.seat_is_complete %}is-seat-incomplete{% else %}is-seat-complete{% endif %}"
-              style="width:auto;" onchange="this.form.submit()" title="เลือกห้องเรียน (สีแดง=ยังจัดที่นั่งไม่ครบ, สีดำ=ครบแล้ว)">
-        {% for c in classrooms %}
-        <option value="{{ c.id }}"
-                data-base-name="{{ c.name }}"
-                style="{% if not c.seat_is_complete %}color:#dc2626;font-weight:700;{% else %}color:#0f172a;font-weight:600;{% endif %}"
-                {% if c.id == edit_classroom.id %}selected{% endif %}>{{ c.name }}{% if not c.seat_is_complete %} (ขาด {{ c.seat_missing_count }}){% endif %}</option>
-        {% endfor %}
-      </select>
-    </form>
-
-    <!-- เลือกแผนผังห้องที่ใช้เรียน (ห้อง 134 / 135 / 136 / ...) -->
-    <form method="post" class="d-inline-flex align-items-center gap-1 m-0">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="assign_classroom_lab_room">
-      <input type="hidden" name="classroom_id" value="{{ edit_classroom.id }}">
-      {% if current_session %}<input type="hidden" name="session_id" value="{{ current_session.id }}">{% endif %}
-      <input type="hidden" name="check_date" value="{{ check_date_str }}">
-      <input type="hidden" name="tab" class="sync-active-tab" value="{{ active_tab }}">
-      <span class="small fw-bold text-secondary">ใช้แผนผัง:</span>
-      <select name="lab_room_id" class="form-select form-select-sm fw-bold border-success text-success-emphasis" style="width:auto;" onchange="this.form.submit()" title="เลือกแผนผังห้องที่ห้องเรียนนี้ใช้เรียน">
-        {% for lab in lab_rooms %}
-        <option value="{{ lab.id }}" {% if edit_classroom.lab_room_id == lab.id %}selected{% endif %}>{{ lab.name }} ({{ lab.seat_rows }}×{{ lab.seat_cols }})</option>
-        {% endfor %}
-      </select>
-    </form>
-    <button type="button" class="btn btn-sm btn-outline-success fw-bold" data-bs-toggle="modal" data-bs-target="#mapClassroomsLabModal" title="จับคู่ทุกห้องเรียนกับห้องคอมในหน้าเดียว">จับคู่ห้อง</button>
-
-    <form method="get" class="d-inline-flex align-items-center gap-1 m-0">
+    <form method="get" class="d-inline-flex align-items-center gap-1 m-0 position-relative">
       <input type="hidden" name="classroom_id" value="{{ edit_classroom.id }}">
       {% if current_session %}<input type="hidden" name="session_id" value="{{ current_session.id }}">{% endif %}
       <input type="hidden" name="tab" class="sync-active-tab" value="{{ active_tab }}">
-      <input type="date" name="check_date" class="form-control form-control-sm" style="width:auto;" value="{{ check_date_str }}" onchange="this.form.submit()">
+      <span class="badge bg-light text-dark border fw-bold px-2 py-1" style="font-size:0.92rem; cursor:pointer;"
+            onclick="const inp=document.getElementById('topbarCheckDateInput'); if(inp){ if(inp.showPicker) inp.showPicker(); else inp.click(); }"
+            title="คลิกเพื่อเปลี่ยนวันที่">
+        <i class="bi bi-calendar3 me-1 text-primary"></i>{{ check_date_thai_full }}
+      </span>
+      <input type="date" id="topbarCheckDateInput" name="check_date" value="{{ check_date_str }}" onchange="this.form.submit()"
+             style="position:absolute; opacity:0; width:1px; height:1px; pointer-events:none;">
     </form>
 
     {% if current_session and current_session.classroom_id == edit_classroom.id %}
-      <span class="badge bg-danger">โค้ด: {{ current_session.check_in_code }}</span>
       {% if current_session.is_open %}
-        <span class="badge bg-success" id="teacherSessionCountdownBadge">
-          <i class="bi bi-clock me-1"></i>เปิดเช็คชื่อ <span id="teacherSessionTimer">--:--</span>
+        <span class="badge bg-success text-white" id="teacherSessionCountdownBadge" style="font-size:0.92rem;">
+          <i class="bi bi-clock me-1"></i>เปิดรอบเช็คชื่อ เวลา <span id="teacherSessionTimer">00:00</span>
         </span>
+        <span class="badge bg-warning text-dark border border-warning-subtle" id="teacherSessionRoomBadge" style="font-size:0.92rem;">{{ current_session.classroom.name }}</span>
       {% else %}
-        <span class="badge bg-secondary" id="teacherSessionCountdownBadge">ปิดเช็คชื่อแล้ว (กำลังดู/แก้ไขประวัติ)</span>
+        <span class="badge bg-secondary" id="teacherSessionCountdownBadge" style="font-size:0.92rem;">ปิดเช็คชื่อแล้ว</span>
       {% endif %}
     {% else %}
-      <span class="badge bg-light text-secondary border" id="teacherNoSessionBadge">ยังไม่ได้เปิดรอบเช็คชื่อ</span>
+      <span class="badge bg-light text-secondary border" id="teacherNoSessionBadge" style="font-size:0.92rem;">ยังไม่ได้เปิดรอบเช็คชื่อ</span>
     {% endif %}
-
-    <span class="badge bg-success" id="sumOnline">Login {{ seating_snapshot.summary.online_count|default:0 }}/{{ seating_snapshot.summary.total_students|default:0 }}</span>
-    <span class="badge bg-primary" id="sumBook">หนังสือ {{ seating_snapshot.summary.book_count|default:0 }}</span>
-    <span class="badge bg-warning text-dark" id="sumNotebook">สมุด {{ seating_snapshot.summary.notebook_count|default:0 }}</span>
   </div>
 
-  <div class="d-flex flex-wrap align-items-center gap-1">
+  <div class="d-flex flex-wrap align-items-center gap-1" style="font-size: 0.90rem;">
+    <form method="post" class="m-0 d-inline">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="toggle_self_seat_mode">
+      <input type="hidden" name="classroom_id" value="{{ edit_classroom.id }}">
+      {% if current_session %}<input type="hidden" name="session_id" value="{{ current_session.id }}">{% endif %}
+      <input type="hidden" name="check_date" value="{{ check_date_str }}">
+      <button type="submit" id="btnSelfSeatMode"
+              style="font-size: 0.90rem;"
+              class="btn btn-sm fw-bold {% if seating_snapshot.self_seat_mode %}btn-primary{% else %}btn-outline-primary{% endif %}"
+              title="{% if seating_snapshot.self_seat_mode %}คลิกเพื่อสลับกลับไปใช้โหมดนักเรียนนั่งตามเลขที่{% else %}คลิกเพื่อสลับไปใช้โหมดให้นักเรียนระบุที่นั่งเอง{% endif %}">
+        <i class="bi bi-pc-display me-1"></i>{% if seating_snapshot.self_seat_mode %}นักเรียนนั่งตามเลขที่{% else %}นักเรียนระบุที่นั่ง{% endif %}
+      </button>
+    </form>
     <ul class="nav nav-pills seating-tabs-mini bg-light p-1 rounded border m-0" role="tablist">
       <li class="nav-item">
-        <button type="button" class="nav-link {% if active_tab != 'design' and active_tab != 'lab' and active_tab != 'online' and active_tab != 'absent' and active_tab != 'history' %}active{% endif %}" id="tabBtnLive" onclick="switchSeatingTab('live')">
+        <button type="button" style="font-size: 0.90rem;" class="nav-link {% if active_tab != 'design' and active_tab != 'lab' %}active{% endif %}" id="tabBtnLive" onclick="switchSeatingTab('live')">
           1. เช็คชื่อ / สมุด-หนังสือ
         </button>
       </li>
       <li class="nav-item">
-        <button type="button" class="nav-link {% if active_tab == 'design' %}active{% endif %}" id="tabBtnDesign" onclick="switchSeatingTab('design')">
+        <button type="button" style="font-size: 0.90rem;" class="nav-link {% if active_tab == 'design' %}active{% endif %}" id="tabBtnDesign" onclick="switchSeatingTab('design')">
           2. จัดที่นั่งนักเรียน
         </button>
       </li>
       <li class="nav-item">
-        <button type="button" class="nav-link {% if active_tab == 'lab' %}active{% endif %}" id="tabBtnLab" onclick="switchSeatingTab('lab')">
+        <button type="button" style="font-size: 0.90rem;" class="nav-link {% if active_tab == 'lab' %}active{% endif %}" id="tabBtnLab" onclick="switchSeatingTab('lab')">
           3. แผนผังห้อง
-        </button>
-      </li>
-      <li class="nav-item">
-        <button type="button" class="nav-link {% if active_tab == 'online' %}active{% endif %}" id="tabBtnOnline" onclick="switchSeatingTab('online')">
-          คน Login <span class="badge bg-success ms-1" id="onlineListBadge">{{ seating_snapshot.online_students|length }}</span>
-        </button>
-      </li>
-      <li class="nav-item">
-        <button type="button" class="nav-link {% if active_tab == 'absent' %}active{% endif %}" id="tabBtnAbsent" onclick="switchSeatingTab('absent')">
-          ขาดเรียน/ไม่ลงทะเบียน <span class="badge bg-danger ms-1" id="liveAbsentCountBadge">{{ seating_snapshot.absent_students|length }}</span>
-        </button>
-      </li>
-      <li class="nav-item">
-        <button type="button" class="nav-link {% if active_tab == 'history' %}active{% endif %}" id="tabBtnHistory" onclick="switchSeatingTab('history')">
-          ประวัติการเช็คชื่อ <span class="badge bg-secondary ms-1" id="historyCountBadge">{{ history_rows|length }}</span>
         </button>
       </li>
     </ul>
 
-    {% if current_session and current_session.classroom_id == edit_classroom.id %}
     <form method="post" class="m-0 d-inline">
       {% csrf_token %}
       <input type="hidden" name="action" value="toggle_session">
-      <input type="hidden" name="session_id" value="{{ current_session.id }}">
+      <input type="hidden" name="session_id" value="{{ current_session.id|default:'' }}">
       <input type="hidden" name="check_date" value="{{ check_date_str }}">
       <input type="hidden" name="tab" class="sync-active-tab" value="{{ active_tab }}">
-      <button type="submit" class="btn btn-sm {% if current_session.is_open %}btn-outline-danger{% else %}btn-success{% endif %} fw-bold">
-        {% if current_session.is_open %}<i class="bi bi-stop-circle me-1"></i>ปิดเช็คชื่อ{% else %}<i class="bi bi-play-circle me-1"></i>เปิดเช็คชื่อ (25 นาที){% endif %}
+      <button type="submit" id="btnCloseSession" style="font-size: 0.90rem;" class="btn btn-sm btn-outline-danger fw-bold" {% if not is_session_open_for_room %}disabled{% endif %}>
+        <i class="bi bi-stop-circle me-1"></i>ปิดเช็คชื่อ
       </button>
     </form>
-    {% endif %}
 
-    <button type="button" class="btn btn-sm btn-outline-primary fw-bold" data-bs-toggle="offcanvas" data-bs-target="#seatingSettingsOffcanvas">
+    <button type="button" style="font-size: 0.90rem;" class="btn btn-sm btn-outline-primary fw-bold" data-bs-toggle="offcanvas" data-bs-target="#seatingSettingsOffcanvas">
       เปิดรอบเช็คชื่อ
     </button>
 
-    <button type="button" class="btn btn-sm btn-outline-secondary fw-bold" id="btnFullscreenToggle" onclick="toggleFullscreenSeating()">
+    <button type="button" style="font-size: 0.90rem;" class="btn btn-sm btn-outline-secondary fw-bold" id="btnFullscreenToggle" onclick="toggleFullscreenSeating()">
       เต็มจอ
     </button>
   </div>
@@ -925,26 +987,60 @@
   <!-- ======================================================================= -->
   <!-- แท็บ 1: เช็คชื่อ / สมุด-หนังสือ ในหน้าจอเดียว -->
   <!-- ======================================================================= -->
-  <div id="panelLiveMode" class="seating-panel {% if active_tab == 'design' or active_tab == 'lab' or active_tab == 'online' or active_tab == 'absent' or active_tab == 'history' %}d-none{% endif %}">
+  <div id="panelLiveMode" class="seating-panel {% if active_tab == 'design' or active_tab == 'lab' %}d-none{% endif %}">
     <div class="seating-panel-card">
       <div class="seating-subbar">
-        <div class="d-flex flex-wrap align-items-center gap-3">
+        <div class="d-flex flex-wrap align-items-center gap-2">
+          {% if active_display_lab_room %}
+          <div class="dropdown d-inline-block">
+            <button type="button" id="tempLabRoomDropdownBtn"
+                    class="btn btn-sm py-0 px-2 fw-bold dropdown-toggle {% if is_temp_lab_room %}btn-warning text-dark{% else %}btn-outline-success{% endif %}"
+                    style="font-size:0.74rem;" data-bs-toggle="dropdown" aria-expanded="false"
+                    title="คลิกเพื่อเปลี่ยนแผงห้องเฉพาะกิจ ณ เวลานี้">
+              {{ active_display_lab_room.name }}
+            </button>
+            <ul class="dropdown-menu shadow-sm" style="font-size:0.78rem;">
+              <li class="dropdown-header small fw-bold">เปลี่ยนแผงห้องเฉพาะกิจ</li>
+              {% for lab in lab_rooms %}
+              <li>
+                <a class="dropdown-item {% if active_display_lab_room.id == lab.id %}active{% endif %}"
+                   href="?classroom_id={{ edit_classroom.id }}{% if current_session %}&session_id={{ current_session.id }}{% endif %}{% if check_date_str %}&check_date={{ check_date_str }}{% endif %}&temp_lab_room_id={{ lab.id }}">
+                  {{ lab.name }}
+                </a>
+              </li>
+              {% endfor %}
+              {% if is_temp_lab_room %}
+              <li><hr class="dropdown-divider"></li>
+              <li>
+                <a class="dropdown-item text-primary fw-bold"
+                   href="?classroom_id={{ edit_classroom.id }}{% if current_session %}&session_id={{ current_session.id }}{% endif %}{% if check_date_str %}&check_date={{ check_date_str }}{% endif %}">
+                  <i class="bi bi-arrow-counterclockwise me-1"></i>กลับไปใช้ผังที่จับคู่ไว้
+                </a>
+              </li>
+              {% endif %}
+            </ul>
+          </div>
+          {% endif %}
           <span class="small fw-semibold text-dark">
-            {% if edit_classroom.lab_room %}<span class="badge bg-success-subtle text-success border border-success-subtle me-1">{{ edit_classroom.lab_room.name }}</span>{% endif %}
-            กดปุ่ม <b>"ตรวจสอบ"</b> = เช็คหนังสือ+สมุด (+คะแนน) · กดชื่อ = ดูรายละเอียด/ให้คะแนนเพิ่ม
+            กดปุ่ม <b>"ตรวจสอบ"</b> = เช็คหนังสือ+สมุด · กดชื่อ = ปรับปรุงการตรวจสอบ
           </span>
         </div>
 
         <div class="d-flex align-items-center gap-2">
+          <div id="seatConflictBanner" class="badge bg-danger text-white d-none" style="font-size:0.70rem;"></div>
           <div id="seatCheckToast" class="seat-toast-inline d-none"></div>
-          <span class="small text-success fw-bold" style="font-size:0.72rem;"><span class="online-dot me-1"></span>อัปเดตสด</span>
+          {% if messages %}
+          <span class="badge bg-success-subtle text-dark border border-success-subtle fw-semibold text-wrap text-start" style="font-size:0.74rem; line-height:1.3;">
+            {% for m in messages %}{{ m }}{% if not forloop.last %} · {% endif %}{% endfor %}
+          </span>
+          {% endif %}
         </div>
       </div>
 
       <div class="live-workspace-body">
       <div class="seat-grid-wrap" id="liveGridWrap">
         {% if board_position == 'top' %}
-        <div class="blackboard-bar">กระดานดำ / หน้าชั้นเรียน (ด้านบน)</div>
+        <div class="blackboard-bar">กระดานดำ / หน้าชั้นเรียน</div>
         {% endif %}
 
         <div class="seat-grid-area" id="liveGridArea">
@@ -980,10 +1076,9 @@
                           <span class="seat-no-pill {% if seat.student.is_online %}is-online{% elif seat.student.is_checked_in %}is-checked{% endif %}">{% if seat.student.is_online %}<span class="online-dot pulse-white"></span>{% endif %}{% if disp_no < 10 %}0{{ disp_no }}{% else %}{{ disp_no }}{% endif %}</span>
                           <span class="seat-st-name">{{ seat.student.first_name }}</span>
                         </div>
-                        <span class="seat-score-mini">{{ seat.student.total_score|floatformat:1 }}p</span>
                       </div>
                       <button type="button" onclick="event.stopPropagation(); quickSeatCheck({{ r }}, {{ c }}, {{ seat.student.id }}, 'toggle_both')"
-                              class="seat-chk-btn {% if seat.student.has_book and seat.student.has_notebook %}is-checked-all{% elif seat.student.has_book or seat.student.has_notebook %}is-checked-partial{% endif %}">{% if seat.student.has_book and seat.student.has_notebook %}ตรวจสอบ ✓{% elif seat.student.has_book or seat.student.has_notebook %}ตรวจสอบ (1/2){% else %}ตรวจสอบ{% endif %}</button>
+                              class="seat-chk-btn {% if seat.student.has_book and seat.student.has_notebook %}is-checked-all{% elif seat.student.has_book or seat.student.has_notebook %}is-checked-partial{% endif %}">{% if seat.student.has_book and seat.student.has_notebook %}ตรวจสอบ ✓{% elif seat.student.has_book or seat.student.has_notebook %}ตรวจสอบ 1/2{% else %}ตรวจสอบ{% endif %}</button>
                       {% endwith %}
                     {% else %}
                       <div class="seat-main-row">
@@ -1009,64 +1104,280 @@
         </div>
 
         {% if board_position != 'top' %}
-        <div class="blackboard-bar">กระดานดำ / หน้าชั้นเรียน (ด้านล่าง)</div>
+        <div class="blackboard-bar">กระดานดำ / หน้าชั้นเรียน</div>
         {% endif %}
       </div>
 
-      <!-- Right-Side Panel: จำนวน X คนสุดท้าย + ปุ่มสรุปการเช็คชื่อ -->
+      <!-- Right-Side Panel: แท็บย่อย พิจารณาคะแนน / สถานะนักเรียน / ประวัติการเช็คชื่อ -->
       <aside id="liveSidePanel">
         <div class="live-side-card" style="flex: 1 1 auto;">
-          <div class="live-side-hdr">
-            <span>สรุป X คนสุดท้ายที่ลงทะเบียน</span>
-            <span class="badge bg-secondary" id="liveRegCountBadge">ลงแล้ว {{ seating_snapshot.registered_students|length }}</span>
+          <div class="live-side-tabs" role="tablist">
+            <button type="button" id="sideTabBtnConsider"
+                    class="live-side-tab-btn {% if active_side_tab == 'consider' %}active{% endif %} {% if not is_session_open_for_room %}opacity-50{% endif %}"
+                    {% if not is_session_open_for_room %}disabled title="กรุณาเปิดรอบเช็คชื่อก่อนใช้งาน"{% endif %}
+                    onclick="switchLiveSideTab('consider')">
+              <span>คะแนน</span>
+            </button>
+            <button type="button" id="sideTabBtnStudents"
+                    class="live-side-tab-btn {% if active_side_tab == 'students' %}active{% endif %} {% if not is_session_open_for_room %}opacity-50{% endif %}"
+                    {% if not is_session_open_for_room %}disabled title="กรุณาเปิดรอบเช็คชื่อก่อนใช้งาน"{% endif %}
+                    onclick="switchLiveSideTab('students')">
+              <span>สถานะ</span>
+            </button>
+            <button type="button" id="sideTabBtnHistory"
+                    class="live-side-tab-btn {% if active_side_tab == 'history' or not is_session_open_for_room %}active{% endif %}"
+                    onclick="switchLiveSideTab('history')">
+              <span>ประวัติ</span>
+            </button>
           </div>
-          <div class="p-2 border-bottom bg-light-subtle">
-            <div class="d-flex align-items-center gap-1 mb-2">
-              <span class="small fw-semibold text-nowrap">จำนวน</span>
-              <input type="number" id="lastXCountInput" class="form-control form-control-sm text-center fw-bold" style="width:60px;" min="1" max="50" value="5" oninput="summarizeLastXStudents()" onchange="summarizeLastXStudents()">
-              <span class="small fw-semibold text-nowrap">คนสุดท้าย</span>
-            </div>
-            <form method="post" id="summarizeSessionForm" class="m-0" onsubmit="return confirm('ยืนยันสรุปการเช็คชื่อ? ระบบจะบันทึกประวัติ ปิดการเช็คชื่อ และรีเซ็ตหน้าจอกลับเป็นค่าเริ่มต้น');">
-              {% csrf_token %}
-              <input type="hidden" name="action" value="summarize_session">
-              <input type="hidden" name="classroom_id" value="{{ edit_classroom.id }}">
-              <input type="hidden" name="session_id" id="summarizeFormSessionId" value="{{ current_session.id|default:'' }}">
-              <input type="hidden" name="check_date" value="{{ check_date_str }}">
-              <button type="submit" id="btnSummarizeSession" class="btn btn-sm btn-warning w-100 fw-bold">
-                <i class="bi bi-check2-circle me-1"></i>สรุปการเช็คชื่อ
+
+          <!-- แท็บย่อย 1: คะแนน -->
+          <div id="sidePaneConsider" class="live-side-pane {% if active_side_tab == 'students' or active_side_tab == 'history' %}d-none{% endif %}">
+            <!-- 1. กลุ่ม dropdown: พิจารณาคะแนน (3 checkboxes บันทึกทั้งหมดเมื่อกด บันทึกคาบสอน) -->
+            <div class="consider-dd-group">
+              <button type="button" class="consider-dd-btn" id="btnToggleConsiderSettingsDd" onclick="toggleConsiderDropdown('considerSettingsDdBody', 'btnToggleConsiderSettingsDd')">
+                <span><i class="bi bi-sliders me-1"></i>พิจารณาคะแนน</span>
+                <i class="bi bi-chevron-down consider-dd-chevron"></i>
               </button>
-            </form>
-          </div>
-          <div id="lastXResultBox" class="d-flex flex-column flex-grow-1" style="min-height:0;">
-            <div class="px-2 py-1 bg-warning-subtle border-bottom small fw-bold text-dark" id="lastXSummaryHeader"></div>
-            <div class="live-side-scroll border-bottom" id="lastXStudentList"></div>
-            <div class="p-2 bg-light flex-shrink-0">
-              <select id="lastXScoreRule" class="form-select form-select-sm mb-1" onchange="onLastXRuleChange()">
-                <option value="">-- กำหนดคะแนนเอง --</option>
-                {% for rule in score_rules %}
-                <option value="{{ rule.id }}" data-points="{{ rule.signed_points }}">{{ rule }}</option>
-                {% endfor %}
-              </select>
-              <div class="d-flex gap-1 mb-1">
-                <input type="number" step="0.5" id="lastXCustomPoints" class="form-control form-control-sm fw-bold text-center" style="width:66px;" value="-1" title="คะแนน (+ หรือ -)">
-                <input type="text" id="lastXCustomReason" class="form-control form-control-sm" placeholder="เหตุผล (เช่น มาสาย)">
-              </div>
-              {% if room_group_activities %}
-              <div class="border rounded bg-warning-subtle px-2 py-1 mb-1">
-                <label class="form-check form-check-inline d-flex align-items-center gap-1 m-0" style="font-size:0.72rem; cursor:pointer;">
-                  <input type="checkbox" class="form-check-input m-0" id="lastXApplyGroupChk" checked>
-                  <span class="fw-bold text-danger">หักคะแนนทั้งกลุ่มกิจกรรมด้วยหากคะแนนติดลบ</span>
-                </label>
-                <select id="lastXGroupActivitySelect" class="form-select form-select-sm mt-1" style="font-size:0.72rem;">
-                  {% for ga in room_group_activities %}
-                  <option value="{{ ga.id }}">กลุ่มจาก: {{ ga.title }}</option>
-                  {% endfor %}
+              <div id="considerSettingsDdBody" class="consider-dd-body">
+                <div class="d-flex flex-wrap align-items-center gap-2" style="font-size:0.74rem;">
+                  <label class="form-check m-0 d-flex align-items-center gap-1 px-2 py-1 rounded border" style="cursor:pointer; background:#fffbeb; border-color:#f59e0b !important;">
+                    <input type="checkbox" class="form-check-input m-0" id="chkConsiderMaterialFail" onchange="onConsiderCheckboxChanged()">
+                    <span class="fw-semibold">ตรวจสอบ</span>
+                    <span class="badge bg-danger" id="matPtsBadge" style="font-size:0.58rem;">-2</span>
+                  </label>
+                  <label class="form-check m-0 d-flex align-items-center gap-1 px-2 py-1 rounded border" style="cursor:pointer; background:#fef2f2; border-color:#ef4444 !important;">
+                    <input type="checkbox" class="form-check-input m-0" id="chkConsiderAbsent" onchange="onConsiderCheckboxChanged()">
+                    <span class="fw-semibold">ขาดเรียน</span>
+                    <span class="badge bg-danger" id="absPtsBadge" style="font-size:0.58rem;">-2</span>
+                  </label>
+                  <div class="d-flex align-items-center gap-1 px-2 py-1 rounded border" style="background:#eef2ff; border-color:#6366f1 !important;">
+                    <label class="form-check m-0 d-flex align-items-center gap-1" style="cursor:pointer;">
+                      <input type="checkbox" class="form-check-input m-0" id="chkConsiderLastX" onchange="onConsiderCheckboxChanged()">
+                    </label>
+                    <input type="number" id="lastXCountInput" class="form-control form-control-sm text-center fw-bold py-0 px-1" style="width:42px; height:20px; font-size:0.72rem;" min="1" max="50" value="5" oninput="onLastXCountChanged()" onchange="onLastXCountChanged()">
+                    <span class="fw-semibold">คนสุดท้าย</span>
+                    <span class="badge bg-danger" id="lxPtsBadge" style="font-size:0.58rem;">-2</span>
+                  </div>
+                </div>
+                <div class="d-flex align-items-center gap-1 mt-1 d-none" id="lastXToolsRow">
+                  <button type="button" id="btnPullNextLastX" class="btn btn-outline-primary btn-sm py-0 px-1 d-none" style="font-size:0.68rem;" onclick="pullNextLastXStudent()">+ ดึง X+1</button>
+                  <button type="button" id="btnResetLastX" class="btn btn-outline-secondary btn-sm py-0 px-1 d-none" style="font-size:0.68rem;" onclick="resetLastXExclusions()">รีเซ็ต</button>
+                </div>
+                <select id="matScoreRuleSelect" class="d-none">
+                  {% for rule in score_rules %}<option value="{{ rule.id }}" data-code="{{ rule.code }}" data-name="{{ rule.name }}" data-points="{{ rule.signed_points }}" {% if rule.code == 'attendance_material_fail' %}selected{% endif %}>{{ rule }}</option>{% endfor %}
+                </select>
+                <select id="lxScoreRuleSelect" class="d-none">
+                  {% for rule in score_rules %}<option value="{{ rule.id }}" data-code="{{ rule.code }}" data-name="{{ rule.name }}" data-points="{{ rule.signed_points }}" {% if rule.code == 'attendance_last_x' %}selected{% endif %}>{{ rule }}</option>{% endfor %}
+                </select>
+                <select id="absScoreRuleSelect" class="d-none">
+                  {% for rule in score_rules %}<option value="{{ rule.id }}" data-code="{{ rule.code }}" data-name="{{ rule.name }}" data-points="{{ rule.signed_points }}" {% if rule.code == 'attendance_absent' %}selected{% endif %}>{{ rule }}</option>{% endfor %}
                 </select>
               </div>
-              {% endif %}
-              <div class="d-flex gap-1">
-                <button type="button" id="btnSaveLastXScore" class="btn btn-sm btn-primary fw-bold flex-grow-1" onclick="saveLastXScore()">บันทึกคะแนน</button>
+            </div>
+
+            <!-- 2. กลุ่ม dropdown: กำหนดคะแนน -->
+            <div class="consider-dd-group consider-dd-emerald">
+              <button type="button" class="consider-dd-btn is-collapsed" id="btnToggleConsiderScoreDd" onclick="toggleConsiderDropdown('considerScoreDdBody', 'btnToggleConsiderScoreDd')">
+                <span><i class="bi bi-plus-circle me-1"></i>กำหนดคะแนน</span>
+                <i class="bi bi-chevron-down consider-dd-chevron"></i>
+              </button>
+              <div id="considerScoreDdBody" class="consider-dd-body d-none">
+                <!-- Radio button เลือกโหมดเป้าหมาย -->
+                <div class="d-flex flex-wrap gap-2 mb-1" style="font-size:0.73rem;">
+                  <label class="form-check m-0 d-flex align-items-center gap-1" style="cursor:pointer;">
+                    <input type="radio" class="form-check-input m-0" name="considerTargetMode" id="modeRadioNumbers" value="numbers" checked onchange="onConsiderModeChanged()">
+                    <span class="fw-semibold">ใส่เลขที่ / เลขประจำตัว</span>
+                  </label>
+                  {% if room_group_activities %}
+                  <label class="form-check m-0 d-flex align-items-center gap-1" style="cursor:pointer;">
+                    <input type="radio" class="form-check-input m-0" name="considerTargetMode" id="modeRadioGroups" value="groups" onchange="onConsiderModeChanged()">
+                    <span class="fw-semibold">เลือกกลุ่ม</span>
+                  </label>
+                  {% endif %}
+                </div>
+
+                <div id="considerNumbersWrap" class="d-none mb-1">
+                  <div class="d-flex align-items-center gap-1">
+                    <input type="text" id="considerNumbersInput" class="form-control form-control-sm py-0 px-1" style="font-size:0.72rem;" placeholder="เช่น 1, 5, 10-12 หรือ 51402" oninput="onConsiderNumbersInput()" onchange="onConsiderPrefChanged(false)">
+                    <button type="button" id="btnToggleNumberPicker" class="btn btn-outline-secondary btn-sm py-0 px-1 text-nowrap" style="font-size:0.68rem;" onclick="toggleConsiderNumberPicker()">เลือก</button>
+                  </div>
+                  <div id="considerNumberPickerBox" class="d-none flex-wrap gap-1 border rounded bg-white p-1 mt-1" style="max-height:84px; overflow-y:auto;"></div>
+                </div>
+
+                {% if room_group_activities %}
+                <div id="considerGroupsWrap" class="d-none mb-1">
+                  <div id="considerGroupChipsBox" class="d-flex flex-wrap gap-1"></div>
+                </div>
+                {% endif %}
+
+                <select id="lastXScoreRule" class="form-select form-select-sm mb-1" onchange="onLastXRuleChange()">
+                  <option value="">-- กำหนดคะแนนเอง --</option>
+                  {% for rule in score_rules %}
+                  <option value="{{ rule.id }}" data-points="{{ rule.signed_points }}">{{ rule }}</option>
+                  {% endfor %}
+                </select>
+                <div class="d-flex gap-1 mb-1">
+                  <input type="number" step="0.5" id="lastXCustomPoints" class="form-control form-control-sm fw-bold text-center" style="width:66px;" value="-1" title="คะแนน (+ หรือ -)" onchange="onConsiderPrefChanged(false)">
+                  <input type="text" id="lastXCustomReason" class="form-control form-control-sm" placeholder="ระบุเหตุผล" onchange="onConsiderPrefChanged(false)">
+                </div>
+                {% if room_group_activities %}
+                <div class="border rounded bg-warning-subtle px-2 py-1 mb-1">
+                  <label class="form-check form-check-inline d-flex align-items-center gap-1 m-0" style="font-size:0.73rem; cursor:pointer;">
+                    <input type="checkbox" class="form-check-input m-0" id="lastXApplyGroupChk" checked onchange="onConsiderPrefChanged(false)">
+                    <span class="fw-bold text-dark">พิจารณาเป็นกลุ่ม</span>
+                  </label>
+                  <select id="lastXGroupActivitySelect" class="form-select form-select-sm mt-1" style="font-size:0.72rem;" onchange="onConsiderPrefChanged(false)">
+                    {% for ga in room_group_activities %}
+                    <option value="{{ ga.id }}">กลุ่มจาก: {{ ga.title }}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+                {% endif %}
+                <button type="button" id="btnSaveLastXScore" class="btn btn-sm btn-success fw-bold w-100 py-0" style="font-size:0.74rem;" onclick="createCustomScoreGroup()">สร้างกลุ่มคะแนน</button>
               </div>
+            </div>
+
+            <div class="px-2 py-1 bg-light-subtle border-bottom small fw-bold text-dark d-flex justify-content-between align-items-center flex-shrink-0" style="font-size:0.71rem;">
+              <span>รายการกลุ่มคะแนน</span>
+              <span class="text-muted" id="considerPreviewSummary"></span>
+            </div>
+            <div class="live-side-scroll" id="considerBatchPreviewBox"></div>
+            <div class="p-2 border-top bg-light flex-shrink-0">
+              <form method="post" id="summarizeSessionForm" class="m-0" onsubmit="return prepareSummarizeSessionSubmit();">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="summarize_session">
+                <input type="hidden" name="classroom_id" value="{{ edit_classroom.id }}">
+                <input type="hidden" name="session_id" id="summarizeFormSessionId" value="{{ current_session.id|default:'' }}">
+                <input type="hidden" name="check_date" value="{{ check_date_str }}">
+                <input type="hidden" name="pending_score_groups_json" id="pendingScoreGroupsJson" value="[]">
+                <button type="submit" id="btnSummarizeSession"
+                        class="btn btn-sm {% if current_session and current_session.is_summarized %}btn-secondary{% else %}btn-warning{% endif %} w-100 fw-bold">
+                  <i class="bi bi-check2-circle me-1"></i>{% if current_session and current_session.is_summarized %}บันทึกคาบสอนแล้ว ✓{% else %}บันทึกคาบสอน{% endif %}
+                </button>
+              </form>
+            </div>
+          </div>
+
+          <!-- แท็บย่อย 2: สถานะนักเรียน (รวม ลงทะเบียน + คน Login + ขาดเรียน + filter + ตรวจสอบทั้งหมด) -->
+          <div id="sidePaneStudents" class="live-side-pane {% if active_side_tab != 'students' %}d-none{% endif %}">
+            <div class="p-2 border-bottom bg-light-subtle d-flex align-items-center justify-content-between gap-1 flex-shrink-0">
+              <select id="studentStatusFilter" class="form-select form-select-sm fw-semibold py-0 px-2" style="width:auto; font-size:0.72rem; height:26px;" onchange="onStudentStatusFilterChanged()">
+                <option value="all">ทั้งหมด</option>
+                <option value="registered">ลงทะเบียน</option>
+                <option value="online">Login</option>
+                <option value="absent">ขาดเรียน</option>
+              </select>
+              <button type="button" id="btnToggleCheckAllRegistered" class="btn btn-sm btn-outline-success py-0 px-2 fw-bold text-nowrap" style="font-size:0.70rem; height:26px;" onclick="toggleCheckAllRegistered()">
+                ตรวจสอบทั้งหมด
+              </button>
+            </div>
+            <div class="live-side-scroll" id="studentStatusList"></div>
+            <div class="p-2 border-top bg-light flex-shrink-0">
+              <button type="button" id="btnSummarizeSessionStudents"
+                      class="btn btn-sm {% if current_session and current_session.is_summarized %}btn-secondary{% else %}btn-warning{% endif %} w-100 fw-bold"
+                      onclick="submitSummarizeSessionForm()">
+                <i class="bi bi-check2-circle me-1"></i>{% if current_session and current_session.is_summarized %}บันทึกคาบสอนแล้ว ✓{% else %}บันทึกคาบสอน{% endif %}
+              </button>
+            </div>
+          </div>
+
+          <!-- แท็บย่อย 4: ประวัติการเช็คชื่อ -->
+          <div id="sidePaneHistory" class="live-side-pane {% if active_side_tab != 'history' %}d-none{% endif %}">
+            <div class="p-2 border-bottom bg-light-subtle d-flex align-items-center justify-content-between gap-1 flex-shrink-0">
+              <div class="d-flex align-items-center gap-2">
+                <select id="historyRoomFilterSelect" class="form-select form-select-sm fw-semibold py-0 px-2" style="width:auto; font-size:0.72rem; height:24px;" onchange="filterAttendanceHistoryRows()">
+                  <option value="all">ทุกห้องเรียน</option>
+                  {% for c in classrooms %}
+                  <option value="{{ c.id }}">{{ c.name }}</option>
+                  {% endfor %}
+                </select>
+                <label class="form-check m-0 d-flex align-items-center gap-1" style="cursor:pointer; font-size:0.72rem;">
+                  <input type="checkbox" class="form-check-input m-0" id="historyShowPastChk" onchange="filterAttendanceHistoryRows()">
+                  <span class="fw-semibold">ย้อนหลัง</span>
+                </label>
+              </div>
+              <span class="text-muted text-nowrap" style="font-size:0.65rem;" title="[ลงทะเบียน] [ขาด] [ทั้งหมด]">[มา] [ขาด] [รวม]</span>
+            </div>
+            <div class="live-side-scroll" id="attendanceHistoryList">
+              {% for h in history_rows %}
+              <div class="history-session-row p-2 border-bottom {% if current_session and h.id == current_session.id %}bg-primary-subtle{% endif %}" data-classroom-id="{{ h.classroom_id }}" data-date-iso="{{ h.check_date_iso }}" data-date-be="{{ h.date_be }}">
+                <div class="fw-bold text-dark" style="font-size:0.73rem; line-height:1.35;">{{ h.date_be }} {{ h.time_hms }}น. {{ h.classroom_name }} <span class="text-success" id="histReg_{{ h.id }}">[{{ h.registered_count }}]</span> <span class="text-danger" id="histAbs_{{ h.id }}">[{{ h.absent_count }}]</span> <span class="text-dark" id="histTot_{{ h.id }}">[{{ h.total_count }}]</span></div>
+                <div class="text-muted text-truncate mb-1" style="font-size:0.68rem;" title="{{ h.title }}">{{ h.title }}</div>
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-1">
+                  <div class="d-flex flex-wrap align-items-center gap-1">
+                    {% if h.is_open %}
+                      <span class="badge bg-success" style="font-size:0.64rem;">เปิดอยู่</span>
+                    {% else %}
+                      <span class="badge bg-light text-secondary border" style="font-size:0.64rem;">ปิดแล้ว</span>
+                    {% endif %}
+                    {% if h.has_saved_scores %}
+                      <span class="badge bg-success-subtle text-success border border-success-subtle" style="font-size:0.62rem;">บันทึกคะแนนแล้ว</span>
+                    {% else %}
+                      <span class="badge bg-warning-subtle text-dark border border-warning-subtle" style="font-size:0.62rem;">ยังไม่บันทึกคะแนน</span>
+                    {% endif %}
+                  </div>
+                  <div class="d-flex align-items-center gap-1">
+                    <!-- เปิด-ปิด (toggle switch) -->
+                    <form method="post" class="m-0 d-inline-flex align-items-center">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="toggle_session">
+                      <input type="hidden" name="session_id" value="{{ h.id }}">
+                      <input type="hidden" name="check_date" value="{{ h.check_date_iso }}">
+                      <input type="hidden" name="side_tab" value="history">
+                      <div class="form-check form-switch m-0 d-flex align-items-center" title="{% if h.is_open %}ปิดรอบเช็คชื่อ{% else %}เปิดรอบเช็คชื่อ{% endif %}">
+                        <input class="form-check-input m-0" type="checkbox" role="switch" style="cursor:pointer;" {% if h.is_open %}checked{% endif %} onchange="this.form.submit()">
+                      </div>
+                    </form>
+                    <!-- แก้ไขหัวข้อคาบเรียน (ปากกา) -->
+                    <button type="button" class="btn btn-sm btn-outline-primary py-0 px-1" style="font-size:0.70rem;"
+                            title="แก้ไขหัวข้อคาบเรียน"
+                            onclick="openEditSessionTitleModal({{ h.id }}, '{{ h.title|escapejs }}')">
+                      <i class="bi bi-pencil-fill"></i>
+                    </button>
+                    <!-- บันทึก (แผ่น diskette) -->
+                    <form method="post" class="m-0 d-inline"
+                          onsubmit="return confirm('ยืนยันบันทึกคะแนนคาบเรียน {{ h.classroom_name|escapejs }} ({{ h.date_be }})?');">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="summarize_session">
+                      <input type="hidden" name="classroom_id" value="{{ h.classroom_id }}">
+                      <input type="hidden" name="session_id" value="{{ h.id }}">
+                      <input type="hidden" name="check_date" value="{{ h.check_date_iso }}">
+                      <button type="submit" class="btn btn-sm btn-outline-success py-0 px-1" style="font-size:0.70rem;" title="บันทึกคะแนนคาบเรียนนี้">
+                        <i class="bi bi-floppy-fill"></i>
+                      </button>
+                    </form>
+                    <!-- ลบ (ถังขยะ) -->
+                    <form method="post" class="m-0 d-inline"
+                          onsubmit="return confirm('ยืนยันลบประวัติการเช็คชื่อ {{ h.date_be }} {{ h.time_hms }}น. {{ h.classroom_name|escapejs }} ?\nคะแนนเช็คชื่อ หนังสือ/สมุด และคะแนนในรอบนี้ทั้งหมดจะถูกลบออกด้วย');">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="delete_session">
+                      <input type="hidden" name="session_id" value="{{ h.id }}">
+                      <input type="hidden" name="classroom_id" value="{{ edit_classroom.id }}">
+                      <input type="hidden" name="check_date" value="{{ check_date_str }}">
+                      <input type="hidden" name="side_tab" value="history">
+                      <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-1" style="font-size:0.70rem;" title="ลบประวัติ">
+                        <i class="bi bi-trash-fill"></i>
+                      </button>
+                    </form>
+                  </div>
+                </div>
+              </div>
+              {% empty %}
+              <div class="text-center text-muted py-4 small">ยังไม่มีประวัติการเช็คชื่อ</div>
+              {% endfor %}
+            </div>
+            <div class="p-2 border-top bg-light flex-shrink-0">
+              <form method="post" class="m-0" onsubmit="return confirm('ยืนยันบันทึกประวัติทั้งหมด? ระบบจะบันทึกและคำนวณคะแนนตามคาบเรียนที่ยังไม่ถูกบันทึกทั้งหมด');">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="summarize_all_sessions">
+                <input type="hidden" name="classroom_id" value="{{ edit_classroom.id }}">
+                <input type="hidden" name="check_date" value="{{ check_date_str }}">
+                <button type="submit" id="btnSummarizeAllSessions"
+                        class="btn btn-sm {% if all_history_summarized %}btn-secondary{% else %}btn-danger{% endif %} w-100 fw-bold">
+                  <i class="bi bi-floppy-fill me-1"></i>{% if all_history_summarized %}บันทึกทั้งหมดแล้ว ✓{% else %}บันทึกทั้งหมด{% endif %}
+                </button>
+              </form>
             </div>
           </div>
         </div>
@@ -1101,7 +1412,7 @@
           {% endif %}
 
           <select id="fillColSelect" class="form-select form-select-sm fw-bold ms-1" style="width:auto;" onchange="onFillColSelectChange()" title="เลือกเฉพาะแถวตั้ง หรือทั้งหมด">
-            <option value="all">ทั้งหมด (C1–C{{ cols_range|length }})</option>
+            <option value="all">ทุกคอลัมน์</option>
             {% for c in cols_range %}
             <option value="{{ c }}">C{{ c }}</option>
             {% endfor %}
@@ -1178,7 +1489,7 @@
         <div class="seat-grid-area" id="designGridArea">
           <div class="design-grid-inner">
             {% if board_position == 'top' %}
-            <div class="blackboard-bar w-100">กระดานดำ / หน้าชั้นเรียน (ด้านบน)</div>
+            <div class="blackboard-bar w-100">กระดานดำ / หน้าชั้นเรียน</div>
             {% endif %}
 
             <div id="designGridMatrix" style="--rows:{{ rows_range|length }};--cols:{{ cols_range|length }};">
@@ -1224,7 +1535,7 @@
             </div>
 
             {% if board_position != 'top' %}
-            <div class="blackboard-bar w-100">กระดานดำ / หน้าชั้นเรียน (ด้านล่าง)</div>
+            <div class="blackboard-bar w-100">กระดานดำ / หน้าชั้นเรียน</div>
             {% endif %}
           </div>
         </div>
@@ -1301,7 +1612,7 @@
 
         <div class="d-flex flex-wrap align-items-center gap-1">
           <button type="button" class="btn btn-sm btn-outline-secondary fw-semibold" onclick="document.getElementById('quickToggleLabBoardForm').submit()">
-            สลับกระดาน {% if lab_board_position == 'top' %}(บน){% else %}(ล่าง){% endif %}
+            สลับกระดาน
           </button>
           <button type="button" class="btn btn-sm btn-outline-warning text-dark fw-semibold" onclick="clearAllLabMachineLabels()">ล้างเลขเครื่อง</button>
           {% if lab_rooms|length > 1 %}
@@ -1317,7 +1628,7 @@
         <div class="d-flex flex-wrap align-items-center gap-1">
           <span class="small fw-bold text-dark">ใส่เลขเครื่อง:</span>
           <select id="labFillColSelect" class="form-select form-select-sm fw-bold" style="width:auto;" onchange="onLabFillColSelectChange()">
-            <option value="all">ทั้งหมด (C1–C{{ lab_cols_range|length }})</option>
+            <option value="all">ทุกคอลัมน์</option>
             {% for c in lab_cols_range %}
             <option value="{{ c }}">C{{ c }}</option>
             {% endfor %}
@@ -1369,7 +1680,7 @@
         <div class="seat-grid-area" id="labGridArea">
           <div class="design-grid-inner">
             {% if lab_board_position == 'top' %}
-            <div class="blackboard-bar w-100">กระดานดำ / หน้าชั้นเรียน {{ edit_lab_room.name }} (ด้านบน)</div>
+            <div class="blackboard-bar w-100">กระดานดำ / หน้าชั้นเรียน {{ edit_lab_room.name }}</div>
             {% endif %}
 
             <div id="labGridMatrix" style="--rows:{{ lab_rows_range|length }};--cols:{{ lab_cols_range|length }};">
@@ -1417,7 +1728,7 @@
             </div>
 
             {% if lab_board_position != 'top' %}
-            <div class="blackboard-bar w-100">กระดานดำ / หน้าชั้นเรียน {{ edit_lab_room.name }} (ด้านล่าง)</div>
+            <div class="blackboard-bar w-100">กระดานดำ / หน้าชั้นเรียน {{ edit_lab_room.name }}</div>
             {% endif %}
           </div>
         </div>
@@ -1442,167 +1753,6 @@
     {% endif %}
   </div>
 
-  <!-- ======================================================================= -->
-  <!-- แท็บ 4: รายชื่อนักเรียนที่ Login เข้ามาขณะนี้ -->
-  <!-- ======================================================================= -->
-  <div id="panelOnlineMode" class="seating-panel {% if active_tab != 'online' %}d-none{% endif %}">
-    <div class="seating-panel-card">
-      <div class="seating-subbar">
-        <span class="small fw-bold text-dark"><i class="bi bi-person-check-fill text-success me-1"></i>รายชื่อนักเรียนห้อง {{ edit_classroom.name }} ที่ Login เข้าสู่ระบบขณะนี้</span>
-        <span class="small text-success fw-bold"><span class="online-dot me-1"></span>อัปเดตสด</span>
-      </div>
-      <div class="online-table-scroll">
-        <table class="table table-sm table-hover align-middle mb-0">
-          <thead class="table-light sticky-top">
-            <tr>
-              <th>เลขที่</th>
-              <th>นักเรียน</th>
-              <th>ตำแหน่งโต๊ะ</th>
-              <th>IP / เวลา Login</th>
-              <th>เช็คหนังสือ/สมุด (+คะแนน)</th>
-              <th class="text-end">คะแนนรวม</th>
-            </tr>
-          </thead>
-          <tbody id="onlineStudentsTableBody">
-            {% for ost in seating_snapshot.online_students %}
-            <tr>
-              <td class="fw-bold">{{ ost.class_number }}</td>
-              <td><b class="small">{{ ost.student_id }} {{ ost.name }}</b></td>
-              <td class="small">{% if ost.seat_row %}แถว {{ ost.seat_row }}, C{{ ost.seat_col }}{% else %}<span class="text-muted">ยังไม่ได้ระบุ/เช็ค</span>{% endif %}</td>
-              <td class="small text-muted">{{ ost.online_info.ip }} · {{ ost.online_info.login_at }}</td>
-              <td>
-                <button type="button" class="btn btn-sm {% if ost.has_book and ost.has_notebook %}btn-success{% elif ost.has_book or ost.has_notebook %}btn-warning{% else %}btn-outline-secondary{% endif %} fw-bold px-3"
-                        onclick="quickSeatCheck({{ ost.seat_row }}, {{ ost.seat_col }}, {{ ost.id }}, 'toggle_both')">ตรวจสอบ{% if ost.has_book and ost.has_notebook %} ✓{% endif %}</button>
-              </td>
-              <td class="text-end fw-bold text-success">{{ ost.total_score|floatformat:1 }}</td>
-            </tr>
-            {% empty %}
-            <tr><td colspan="6" class="text-center text-muted py-4 small">ยังไม่มีนักเรียนห้องนี้ Login เข้ามาในขณะนี้</td></tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </div>
-
-  <!-- ======================================================================= -->
-  <!-- แท็บ 5: ขาดเรียน / ไม่ลงทะเบียน -->
-  <!-- ======================================================================= -->
-  <div id="panelAbsentMode" class="seating-panel {% if active_tab != 'absent' %}d-none{% endif %}">
-    <div class="seating-panel-card">
-      <div class="seating-subbar">
-        <span class="small fw-bold text-dark"><i class="bi bi-person-x-fill text-danger me-1"></i>รายชื่อนักเรียนห้อง {{ edit_classroom.name }} ที่ขาดเรียน / ไม่ลงทะเบียน</span>
-        <span class="small text-success fw-bold"><span class="online-dot me-1"></span>อัปเดตสด</span>
-      </div>
-      <div class="online-table-scroll">
-        <table class="table table-sm table-hover align-middle mb-0">
-          <thead class="table-light sticky-top">
-            <tr>
-              <th>เลขที่</th>
-              <th>รหัสนักเรียน - ชื่อ-นามสกุล</th>
-              <th>ตำแหน่งโต๊ะ</th>
-              <th class="text-end">คะแนนรวม</th>
-              <th class="text-end pe-3">จัดการ</th>
-            </tr>
-          </thead>
-          <tbody id="liveAbsentList">
-            {% for ast in seating_snapshot.absent_students %}
-            <tr>
-              <td class="fw-bold">{{ ast.class_number }}</td>
-              <td><b class="small">{{ ast.student_id }} {{ ast.name }}</b></td>
-              <td class="small">{% if ast.seat_row and ast.seat_col %}แถว {{ ast.seat_row }}, C{{ ast.seat_col }}{% else %}<span class="text-muted">ยังไม่ได้ระบุ</span>{% endif %}</td>
-              <td class="text-end fw-bold text-secondary">{{ ast.total_score|floatformat:1 }}</td>
-              <td class="text-end pe-3">
-                <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 fw-bold"
-                        onclick="{% if ast.seat_row and ast.seat_col %}openSeatModal('{{ ast.seat_row }}_{{ ast.seat_col }}', {{ ast.seat_row }}, {{ ast.seat_col }}){% else %}showSeatToast('{{ ast.name|escapejs }} ยังไม่ได้ระบุตำแหน่งที่นั่ง', true){% endif %}">
-                  แก้ไข / ตรวจสอบ
-                </button>
-              </td>
-            </tr>
-            {% empty %}
-            <tr><td colspan="5" class="text-center text-success fw-semibold py-4 small">ลงทะเบียนครบทุกคนแล้ว ✓</td></tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </div>
-
-  <!-- ======================================================================= -->
-  <!-- แท็บ 6: ประวัติการเช็คชื่อ -->
-  <!-- ======================================================================= -->
-  <div id="panelHistoryMode" class="seating-panel {% if active_tab != 'history' %}d-none{% endif %}">
-    <div class="seating-panel-card">
-      <div class="seating-subbar">
-        <div class="d-flex flex-wrap align-items-center gap-2">
-          <span class="small fw-bold text-dark"><i class="bi bi-clock-history text-primary me-1"></i>ประวัติการเช็คชื่อ (คลิกเพื่อเปิดดู / แก้ไข / เปิดใหม่)</span>
-          <select id="historyRoomFilterSelect" class="form-select form-select-sm fw-semibold" style="width:auto;" onchange="filterAttendanceHistoryRows()">
-            <option value="all">ทุกห้องเรียน</option>
-            {% for c in classrooms %}
-            <option value="{{ c.id }}">{{ c.name }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <span class="small text-muted">เช็คห้องเดียวกันในวันเดียวกันหากห่างกันไม่เกิน 40 นาที ระบบจะเปิดประวัติเดิมขึ้นมาแก้ไข</span>
-      </div>
-      <div class="online-table-scroll">
-        <table class="table table-sm table-hover align-middle mb-0" id="attendanceHistoryTable">
-          <thead class="table-light sticky-top">
-            <tr>
-              <th class="ps-3">วันที่</th>
-              <th>เวลา</th>
-              <th>ชั้น/ห้อง</th>
-              <th class="text-center">จำนวนคนลงทะเบียน</th>
-              <th class="text-center">จำนวนคนขาด</th>
-              <th class="text-center">จำนวนคนทั้งหมด</th>
-              <th>สถานะ</th>
-              <th class="text-end pe-3">จัดการ</th>
-            </tr>
-          </thead>
-          <tbody id="attendanceHistoryTableBody">
-            {% for h in history_rows %}
-            <tr class="history-session-row {% if current_session and h.id == current_session.id %}table-primary{% endif %}" data-classroom-id="{{ h.classroom_id }}">
-              <td class="ps-3 fw-semibold">{{ h.date_be }}</td>
-              <td class="font-monospace small">{{ h.time_hms }}</td>
-              <td class="fw-bold">{{ h.classroom_name }}</td>
-              <td class="text-center fw-bold text-success">[{{ h.registered_count }}]</td>
-              <td class="text-center fw-bold text-danger">[{{ h.absent_count }}]</td>
-              <td class="text-center fw-bold text-dark">[{{ h.total_count }}]</td>
-              <td>
-                {% if h.is_open %}
-                  <span class="badge bg-success">เปิดเช็คชื่ออยู่</span>
-                {% elif h.is_summarized %}
-                  <span class="badge bg-primary-subtle text-primary border">สรุปแล้ว</span>
-                {% else %}
-                  <span class="badge bg-secondary">ปิดแล้ว</span>
-                {% endif %}
-              </td>
-              <td class="text-end pe-3 text-nowrap">
-                <a href="?session_id={{ h.id }}&check_date={{ h.check_date_iso }}" class="btn btn-sm btn-outline-primary fw-bold py-0 px-2">
-                  <i class="bi bi-pencil-square me-1"></i>เปิดแก้ไข
-                </a>
-                <form method="post" class="d-inline m-0">
-                  {% csrf_token %}
-                  <input type="hidden" name="action" value="toggle_session">
-                  <input type="hidden" name="session_id" value="{{ h.id }}">
-                  <input type="hidden" name="check_date" value="{{ h.check_date_iso }}">
-                  <input type="hidden" name="tab" value="live">
-                  <button type="submit" class="btn btn-sm {% if h.is_open %}btn-outline-danger{% else %}btn-success{% endif %} fw-bold py-0 px-2">
-                    {% if h.is_open %}ปิด{% else %}เปิดใหม่{% endif %}
-                  </button>
-                </form>
-              </td>
-            </tr>
-            {% empty %}
-            <tr>
-              <td colspan="8" class="text-center text-muted py-4 small">ยังไม่มีประวัติการเช็คชื่อ</td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </div>
 </div>
 
 <!-- Standalone Hidden Forms (never nested inside #designBulkForm or #labDesignForm) -->
@@ -1739,23 +1889,21 @@
 </div>
 
 <!-- ======================================================================= -->
-<!-- Offcanvas Drawer: เปิดรอบเช็คชื่อ & รอบเช็คชื่อทั้งหมด -->
+<!-- Offcanvas Drawer: เปิดรอบเช็คชื่อ -->
 <!-- ======================================================================= -->
-<div class="offcanvas offcanvas-end attendance-checkin-box" tabindex="-1" id="seatingSettingsOffcanvas" style="width:380px;">
+<div class="offcanvas offcanvas-end attendance-checkin-box" tabindex="-1" id="seatingSettingsOffcanvas" style="width:360px;">
   <div class="offcanvas-header attendance-checkin-header py-2">
-    <h6 class="offcanvas-title fw-bold"><i class="bi bi-qr-code-scan me-2"></i>เปิดรอบเช็คชื่อ &amp; จัดการคาบ</h6>
+    <h6 class="offcanvas-title fw-bold"><i class="bi bi-qr-code-scan me-2"></i>เปิดรอบเช็คชื่อ</h6>
     <button type="button" class="btn-close" data-bs-dismiss="offcanvas"></button>
   </div>
   <div class="offcanvas-body p-3">
-    <!-- 1. เปิดรอบเช็คชื่อใหม่ -->
-    <div class="card mb-3 attendance-checkin-box">
-      <div class="card-header attendance-checkin-header py-2 small fw-bold"><i class="bi bi-plus-circle-fill text-success me-1"></i>เปิดรอบเช็คชื่อใหม่</div>
-      <div class="card-body p-2">
+    <div class="card attendance-checkin-box">
+      <div class="card-body p-3">
         <form method="post">
           {% csrf_token %}
           <input type="hidden" name="action" value="create_session">
           <div class="mb-2">
-            <label class="form-label small fw-bold mb-0">ห้องเรียน</label>
+            <label class="form-label small fw-bold mb-1">ห้องเรียน</label>
             <select name="classroom_id" class="form-select form-select-sm">
               {% for c in classrooms %}
               <option value="{{ c.id }}" {% if edit_classroom and edit_classroom.id == c.id %}selected{% endif %}>{{ c.name }}</option>
@@ -1763,55 +1911,70 @@
             </select>
           </div>
           <div class="mb-2">
-            <label class="form-label small fw-bold mb-0">หัวข้อคาบเรียน</label>
+            <label class="form-label small fw-bold mb-1">หัวข้อคาบเรียน</label>
             <input type="text" name="title" class="form-control form-control-sm" value="คาบเรียนวิทยาการคำนวณ" required>
           </div>
-          <div class="row g-2 mb-2">
-            <div class="col-6">
-              <label class="form-label small fw-bold mb-0">โค้ดเช็คชื่อ</label>
-              <input type="text" name="check_in_code" class="form-control form-control-sm fw-bold" placeholder="เช่น DS2569">
+          <div class="mb-3">
+            <div class="d-flex justify-content-between align-items-center mb-1">
+              <label class="form-check m-0 d-flex align-items-center gap-1" style="cursor:pointer;">
+                <input type="checkbox" class="form-check-input m-0" id="chkUseIpRestriction" checked
+                       onchange="const inp=document.getElementById('sessionAllowedIpInput'); const hid=document.getElementById('hidUseIpRestriction'); if(hid) hid.value=this.checked?'1':'0'; if(inp){ inp.disabled=!this.checked; if(this.checked && !inp.value) inp.value='{{ client_ip_prefix|escapejs }}'; }">
+                <span class="form-label small fw-bold mb-0">จำกัด IP ห้องเรียน</span>
+              </label>
+              <span class="text-muted" style="font-size:0.68rem;">อัตโนมัติ: {{ client_ip_prefix }}</span>
             </div>
-            <div class="col-6">
-              <label class="form-label small fw-bold mb-0">คะแนน</label>
-              <input type="number" step="0.5" name="attendance_points" class="form-control form-control-sm" value="1.0">
-            </div>
+            <input type="hidden" name="use_ip_restriction" id="hidUseIpRestriction" value="1">
+            <input type="text" name="allowed_ip_prefix" id="sessionAllowedIpInput" class="form-control form-control-sm"
+                   value="{{ client_ip_prefix }}" placeholder="เช่น 192.168.1.">
           </div>
-          <div class="mb-2">
-            <label class="form-label small fw-bold mb-0">จำกัด IP ห้องเรียน</label>
-            <input type="text" name="allowed_ip_prefix" class="form-control form-control-sm" placeholder="เว้นว่าง=ทุก IP">
-          </div>
-          <button type="submit" class="btn btn-success btn-sm w-100 fw-bold">เปิดรอบเช็คชื่อ (25 นาทีอัตโนมัติ)</button>
+          <button type="submit" class="btn btn-success btn-sm w-100 fw-bold">เปิดรอบเช็คชื่อ</button>
         </form>
+        <hr class="my-3">
+        <!-- เลือกแผนผังห้องที่ใช้เรียน & จับคู่ห้อง -->
+        <form method="post" class="mb-2">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="assign_classroom_lab_room">
+          <input type="hidden" name="classroom_id" value="{{ edit_classroom.id }}">
+          {% if current_session %}<input type="hidden" name="session_id" value="{{ current_session.id }}">{% endif %}
+          <input type="hidden" name="check_date" value="{{ check_date_str }}">
+          <input type="hidden" name="tab" class="sync-active-tab" value="{{ active_tab }}">
+          <label class="form-label small fw-bold mb-1">ใช้แผนผัง</label>
+          <select name="lab_room_id" id="topbarLabRoomSelect" class="form-select form-select-sm fw-bold border-success text-success-emphasis" onchange="this.form.submit()">
+            {% for lab in lab_rooms %}
+            <option value="{{ lab.id }}" {% if edit_classroom.lab_room_id == lab.id %}selected{% endif %}>{{ lab.name }}</option>
+            {% endfor %}
+          </select>
+        </form>
+        <button type="button" class="btn btn-sm btn-outline-success fw-bold w-100" data-bs-toggle="modal" data-bs-target="#mapClassroomsLabModal">
+          <i class="bi bi-diagram-3 me-1"></i>จับคู่ห้อง
+        </button>
       </div>
     </div>
+  </div>
+</div>
 
-    <!-- 2. ประวัติการเช็คชื่อ (เปิดใหม่ / แก้ไข) -->
-    <div class="card">
-      <div class="card-header py-2 small fw-bold"><i class="bi bi-clock-history text-primary me-1"></i>ประวัติการเช็คชื่อ (เปิดใหม่ / แก้ไข)</div>
-      <div class="card-body p-0" style="max-height:340px;overflow-y:auto;">
-        <ul class="list-group list-group-flush">
-          {% for h in history_rows %}
-          <li class="list-group-item d-flex justify-content-between align-items-center py-2 {% if current_session and h.id == current_session.id %}bg-primary-subtle{% endif %}">
-            <a href="?session_id={{ h.id }}&check_date={{ h.check_date_iso }}" class="text-decoration-none text-dark flex-grow-1">
-              <div class="fw-bold small">{{ h.date_be }} {{ h.time_hms }} {{ h.classroom_name }}</div>
-              <div class="text-muted" style="font-size:0.72rem;">[{{ h.registered_count }}] [{{ h.absent_count }}] [{{ h.total_count }}] · โค้ด: <b>{{ h.check_in_code }}</b></div>
-            </a>
-            <form method="post" class="m-0">
-              {% csrf_token %}
-              <input type="hidden" name="action" value="toggle_session">
-              <input type="hidden" name="session_id" value="{{ h.id }}">
-              <input type="hidden" name="check_date" value="{{ h.check_date_iso }}">
-              <input type="hidden" name="tab" value="live">
-              <button type="submit" class="btn btn-sm {% if h.is_open %}btn-success{% else %}btn-outline-secondary{% endif %} py-0 px-2" style="font-size:0.72rem;" title="{% if h.is_open %}คลิกเพื่อปิดรอบเช็คชื่อ{% else %}คลิกเพื่อเปิดรอบเช็คชื่อใหม่{% endif %}">
-                {% if h.is_open %}เปิดอยู่{% else %}เปิดใหม่{% endif %}
-              </button>
-            </form>
-          </li>
-          {% empty %}
-          <li class="list-group-item text-center text-muted py-3 small">ยังไม่มีประวัติการเช็คชื่อ</li>
-          {% endfor %}
-        </ul>
-      </div>
+<!-- Modal แก้ไขหัวข้อคาบเรียน -->
+<div class="modal fade" id="editSessionTitleModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="rename_session">
+        <input type="hidden" name="session_id" id="editSessionTitleId">
+        <input type="hidden" name="check_date" value="{{ check_date_str }}">
+        <div class="modal-header bg-primary text-white py-2">
+          <h6 class="modal-title fw-bold"><i class="bi bi-pencil-fill me-2"></i>แก้ไขหัวข้อคาบเรียน</h6>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <label class="form-label small fw-bold">หัวข้อคาบเรียน</label>
+          <input type="text" name="title" id="editSessionTitleInput" class="form-control" required maxlength="150">
+        </div>
+        <div class="modal-footer py-2">
+          <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">ยกเลิก</button>
+          <button type="submit" class="btn btn-primary btn-sm fw-bold">บันทึกหัวข้อ</button>
+        </div>
+      </form>
     </div>
   </div>
 </div>
@@ -1850,7 +2013,7 @@
                 <select name="copy_numbers_mode" class="form-select form-select-sm">
                   <option value="auto_vertical" selected>จัดเรียงเลขที่ใหม่อัตโนมัติตามจำนวนนักเรียน {{ edit_classroom.name }}</option>
                   <option value="keep">คัดลอกตำแหน่งเลขที่เหมือนห้องต้นทางทุกช่อง</option>
-                  <option value="clear">คัดลอกเฉพาะโครงสร้าง (ล้างเลขที่ว่างไว้)</option>
+                  <option value="clear">คัดลอกเฉพาะโครงสร้าง</option>
                 </select>
               </div>
               <button type="submit" class="btn btn-sm btn-primary w-100 fw-bold">
@@ -2002,8 +2165,30 @@ const LAB_COLS_RANGE = [{% for c in lab_cols_range %}{{ c }}{% if not forloop.la
 const LAB_NAMES = { {% for lab in lab_rooms %}'{{ lab.id }}': '{{ lab.name|escapejs }}'{% if not forloop.last %}, {% endif %}{% endfor %} };
 
 let latestSnapshot = {{ seating_snapshot_json|safe }};
+const TEACHER_ATT_PREFS = {{ teacher_att_prefs_json|default:'{}'|safe }};
+const ATT_CONSIDER_RULES = {{ att_consider_rules_json|default:'{}'|safe }};
+const ROOM_GROUPS_BY_ACTIVITY = {{ room_groups_by_activity_json|default:'{}'|safe }};
+const excludedLastXIds = new Set();
+const pulledLastXIds = [];
+const selectedConsiderGroupIds = new Set();
+let considerPreviewTimer = null;
+let cachedPreviewGroups = [];
+const pendingCustomGroups = [];
+const expandedPreviewGroupKeys = new Set();
+const REMOVED_SCORE_KEY = `comsc4_removed_scores_${CLASSROOM_ID}_${CHECK_DATE}`;
+let removedScoreHistory = (() => {
+  try {
+    const raw = sessionStorage.getItem(REMOVED_SCORE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (e) { return []; }
+})();
+function persistRemovedScoreHistory() {
+  try { sessionStorage.setItem(REMOVED_SCORE_KEY, JSON.stringify(removedScoreHistory)); } catch (e) {}
+}
 let seatModalInstance = null;
 let currentActiveTab = '{{ active_tab|escapejs }}' || 'live';
+let currentSideTab = '{{ active_side_tab|default:"reg"|escapejs }}' || 'reg';
 let isDesignDirty = false;
 let isLabDirty = false;
 let selectedMissingNo = null;
@@ -2104,25 +2289,135 @@ function toggleFullscreenSeating() {
   requestAnimationFrame(fitViewportGrids);
 }
 
+function saveTeacherAttPref(updates) {
+  if (!updates || typeof updates !== 'object') return;
+  fetch('/api/teacher/ui-pref/', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-CSRFToken': CSRF_TOKEN,
+    },
+    body: JSON.stringify(updates),
+  }).catch(() => {});
+}
+
+function applyTeacherAttPrefs() {
+  const p = TEACHER_ATT_PREFS || {};
+  const chkMat = document.getElementById('chkConsiderMaterialFail');
+  if (chkMat) chkMat.checked = Boolean(p.att_include_material_fail);
+  const chkLx = document.getElementById('chkConsiderLastX');
+  if (chkLx) chkLx.checked = Boolean(p.att_include_last_x);
+  const chkAbs = document.getElementById('chkConsiderAbsent');
+  if (chkAbs) chkAbs.checked = Boolean(p.att_include_absent);
+  const matSel = document.getElementById('matScoreRuleSelect');
+  if (matSel && p.att_mat_rule_id) matSel.value = String(p.att_mat_rule_id);
+  const lxSel = document.getElementById('lxScoreRuleSelect');
+  if (lxSel && p.att_lx_rule_id) lxSel.value = String(p.att_lx_rule_id);
+  const absSel = document.getElementById('absScoreRuleSelect');
+  if (absSel && p.att_abs_rule_id) absSel.value = String(p.att_abs_rule_id);
+  syncGroupRuleBadges();
+  const lx = document.getElementById('lastXCountInput');
+  if (lx && p.att_last_x !== undefined) lx.value = p.att_last_x;
+  const modeVal = ['numbers', 'groups'].includes(p.att_target_mode) ? p.att_target_mode : 'numbers';
+  const radioEl = document.querySelector(`input[name="considerTargetMode"][value="${modeVal}"]`);
+  if (radioEl) radioEl.checked = true;
+  const stFilter = document.getElementById('studentStatusFilter');
+  if (stFilter && ['all', 'registered', 'online', 'absent'].includes(p.att_student_filter)) {
+    stFilter.value = p.att_student_filter;
+  }
+  const numInp = document.getElementById('considerNumbersInput');
+  if (numInp && p.att_numbers_text !== undefined) numInp.value = p.att_numbers_text;
+  const ruleSel = document.getElementById('lastXScoreRule');
+  if (ruleSel && p.att_rule_id !== undefined) ruleSel.value = String(p.att_rule_id || '');
+  const ptsInp = document.getElementById('lastXCustomPoints');
+  if (ptsInp && p.att_points !== undefined) ptsInp.value = p.att_points;
+  const rsnInp = document.getElementById('lastXCustomReason');
+  if (rsnInp && p.att_reason !== undefined) rsnInp.value = p.att_reason;
+  const grpChk = document.getElementById('lastXApplyGroupChk');
+  if (grpChk && typeof p.att_apply_group === 'boolean') grpChk.checked = p.att_apply_group;
+  const grpSel = document.getElementById('lastXGroupActivitySelect');
+  if (grpSel && p.att_group_activity_id) {
+    const opt = Array.from(grpSel.options).find(o => String(o.value) === String(p.att_group_activity_id));
+    if (opt) grpSel.value = opt.value;
+  }
+  syncConsiderModeVisibility();
+  renderConsiderNumberPicker();
+  renderConsiderGroupChips();
+}
+
+function getConsiderTargetMode() {
+  const checked = document.querySelector('input[name="considerTargetMode"]:checked');
+  return checked ? checked.value : 'numbers';
+}
+
+function syncConsiderModeVisibility() {
+  const mode = getConsiderTargetMode();
+  const numWrap = document.getElementById('considerNumbersWrap');
+  const grpWrap = document.getElementById('considerGroupsWrap');
+  if (numWrap) numWrap.classList.toggle('d-none', mode !== 'numbers');
+  if (grpWrap) grpWrap.classList.toggle('d-none', mode !== 'groups');
+}
+
+function onConsiderModeChanged() {
+  syncConsiderModeVisibility();
+  onConsiderPrefChanged(true);
+}
+
+const IS_SESSION_OPEN_FOR_ROOM = {% if is_session_open_for_room %}true{% else %}false{% endif %};
+function switchLiveSideTab(sideTab, skipSave = false) {
+  const legacyMap = { reg: 'students', online: 'students', absent: 'students' };
+  const mapped = legacyMap[sideTab] || sideTab;
+  let targetTab = ['consider', 'students', 'history'].includes(mapped) ? mapped : 'consider';
+  if (!IS_SESSION_OPEN_FOR_ROOM && targetTab !== 'history') {
+    targetTab = 'history';
+  }
+  currentSideTab = targetTab;
+  const sidePanes = {
+    consider: document.getElementById('sidePaneConsider'),
+    students: document.getElementById('sidePaneStudents'),
+    history: document.getElementById('sidePaneHistory'),
+  };
+  const sideBtns = {
+    consider: document.getElementById('sideTabBtnConsider'),
+    students: document.getElementById('sideTabBtnStudents'),
+    history: document.getElementById('sideTabBtnHistory'),
+  };
+  for (const key of ['consider', 'students', 'history']) {
+    if (sidePanes[key]) sidePanes[key].classList.toggle('d-none', key !== currentSideTab);
+    if (sideBtns[key]) sideBtns[key].classList.toggle('active', key === currentSideTab);
+  }
+  if (!skipSave) saveTeacherAttPref({ att_side_tab: currentSideTab });
+  if (currentSideTab === 'consider') previewConsiderScore();
+  if (currentSideTab === 'students') renderStudentStatusList();
+  try {
+    const u = new URL(window.location.href);
+    if (currentSideTab !== 'consider') {
+      u.searchParams.set('side_tab', currentSideTab);
+    } else {
+      u.searchParams.delete('side_tab');
+    }
+    history.replaceState(null, '', u.toString());
+  } catch (e) {}
+}
+
 function switchSeatingTab(tab) {
-  currentActiveTab = ['design', 'lab', 'online', 'absent', 'history'].includes(tab) ? tab : 'live';
+  if (['consider', 'students', 'reg', 'online', 'absent', 'history'].includes(tab)) {
+    switchSeatingTab('live');
+    switchLiveSideTab(tab);
+    return;
+  }
+  currentActiveTab = ['design', 'lab'].includes(tab) ? tab : 'live';
   const panels = {
     live: document.getElementById('panelLiveMode'),
     design: document.getElementById('panelDesignMode'),
     lab: document.getElementById('panelLabMode'),
-    online: document.getElementById('panelOnlineMode'),
-    absent: document.getElementById('panelAbsentMode'),
-    history: document.getElementById('panelHistoryMode'),
   };
   const btns = {
     live: document.getElementById('tabBtnLive'),
     design: document.getElementById('tabBtnDesign'),
     lab: document.getElementById('tabBtnLab'),
-    online: document.getElementById('tabBtnOnline'),
-    absent: document.getElementById('tabBtnAbsent'),
-    history: document.getElementById('tabBtnHistory'),
   };
-  for (const key of ['live', 'design', 'lab', 'online', 'absent', 'history']) {
+  for (const key of ['live', 'design', 'lab']) {
     if (panels[key]) panels[key].classList.toggle('d-none', key !== currentActiveTab);
     if (btns[key]) btns[key].classList.toggle('active', key === currentActiveTab);
   }
@@ -2141,11 +2436,79 @@ function switchSeatingTab(tab) {
   });
 }
 
+const TODAY_ISO = '{{ today_iso|default:check_date_str|escapejs }}';
+const expandedHistoryDates = new Set([TODAY_ISO]);
+
+function toggleHistoryDateGroup(dateIso) {
+  if (expandedHistoryDates.has(dateIso)) expandedHistoryDates.delete(dateIso);
+  else expandedHistoryDates.add(dateIso);
+  filterAttendanceHistoryRows();
+}
+
 function filterAttendanceHistoryRows() {
+  const listEl = document.getElementById('attendanceHistoryList');
+  if (!listEl) return;
   const val = document.getElementById('historyRoomFilterSelect')?.value || 'all';
-  document.querySelectorAll('.history-session-row').forEach(tr => {
+  const showPast = Boolean(document.getElementById('historyShowPastChk')?.checked);
+  const rows = Array.from(listEl.querySelectorAll('.history-session-row'));
+
+  listEl.querySelectorAll('.history-date-group-hdr, #historyEmptyFilterMsg').forEach(el => el.remove());
+
+  const matching = [];
+  rows.forEach(tr => {
     const cid = tr.getAttribute('data-classroom-id') || '';
-    tr.classList.toggle('d-none', val !== 'all' && cid !== val);
+    const dIso = tr.getAttribute('data-date-iso') || '';
+    const roomOk = (val === 'all' || cid === val);
+    const dateOk = showPast || (dIso === TODAY_ISO);
+    if (roomOk && dateOk) {
+      matching.push(tr);
+      tr.classList.remove('d-none');
+    } else {
+      tr.classList.add('d-none');
+    }
+  });
+
+  if (matching.length === 0) {
+    const emptyDiv = document.createElement('div');
+    emptyDiv.id = 'historyEmptyFilterMsg';
+    emptyDiv.className = 'text-center text-muted py-4 small';
+    emptyDiv.textContent = showPast ? 'ไม่พบประวัติการเช็คชื่อตามตัวกรองนี้' : 'ยังไม่มีประวัติการเช็คชื่อในวันนี้';
+    listEl.appendChild(emptyDiv);
+    return;
+  }
+
+  if (!showPast) {
+    matching.forEach(tr => listEl.appendChild(tr));
+    return;
+  }
+
+  const byDate = new Map();
+  matching.forEach(tr => {
+    const dIso = tr.getAttribute('data-date-iso') || '0000-00-00';
+    const dBe = tr.getAttribute('data-date-be') || dIso;
+    if (!byDate.has(dIso)) byDate.set(dIso, { dateBe: dBe, items: [] });
+    byDate.get(dIso).items.push(tr);
+  });
+
+  const sortedDates = Array.from(byDate.keys()).sort((a, b) => b.localeCompare(a));
+  if (sortedDates.length > 0 && expandedHistoryDates.size === 0) {
+    expandedHistoryDates.add(sortedDates[0]);
+  }
+
+  sortedDates.forEach((dIso, idx) => {
+    const grp = byDate.get(dIso);
+    const isExp = expandedHistoryDates.has(dIso) || (idx === 0 && !expandedHistoryDates.size);
+    const hdr = document.createElement('button');
+    hdr.type = 'button';
+    hdr.className = 'history-date-group-hdr w-100 d-flex justify-content-between align-items-center px-2 py-1 border-0 border-bottom bg-light fw-bold text-dark';
+    hdr.style.fontSize = '0.72rem';
+    hdr.innerHTML = `<span><i class="bi bi-chevron-${isExp ? 'down' : 'right'} me-1"></i>วันที่ ${escapeHtml(grp.dateBe)}</span><span class="badge bg-secondary">${grp.items.length} คาบ</span>`;
+    hdr.onclick = () => toggleHistoryDateGroup(dIso);
+    listEl.appendChild(hdr);
+    grp.items.forEach(tr => {
+      tr.classList.toggle('d-none', !isExp);
+      listEl.appendChild(tr);
+    });
   });
 }
 
@@ -2183,6 +2546,15 @@ function renderSeatCardInner(seat) {
   const mcTag = (seat && seat.custom_label)
     ? `<span class="seat-mc-tag" title="เครื่องที่ ${escapeHtml(seat.custom_label)}">${escapeHtml(seat.custom_label)}</span>`
     : '';
+  const conflicts = (seat && Array.isArray(seat.conflict_students)) ? seat.conflict_students : [];
+  if (conflicts.length > 1) {
+    const names = conflicts.map(c => `#${escapeHtml(c.class_number)} ${escapeHtml(c.name)} (${escapeHtml(c.checked_at)})`).join(', ');
+    return `
+      <div class="seat-main-row">
+        <div class="seat-ident">${mcTag}<span class="badge bg-danger" style="font-size:0.60rem;">ซ้ำ ${conflicts.length} คน</span></div>
+      </div>
+      <div class="text-danger fw-bold text-truncate" style="font-size:0.60rem;" title="${names}">${names}</div>`;
+  }
   if (!seat || !seat.student) {
     const numPart = (seat && seat.assigned_number)
       ? `${mcTag}<span class="seat-no-pill bg-secondary">${format2(seat.assigned_number)}</span><span class="seat-st-name text-muted fw-normal">ไม่มีชื่อ</span>`
@@ -2196,7 +2568,7 @@ function renderSeatCardInner(seat) {
   const allChecked = Boolean(st.has_book && st.has_notebook);
   const partChecked = Boolean(!allChecked && (st.has_book || st.has_notebook));
   const btnCls = allChecked ? 'is-checked-all' : (partChecked ? 'is-checked-partial' : '');
-  const btnTxt = allChecked ? 'ตรวจสอบ ✓' : (partChecked ? 'ตรวจสอบ (1/2)' : 'ตรวจสอบ');
+  const btnTxt = allChecked ? 'ตรวจสอบ ✓' : (partChecked ? 'ตรวจสอบ 1/2' : 'ตรวจสอบ');
   return `
     <div class="seat-main-row">
       <div class="seat-ident">
@@ -2204,7 +2576,6 @@ function renderSeatCardInner(seat) {
         <span class="seat-no-pill ${pillCls}">${dotHtml}${escapeHtml(noVal)}</span>
         <span class="seat-st-name">${escapeHtml(st.first_name)}</span>
       </div>
-      <span class="seat-score-mini">${Number(st.total_score).toFixed(1)}p</span>
     </div>
     <button type="button" onclick="event.stopPropagation(); quickSeatCheck(${seat.row}, ${seat.col}, ${st.id}, 'toggle_both')"
             class="seat-chk-btn ${btnCls}">${btnTxt}</button>`;
@@ -2233,58 +2604,341 @@ function renderLiveColumnRanges(snap) {
   }
 }
 
-function renderAbsentAndBatches(snap) {
-  if (!snap) return;
-  if (Array.isArray(snap.absent_students)) {
-    const absList = snap.absent_students;
-    const badge = document.getElementById('liveAbsentCountBadge');
-    if (badge) badge.innerText = String(absList.length);
-    const listEl = document.getElementById('liveAbsentList');
-    if (listEl) {
-      if (absList.length === 0) {
-        listEl.innerHTML = '<tr><td colspan="5" class="text-center text-success fw-semibold py-4 small">ลงทะเบียนครบทุกคนแล้ว ✓</td></tr>';
-      } else {
-        listEl.innerHTML = absList.map(ast => {
-          const clickAttr = (ast.seat_row && ast.seat_col)
-            ? `openSeatModal('${ast.seat_row}_${ast.seat_col}', ${ast.seat_row}, ${ast.seat_col})`
-            : `showSeatToast('${escapeHtml(ast.name).replace(/'/g, "\\'")} ยังไม่ได้ระบุตำแหน่งที่นั่ง', true)`;
-          const seatTxt = (ast.seat_row && ast.seat_col)
-            ? `แถว ${ast.seat_row}, C${ast.seat_col}`
-            : '<span class="text-muted">ยังไม่ได้ระบุ</span>';
-          return `
-            <tr>
-              <td class="fw-bold">${escapeHtml(ast.class_number)}</td>
-              <td><b class="small">${escapeHtml(ast.student_id)} ${escapeHtml(ast.name)}</b></td>
-              <td class="small">${seatTxt}</td>
-              <td class="text-end fw-bold text-secondary">${Number(ast.total_score || 0).toFixed(1)}</td>
-              <td class="text-end pe-3">
-                <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 fw-bold" onclick="${clickAttr}">แก้ไข / ตรวจสอบ</button>
-              </td>
-            </tr>`;
-        }).join('');
-      }
-    }
+function onStudentStatusFilterChanged() {
+  const val = document.getElementById('studentStatusFilter')?.value || 'all';
+  saveTeacherAttPref({ att_student_filter: val });
+  renderStudentStatusList();
+}
+
+function renderStudentStatusList() {
+  const listEl = document.getElementById('studentStatusList');
+  const countBadge = document.getElementById('studentsStatusCountBadge');
+  const allBtn = document.getElementById('btnToggleCheckAllRegistered');
+  const filterVal = document.getElementById('studentStatusFilter')?.value || 'all';
+
+  const regList = Array.isArray(latestSnapshot?.registered_students) ? latestSnapshot.registered_students : [];
+  const onlineList = Array.isArray(latestSnapshot?.online_students) ? latestSnapshot.online_students : [];
+  const absList = Array.isArray(latestSnapshot?.absent_students) ? latestSnapshot.absent_students : [];
+  const onlineMap = new Map(onlineList.map(o => [String(o.id), o]));
+
+  const rows = [];
+  regList.forEach(s => {
+    const o = onlineMap.get(String(s.id));
+    rows.push({
+      id: s.id,
+      class_number: s.class_number,
+      name: s.name,
+      seat_row: s.seat_row || 0,
+      seat_col: s.seat_col || 0,
+      total_score: s.total_score || 0,
+      is_registered: true,
+      is_online: !!o,
+      is_absent: false,
+      has_book: !!s.has_book,
+      has_notebook: !!s.has_notebook,
+      registered_at: s.registered_at || '',
+    });
+  });
+  absList.forEach(a => {
+    const o = onlineMap.get(String(a.id));
+    rows.push({
+      id: a.id,
+      class_number: a.class_number,
+      name: a.name,
+      seat_row: a.seat_row || 0,
+      seat_col: a.seat_col || 0,
+      total_score: a.total_score || 0,
+      is_registered: false,
+      is_online: !!o,
+      is_absent: true,
+      has_book: false,
+      has_notebook: false,
+      registered_at: '',
+    });
+  });
+  rows.sort((a, b) => (Number(a.class_number || 9999) - Number(b.class_number || 9999)) || (a.id - b.id));
+
+  if (countBadge) countBadge.innerText = String(rows.length);
+  if (allBtn) {
+    const allChecked = regList.length > 0 && regList.every(s => s.has_book && s.has_notebook);
+    allBtn.disabled = regList.length === 0;
+    allBtn.className = `btn btn-sm py-0 px-2 fw-bold text-nowrap ${allChecked ? 'btn-success' : 'btn-outline-success'}`;
+    allBtn.innerText = allChecked ? 'ยกเลิกตรวจสอบทั้งหมด ✓' : 'ตรวจสอบทั้งหมด';
   }
 
-  if (Array.isArray(snap.registered_students)) {
-    const regBadge = document.getElementById('liveRegCountBadge');
-    if (regBadge) regBadge.innerText = `ลงแล้ว ${snap.registered_students.length}`;
-    summarizeLastXStudents(true);
+  const filtered = rows.filter(r => {
+    if (filterVal === 'registered') return r.is_registered;
+    if (filterVal === 'online') return r.is_online;
+    if (filterVal === 'absent') return r.is_absent;
+    return true;
+  });
+
+  if (!listEl) return;
+  if (filtered.length === 0) {
+    listEl.innerHTML = '<div class="text-center text-muted py-4 small">ไม่มีรายชื่อตามตัวกรองนี้</div>';
+    return;
+  }
+  listEl.innerHTML = filtered.map(r => {
+    const badges = [];
+    if (r.is_registered) badges.push('<span class="badge bg-primary-subtle text-primary border border-primary-subtle">ลงทะเบียน</span>');
+    if (r.is_online) badges.push('<span class="badge bg-success-subtle text-success border border-success-subtle">Login</span>');
+    if (r.is_absent) badges.push('<span class="badge bg-danger-subtle text-danger border border-danger-subtle">ขาดเรียน</span>');
+    if (r.has_book && r.has_notebook) badges.push('<span class="badge bg-success">สมุด/หนังสือ ✓</span>');
+    else if (r.has_book || r.has_notebook) badges.push('<span class="badge bg-warning text-dark">1/2</span>');
+
+    const actionBtn = r.is_registered
+      ? `<button type="button" class="btn btn-sm ${r.has_book && r.has_notebook ? 'btn-success' : 'btn-outline-secondary'} py-0 px-2 fw-bold flex-shrink-0" style="font-size:0.66rem;" onclick="quickSeatCheck(${r.seat_row}, ${r.seat_col}, ${r.id}, 'toggle_both')">${r.has_book && r.has_notebook ? '✓' : 'ตรวจ'}</button>`
+      : `<button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 fw-bold flex-shrink-0" style="font-size:0.66rem;" onclick="${(r.seat_row && r.seat_col) ? `openSeatModal('${r.seat_row}_${r.seat_col}', ${r.seat_row}, ${r.seat_col})` : `showSeatToast('${escapeHtml(r.name).replace(/'/g, "\\'")} ยังไม่ได้ระบุตำแหน่งที่นั่ง', true)`}">แก้ไข</button>`;
+
+    return `
+      <div class="live-side-row">
+        <div class="min-w-0 flex-grow-1">
+          <div class="fw-bold text-truncate" style="font-size:0.73rem;">#${escapeHtml(r.class_number)} ${escapeHtml(r.name)}</div>
+          <div class="d-flex flex-wrap gap-1 mt-1" style="font-size:0.62rem;">${badges.join('')}</div>
+        </div>
+        ${actionBtn}
+      </div>`;
+  }).join('');
+}
+
+function toggleCheckAllRegistered() {
+  const fd = new FormData();
+  fd.append('csrfmiddlewaretoken', CSRF_TOKEN);
+  fd.append('check_date', CHECK_DATE);
+  if (SESSION_ID) fd.append('session_id', SESSION_ID);
+  fd.append('check_type', 'toggle_all_registered');
+
+  fetch(`/api/classroom/${CLASSROOM_ID}/seat-check/`, { method: 'POST', body: fd })
+    .then(r => r.json())
+    .then(data => {
+      if (!data.ok) {
+        showSeatToast(data.error || 'เกิดข้อผิดพลาด', true);
+        return;
+      }
+      if (data.active_session_id && !SESSION_ID) {
+        SESSION_ID = String(data.active_session_id);
+        const sumSessInp = document.getElementById('summarizeFormSessionId');
+        if (sumSessInp) sumSessInp.value = SESSION_ID;
+      }
+      applySnapshot(data);
+      markSessionDirty();
+      showSeatToast(data.message, false);
+    })
+    .catch(() => showSeatToast('เกิดข้อผิดพลาดในการเชื่อมต่อเซิร์ฟเวอร์', true));
+}
+
+function renderRemovedScoreHistoryHtml() {
+  if (!removedScoreHistory.length) return '';
+  const rows = removedScoreHistory.map((item, idx) => {
+    const pts = Number(item.points || 0);
+    const ptsTxt = pts > 0 ? `+${pts}` : `${pts}`;
+    const ptsCls = pts > 0 ? 'bg-success' : 'bg-danger';
+    if (item.type === 'batch') {
+      const cnt = Array.isArray(item.items) ? item.items.length : 0;
+      return `
+        <div class="live-side-row bg-light-subtle">
+          <div class="text-truncate flex-grow-1" style="font-size:0.70rem;">
+            <span class="badge ${ptsCls} me-1">${ptsTxt}</span>
+            <span class="fw-semibold">${escapeHtml(item.label)}</span>
+            <span class="text-muted">(${cnt} คน)</span>
+          </div>
+          <button type="button" class="btn btn-outline-primary btn-sm py-0 px-1 flex-shrink-0" style="font-size:0.65rem;" onclick="restoreRemovedScoreItem(${idx})">เรียกคืน</button>
+        </div>`;
+    }
+    const st = (item.items && item.items[0]) || {};
+    return `
+      <div class="live-side-row bg-light-subtle">
+        <div class="text-truncate flex-grow-1" style="font-size:0.70rem;">
+          <span class="badge ${ptsCls} me-1">${ptsTxt}</span>
+          <span class="fw-semibold">#${escapeHtml(st.class_number)} ${escapeHtml(st.name || '')}</span>
+        </div>
+        <button type="button" class="btn btn-outline-primary btn-sm py-0 px-1 flex-shrink-0" style="font-size:0.65rem;" onclick="restoreRemovedScoreItem(${idx})">เรียกคืน</button>
+      </div>`;
+  }).join('');
+  return `
+    <div class="border-top mt-1">
+      <div class="px-2 py-1 bg-secondary-subtle fw-bold d-flex justify-content-between align-items-center" style="font-size:0.70rem;">
+        <span>รายการที่นำออก</span>
+        <span class="badge bg-secondary">${removedScoreHistory.length}</span>
+      </div>
+      ${rows}
+    </div>`;
+}
+
+function renderSelectedScoreBatch() {
+  const box = document.getElementById('considerBatchPreviewBox');
+  const sumEl = document.getElementById('considerPreviewSummary');
+  if (!box) return;
+  const removedHtml = renderRemovedScoreHistoryHtml();
+
+  if (Array.isArray(cachedPreviewGroups) && cachedPreviewGroups.length > 0) {
+    const totalItems = cachedPreviewGroups.reduce((acc, g) => acc + Number(g.affected_count || 0), 0);
+    if (sumEl) sumEl.innerText = `${cachedPreviewGroups.length} กลุ่ม · ${totalItems} รายการ`;
+    const themeStyles = {
+      amber: { bg: '#fffbeb', border: '#f59e0b', text: '#92400e', btn: 'btn-warning text-dark' },
+      indigo: { bg: '#eef2ff', border: '#6366f1', text: '#3730a3', btn: 'btn-primary' },
+      rose: { bg: '#fef2f2', border: '#ef4444', text: '#991b1b', btn: 'btn-danger' },
+      emerald: { bg: '#ecfdf5', border: '#10b981', text: '#065f46', btn: 'btn-success' },
+    };
+    const sectionsHtml = cachedPreviewGroups.map(pg => {
+      const st = themeStyles[pg.theme] || themeStyles.emerald;
+      const pts = Number(pg.points || 0);
+      const ptsTxt = pts > 0 ? `+${pts}` : `${pts}`;
+      const ptsCls = pts > 0 ? 'bg-success' : 'bg-danger';
+      const isExpanded = expandedPreviewGroupKeys.has(pg.key);
+      const isCustom = String(pg.key || '').startsWith('custom_');
+      const groups = Array.isArray(pg.groups) ? pg.groups : [];
+      const membersHtml = groups.map(g => `
+        ${groups.length > 1 ? `<div class="px-2 py-0 bg-light text-muted fw-semibold border-bottom" style="font-size:0.66rem;">${escapeHtml(g.group_name)} (${g.members.length})</div>` : ''}
+        ${g.members.map(m => `
+          <div class="live-side-row">
+            <div class="fw-bold text-truncate flex-grow-1" style="font-size:0.72rem;">#${escapeHtml(m.class_number)} ${escapeHtml(m.name)}</div>
+            <div class="text-end flex-shrink-0" style="font-size:0.68rem;">
+              <span class="badge ${ptsCls}">${ptsTxt}</span>
+            </div>
+          </div>`).join('')}
+      `).join('');
+      return `
+        <div class="border-bottom" style="border-left: 3px solid ${st.border};">
+          <div class="px-2 py-1 d-flex justify-content-between align-items-center gap-1" style="background:${st.bg}; color:${st.text}; font-size:0.71rem; cursor:pointer;" onclick="togglePreviewGroupDropdown('${escapeHtml(pg.key)}')">
+            <div class="fw-bold text-truncate d-flex align-items-center gap-1">
+              <i class="bi bi-chevron-${isExpanded ? 'down' : 'right'}" style="font-size:0.65rem;"></i>
+              <span>${escapeHtml(pg.title)}</span>
+              <span class="badge ${ptsCls}">${ptsTxt}</span>
+              <span class="text-muted fw-normal">(${pg.affected_count} คน)</span>
+            </div>
+            ${isCustom ? `<button type="button" class="btn btn-sm btn-link text-danger p-0 px-1 lh-1 flex-shrink-0" title="นำกลุ่มนี้ออก" onclick="event.stopPropagation(); removePendingCustomGroup('${escapeHtml(pg.key)}')"><i class="bi bi-trash"></i></button>` : ''}
+          </div>
+          <div class="${isExpanded ? '' : 'd-none'}">
+            ${membersHtml}
+          </div>
+        </div>`;
+    }).join('');
+    box.innerHTML = sectionsHtml + removedHtml;
+    return;
+  }
+
+  const batches = Array.isArray(latestSnapshot?.recent_score_batches) ? latestSnapshot.recent_score_batches : [];
+  const batch = batches[0] || null;
+  if (!batch) {
+    if (sumEl) sumEl.innerText = '0 คน';
+    box.innerHTML = (removedHtml || '<div class="text-center text-muted py-3 small">ยังไม่มีรายการบันทึกคะแนน</div>');
+    return;
+  }
+
+  const pts = Number(batch.points || 0);
+  const ptsTxt = pts > 0 ? `+${pts}` : `${pts}`;
+  const ptsCls = pts > 0 ? 'bg-success' : 'bg-danger';
+  const students = Array.isArray(batch.students) ? batch.students : [];
+  if (sumEl) sumEl.innerText = `${students.length} คน (${ptsTxt})`;
+
+  const rowsHtml = students.map(s => {
+    const fullName = s.name || s.first_name || '';
+    return `
+      <div class="live-side-row">
+        <div class="fw-bold text-truncate flex-grow-1" style="font-size:0.72rem;">#${escapeHtml(s.class_number)} ${escapeHtml(fullName)}</div>
+        <div class="d-flex align-items-center gap-1 flex-shrink-0" style="font-size:0.68rem;">
+          <span class="badge ${ptsCls}">${ptsTxt}</span>
+          <button type="button" class="btn btn-sm btn-link text-danger p-0 px-1 lh-1" title="นำรายชื่อออก" onclick="removeStudentFromBatch('${escapeHtml(batch.batch_id)}', ${s.id})">&times;</button>
+        </div>
+      </div>`;
+  }).join('');
+  box.innerHTML = rowsHtml + removedHtml;
+}
+
+function removeStudentFromBatch(batchId, studentId) {
+  if (!batchId || !studentId) return;
+  const fd = new FormData();
+  fd.append('csrfmiddlewaretoken', CSRF_TOKEN);
+  fd.append('action', 'remove_student');
+  fd.append('check_date', CHECK_DATE);
+  if (SESSION_ID) fd.append('session_id', SESSION_ID);
+  fd.append('batch_id', batchId);
+  fd.append('student_id', String(studentId));
+
+  fetch(`/api/classroom/${CLASSROOM_ID}/attendance-batch-score/`, { method: 'POST', body: fd })
+    .then(r => r.json())
+    .then(data => {
+      if (!data.ok) {
+        showSeatToast(data.error || 'ไม่สามารถนำรายชื่อออกได้', true);
+        return;
+      }
+      if (data.removed_item) {
+        removedScoreHistory.unshift(data.removed_item);
+        persistRemovedScoreHistory();
+      }
+      applySnapshot(data);
+      showSeatToast(data.message || 'นำรายชื่อออกเรียบร้อยแล้ว', false);
+    })
+    .catch(() => showSeatToast('เกิดข้อผิดพลาดในการเชื่อมต่อเซิร์ฟเวอร์', true));
+}
+
+function restoreRemovedScoreItem(idx) {
+  const entry = removedScoreHistory[idx];
+  if (!entry || !Array.isArray(entry.items) || !entry.items.length) return;
+  const fd = new FormData();
+  fd.append('csrfmiddlewaretoken', CSRF_TOKEN);
+  fd.append('action', 'restore');
+  fd.append('check_date', CHECK_DATE);
+  if (SESSION_ID) fd.append('session_id', SESSION_ID);
+  fd.append('batch_id', entry.batch_id);
+  fd.append('items_json', JSON.stringify(entry.items));
+
+  fetch(`/api/classroom/${CLASSROOM_ID}/attendance-batch-score/`, { method: 'POST', body: fd })
+    .then(r => r.json())
+    .then(data => {
+      if (!data.ok) {
+        showSeatToast(data.error || 'ไม่สามารถเรียกคืนคะแนนได้', true);
+        return;
+      }
+      removedScoreHistory.splice(idx, 1);
+      persistRemovedScoreHistory();
+      applySnapshot(data);
+      renderSelectedScoreBatch();
+      showSeatToast(data.message || 'เรียกคืนคะแนนเรียบร้อยแล้ว', false);
+    })
+    .catch(() => showSeatToast('เกิดข้อผิดพลาดในการเชื่อมต่อเซิร์ฟเวอร์', true));
+}
+
+function renderAbsentAndBatches(snap) {
+  if (!snap) return;
+  const conflictEl = document.getElementById('seatConflictBanner');
+  if (conflictEl) {
+    const conflicts = Array.isArray(snap.seat_conflicts) ? snap.seat_conflicts : [];
+    if (conflicts.length > 0) {
+      const txt = conflicts.map(c => `เครื่อง ${c.seat_label}: ${c.students.map(s => `#${s.class_number} ${s.name}`).join(' / ')}`).join(' | ');
+      conflictEl.innerText = `ระบุที่นั่งซ้ำกัน -> ${txt}`;
+      conflictEl.title = txt;
+      conflictEl.classList.remove('d-none');
+    } else {
+      conflictEl.classList.add('d-none');
+      conflictEl.innerText = '';
+    }
+  }
+  renderStudentStatusList();
+  renderSelectedScoreBatch();
+  summarizeLastXStudents(true);
+  if (SESSION_ID && snap.summary) {
+    const hReg = document.getElementById(`histReg_${SESSION_ID}`);
+    const hAbs = document.getElementById(`histAbs_${SESSION_ID}`);
+    const hTot = document.getElementById(`histTot_${SESSION_ID}`);
+    if (hReg && hAbs && hTot) {
+      const regVal = Number(snap.summary.checked_in_count || 0);
+      const totVal = Number(snap.summary.total_students || 0);
+      hReg.innerText = `[${regVal}]`;
+      hAbs.innerText = `[${Math.max(0, totVal - regVal)}]`;
+      hTot.innerText = `[${totVal}]`;
+    }
   }
 }
 
 function applySnapshot(snap) {
   if (!snap) return;
   latestSnapshot = { ...(latestSnapshot || {}), ...snap };
-  if (typeof snap.session_remaining_seconds !== 'undefined') {
-    teacherRemainingSec = Number(snap.session_remaining_seconds || 0);
+  if (typeof snap.session_elapsed_seconds !== 'undefined') {
+    teacherElapsedSec = Number(snap.session_elapsed_seconds || 0);
     teacherSessionIsOpen = !!snap.session_is_open;
     renderTeacherSessionTimer();
-  }
-  if (snap.summary) {
-    document.getElementById('sumOnline').innerText = `Login ${snap.summary.online_count}/${snap.summary.total_students}`;
-    document.getElementById('sumBook').innerText = `หนังสือ ${snap.summary.book_count}`;
-    document.getElementById('sumNotebook').innerText = `สมุด ${snap.summary.notebook_count}`;
   }
   if (snap.seats) {
     for (const [key, seat] of Object.entries(snap.seats)) {
@@ -2307,68 +2961,486 @@ function applySnapshot(snap) {
     }
     renderLiveColumnRanges(snap);
   }
-  if (snap.online_students) {
-    document.getElementById('onlineListBadge').innerText = `${snap.online_students.length}`;
-    const tbody = document.getElementById('onlineStudentsTableBody');
-    if (tbody) {
-      if (snap.online_students.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-4 small">ยังไม่มีนักเรียนห้องนี้ Login เข้ามาในขณะนี้</td></tr>';
-      } else {
-        tbody.innerHTML = snap.online_students.map(ost => `
-          <tr>
-            <td class="fw-bold">${ost.class_number}</td>
-            <td><b class="small">${escapeHtml(ost.student_id)} ${escapeHtml(ost.name)}</b></td>
-            <td class="small">${ost.seat_row ? `แถว ${ost.seat_row}, C${ost.seat_col}` : '<span class="text-muted">ยังไม่ได้ระบุ/เช็ค</span>'}</td>
-            <td class="small text-muted">${escapeHtml(ost.online_info.ip)} · ${escapeHtml(ost.online_info.login_at)}</td>
-            <td>
-              <button type="button" class="btn btn-sm ${ost.has_book && ost.has_notebook ? 'btn-success' : (ost.has_book || ost.has_notebook ? 'btn-warning' : 'btn-outline-secondary')} fw-bold px-3"
-                      onclick="quickSeatCheck(${ost.seat_row}, ${ost.seat_col}, ${ost.id}, 'toggle_both')">ตรวจสอบ${ost.has_book && ost.has_notebook ? ' ✓' : ''}</button>
-            </td>
-            <td class="text-end fw-bold text-success">${Number(ost.total_score).toFixed(1)}</td>
-          </tr>`).join('');
-      }
-    }
-  }
   renderAbsentAndBatches(snap);
 }
 
-function summarizeLastXStudents(preserveUnchecked = false) {
+function getEffectiveLastXState() {
   const regList = Array.isArray(latestSnapshot?.registered_students) ? latestSnapshot.registered_students : [];
   const rawX = parseInt(document.getElementById('lastXCountInput')?.value || '5', 10);
   const x = Math.max(1, Math.min(50, isNaN(rawX) ? 5 : rawX));
-  const picked = regList.slice(-x).reverse();
-  const box = document.getElementById('lastXResultBox');
-  const hdr = document.getElementById('lastXSummaryHeader');
-  const listEl = document.getElementById('lastXStudentList');
-  if (!box || !listEl) return;
+  const revAll = [...regList].reverse();
+  const baseSlice = revAll.slice(0, x);
+  const baseIds = new Set(baseSlice.map(s => String(s.id)));
+  const picked = baseSlice.filter(s => !excludedLastXIds.has(String(s.id)));
+  const pickedIds = new Set(picked.map(s => String(s.id)));
+  for (const pid of pulledLastXIds) {
+    if (pickedIds.has(pid) || excludedLastXIds.has(pid)) continue;
+    const found = revAll.find(s => String(s.id) === pid);
+    if (found) {
+      picked.push(found);
+      pickedIds.add(pid);
+    }
+  }
+  let nextCandidate = null;
+  if (excludedLastXIds.size > 0) {
+    for (const s of revAll.slice(x)) {
+      const sid = String(s.id);
+      if (!pickedIds.has(sid) && !excludedLastXIds.has(sid) && !baseIds.has(sid)) {
+        nextCandidate = s;
+        break;
+      }
+    }
+  }
+  return { x, picked, nextCandidate };
+}
 
-  const uncheckedSet = new Set();
-  if (preserveUnchecked) {
-    document.querySelectorAll('.last-x-st-chk:not(:checked)').forEach(el => uncheckedSet.add(String(el.value)));
-  }
+function onLastXCountChanged() {
+  const rawX = parseInt(document.getElementById('lastXCountInput')?.value || '5', 10);
+  const x = Math.max(1, Math.min(50, isNaN(rawX) ? 5 : rawX));
+  saveTeacherAttPref({ att_last_x: x });
+  markSessionDirty();
+  summarizeLastXStudents(true);
+}
 
-  if (hdr) {
-    hdr.innerText = picked.length > 0
-      ? `${picked.length} คนสุดท้ายที่ลงทะเบียน (ล่าสุดอยู่บนสุด)`
-      : 'ยังไม่มีนักเรียนที่ลงทะเบียนในรอบนี้';
+function removeFromLastX(studentId) {
+  const sid = String(studentId);
+  excludedLastXIds.add(sid);
+  const idx = pulledLastXIds.indexOf(sid);
+  if (idx >= 0) pulledLastXIds.splice(idx, 1);
+  summarizeLastXStudents(true);
+}
+
+function pullNextLastXStudent() {
+  const { nextCandidate } = getEffectiveLastXState();
+  if (!nextCandidate) return;
+  const sid = String(nextCandidate.id);
+  excludedLastXIds.delete(sid);
+  if (!pulledLastXIds.includes(sid)) pulledLastXIds.push(sid);
+  summarizeLastXStudents(true);
+}
+
+function resetLastXExclusions() {
+  excludedLastXIds.clear();
+  pulledLastXIds.length = 0;
+  summarizeLastXStudents(false);
+}
+
+function summarizeLastXStudents(preserveUnchecked = false) {
+  const { nextCandidate } = getEffectiveLastXState();
+  const pullBtn = document.getElementById('btnPullNextLastX');
+  if (pullBtn) {
+    pullBtn.classList.toggle('d-none', !nextCandidate);
+    if (nextCandidate) pullBtn.title = `ดึง #${nextCandidate.class_number} ${nextCandidate.name} เข้ามาแทน`;
   }
-  if (picked.length === 0) {
-    listEl.innerHTML = '<div class="text-center text-muted py-3 small">ไม่มีรายชื่อ</div>';
-  } else {
-    listEl.innerHTML = picked.map((st, idx) => {
-      const chkAttr = uncheckedSet.has(String(st.id)) ? '' : 'checked';
-      return `
-      <label class="live-side-row" style="cursor:pointer;">
-        <div class="d-flex align-items-center gap-1 min-w-0">
-          <input type="checkbox" class="form-check-input m-0 last-x-st-chk flex-shrink-0" value="${st.id}" ${chkAttr}>
-          <span class="badge bg-warning-subtle text-dark border">${idx + 1}</span>
-          <span class="fw-bold">#${escapeHtml(st.class_number)}</span>
-          <span class="text-truncate">${escapeHtml(st.name)}</span>
-        </div>
-        <span class="text-muted text-nowrap" style="font-size:0.65rem;">${escapeHtml(st.registered_at)}</span>
-      </label>`;
-    }).join('');
+  const resetBtn = document.getElementById('btnResetLastX');
+  if (resetBtn) resetBtn.classList.toggle('d-none', excludedLastXIds.size === 0 && pulledLastXIds.length === 0);
+  updateConsiderBadgesAndPreview();
+}
+
+function parseClassNumberSpec(raw) {
+  const nums = new Set();
+  String(raw || '').split(',').forEach(part => {
+    const s = part.trim();
+    if (!s) return;
+    const m = s.match(/^(\d+)\s*-\s*(\d+)$/);
+    if (m) {
+      const a = Math.min(parseInt(m[1], 10), parseInt(m[2], 10));
+      const b = Math.max(parseInt(m[1], 10), parseInt(m[2], 10));
+      for (let i = a; i <= Math.min(b, a + 100); i++) nums.add(i);
+    } else if (/^\d+$/.test(s)) {
+      nums.add(parseInt(s, 10));
+    }
+  });
+  return nums;
+}
+
+function toggleConsiderNumberPicker() {
+  const box = document.getElementById('considerNumberPickerBox');
+  if (!box) return;
+  const willShow = box.classList.contains('d-none');
+  box.classList.toggle('d-none', !willShow);
+  box.classList.toggle('d-flex', willShow);
+  if (willShow) renderConsiderNumberPicker();
+}
+
+function renderConsiderNumberPicker() {
+  const box = document.getElementById('considerNumberPickerBox');
+  if (!box) return;
+  const selected = parseClassNumberSpec(document.getElementById('considerNumbersInput')?.value || '');
+  box.innerHTML = STUDENT_NUMBERS.map(no => {
+    const active = selected.has(Number(no));
+    const st = STUDENTS_BY_NO[String(no)];
+    const title = st ? `#${no} ${st.name}` : `เลขที่ ${no}`;
+    return `<button type="button" class="btn btn-sm py-0 px-1 ${active ? 'btn-primary fw-bold' : 'btn-outline-secondary'}" style="font-size:0.68rem; min-width:26px;" title="${escapeHtml(title)}" onclick="toggleConsiderNumber(${no})">${no}</button>`;
+  }).join('');
+}
+
+function toggleConsiderNumber(no) {
+  const inp = document.getElementById('considerNumbersInput');
+  if (!inp) return;
+  const nums = parseClassNumberSpec(inp.value);
+  if (nums.has(Number(no))) nums.delete(Number(no));
+  else nums.add(Number(no));
+  inp.value = Array.from(nums).sort((a, b) => a - b).join(', ');
+  const rad = document.getElementById('modeRadioNumbers');
+  if (rad && !rad.checked) {
+    rad.checked = true;
+    syncConsiderModeVisibility();
   }
+  renderConsiderNumberPicker();
+  onConsiderPrefChanged(true);
+}
+
+function onConsiderNumbersInput() {
+  const rad = document.getElementById('modeRadioNumbers');
+  if (rad && !rad.checked) {
+    rad.checked = true;
+    syncConsiderModeVisibility();
+  }
+  renderConsiderNumberPicker();
+  scheduleConsiderPreview();
+}
+
+function getActiveConsiderGroupsList() {
+  const sel = document.getElementById('lastXGroupActivitySelect');
+  const aid = sel && sel.value ? String(sel.value) : Object.keys(ROOM_GROUPS_BY_ACTIVITY)[0];
+  return (aid && Array.isArray(ROOM_GROUPS_BY_ACTIVITY[aid])) ? ROOM_GROUPS_BY_ACTIVITY[aid] : [];
+}
+
+function renderConsiderGroupChips() {
+  const box = document.getElementById('considerGroupChipsBox');
+  if (!box) return;
+  const groups = getActiveConsiderGroupsList();
+  const validIds = new Set(groups.map(g => String(g.id)));
+  Array.from(selectedConsiderGroupIds).forEach(id => {
+    if (!validIds.has(id)) selectedConsiderGroupIds.delete(id);
+  });
+  if (groups.length === 0) {
+    box.innerHTML = '<span class="text-muted" style="font-size:0.68rem;">ไม่มีกลุ่มในกิจกรรมนี้</span>';
+    return;
+  }
+  box.innerHTML = groups.map(g => {
+    const active = selectedConsiderGroupIds.has(String(g.id));
+    return `<button type="button" class="btn btn-sm py-0 px-2 ${active ? 'btn-info text-dark fw-bold' : 'btn-outline-secondary'}" style="font-size:0.68rem;" onclick="toggleConsiderGroupChip(${g.id})">${escapeHtml(g.name)} (${g.member_ids.length})</button>`;
+  }).join('');
+}
+
+function toggleConsiderGroupChip(groupId) {
+  const gid = String(groupId);
+  if (selectedConsiderGroupIds.has(gid)) selectedConsiderGroupIds.delete(gid);
+  else selectedConsiderGroupIds.add(gid);
+  const rad = document.getElementById('modeRadioGroups');
+  if (rad && !rad.checked) {
+    rad.checked = true;
+    syncConsiderModeVisibility();
+  }
+  renderConsiderGroupChips();
+  onConsiderPrefChanged(true);
+}
+
+function getSummaryThreeGroups() {
+  const regList = Array.isArray(latestSnapshot?.registered_students) ? latestSnapshot.registered_students : [];
+  const absList = Array.isArray(latestSnapshot?.absent_students) ? latestSnapshot.absent_students : [];
+  const { x, picked } = getEffectiveLastXState();
+  const matFailList = regList.filter(s => !(s.has_book && s.has_notebook));
+  return { x, lastXList: picked, absentList: absList, materialList: matFailList };
+}
+
+function toggleConsiderDropdown(bodyId, btnId) {
+  const body = document.getElementById(bodyId);
+  const btn = document.getElementById(btnId);
+  if (!body) return;
+  const collapsed = body.classList.toggle('d-none');
+  if (btn) btn.classList.toggle('is-collapsed', collapsed);
+}
+
+function onConsiderCheckboxChanged() {
+  saveTeacherAttPref({
+    att_include_material_fail: Boolean(document.getElementById('chkConsiderMaterialFail')?.checked),
+    att_include_last_x: Boolean(document.getElementById('chkConsiderLastX')?.checked),
+    att_include_absent: Boolean(document.getElementById('chkConsiderAbsent')?.checked),
+  });
+  getConsiderTargetPayload();
+  previewConsiderScore();
+}
+
+function getGroupRuleInfo(prefix, fallbackCode) {
+  const sel = document.getElementById(`${prefix}ScoreRuleSelect`);
+  if (sel && sel.selectedIndex >= 0) {
+    const opt = sel.options[sel.selectedIndex];
+    const pts = parseFloat(opt.getAttribute('data-points') || '-2');
+    return {
+      ruleId: sel.value || '',
+      points: isNaN(pts) ? -2 : pts,
+      reason: opt.getAttribute('data-name') || '',
+    };
+  }
+  const fb = ATT_CONSIDER_RULES[fallbackCode];
+  return {
+    ruleId: fb ? String(fb.id) : '',
+    points: fb ? Number(fb.points) : -2,
+    reason: fb ? fb.name : '',
+  };
+}
+
+function syncGroupRuleBadges() {
+  const specs = [
+    { prefix: 'mat', badgeId: 'matPtsBadge', code: 'attendance_material_fail' },
+    { prefix: 'lx', badgeId: 'lxPtsBadge', code: 'attendance_last_x' },
+    { prefix: 'abs', badgeId: 'absPtsBadge', code: 'attendance_absent' },
+  ];
+  specs.forEach(s => {
+    const info = getGroupRuleInfo(s.prefix, s.code);
+    const badge = document.getElementById(s.badgeId);
+    if (badge) {
+      const p = Number(info.points || 0);
+      badge.innerText = p > 0 ? `+${p}` : `${p}`;
+      badge.className = `badge ${p > 0 ? 'bg-success' : 'bg-danger'}`;
+    }
+  });
+}
+
+function onGroupRuleChanged(prefix) {
+  syncGroupRuleBadges();
+  const keyMap = { mat: 'att_mat_rule_id', lx: 'att_lx_rule_id', abs: 'att_abs_rule_id' };
+  const sel = document.getElementById(`${prefix}ScoreRuleSelect`);
+  if (sel && keyMap[prefix]) {
+    saveTeacherAttPref({ [keyMap[prefix]]: sel.value || '' });
+  }
+  previewConsiderScore();
+}
+
+function onConsiderCheckboxChanged() {
+  saveTeacherAttPref({
+    att_include_material_fail: Boolean(document.getElementById('chkConsiderMaterialFail')?.checked),
+    att_include_last_x: Boolean(document.getElementById('chkConsiderLastX')?.checked),
+    att_include_absent: Boolean(document.getElementById('chkConsiderAbsent')?.checked),
+  });
+  getIndependentConsiderGroups();
+  markSessionDirty();
+  previewConsiderScore();
+}
+
+function getCustomTargetIds() {
+  const regList = Array.isArray(latestSnapshot?.registered_students) ? latestSnapshot.registered_students : [];
+  const absList = Array.isArray(latestSnapshot?.absent_students) ? latestSnapshot.absent_students : [];
+  const mode = getConsiderTargetMode();
+  const idSet = new Set();
+  if (mode === 'numbers') {
+    const rawSpec = (document.getElementById('considerNumbersInput')?.value || '').trim();
+    const tokens = rawSpec.split(',').map(t => t.trim()).filter(Boolean);
+    [...regList, ...absList].forEach(s => {
+      const cNo = Number(s.class_number);
+      const stIdStr = String(s.student_id || '').trim();
+      const stIdNum = /^\d+$/.test(stIdStr) ? Number(stIdStr) : null;
+      for (const tok of tokens) {
+        const m = tok.match(/^(\d+)\s*-\s*(\d+)$/);
+        if (m) {
+          const lo = Math.min(parseInt(m[1], 10), parseInt(m[2], 10));
+          const hi = Math.max(parseInt(m[1], 10), parseInt(m[2], 10));
+          if ((cNo >= lo && cNo <= hi) || (stIdNum !== null && stIdNum >= lo && stIdNum <= hi)) {
+            idSet.add(String(s.id));
+            break;
+          }
+        } else if (/^\d+$/.test(tok)) {
+          const val = parseInt(tok, 10);
+          if (cNo === val || stIdStr === tok || (stIdNum !== null && stIdNum === val)) {
+            idSet.add(String(s.id));
+            break;
+          }
+        } else if (stIdStr && stIdStr.toLowerCase() === tok.toLowerCase()) {
+          idSet.add(String(s.id));
+          break;
+        }
+      }
+    });
+  } else if (mode === 'groups') {
+    getActiveConsiderGroupsList().forEach(g => {
+      if (selectedConsiderGroupIds.has(String(g.id))) {
+        g.member_ids.forEach(mid => idSet.add(String(mid)));
+      }
+    });
+  }
+  return Array.from(idSet);
+}
+
+function getIndependentConsiderGroups() {
+  const { x, lastXList, absentList, materialList } = getSummaryThreeGroups();
+  const groups = [];
+  if (document.getElementById('chkConsiderMaterialFail')?.checked && materialList.length > 0) {
+    const r = getGroupRuleInfo('mat', 'attendance_material_fail');
+    groups.push({
+      key: 'material',
+      title: 'ตรวจสอบ',
+      theme: 'amber',
+      studentIds: materialList.map(s => String(s.id)),
+      ruleId: r.ruleId,
+      points: r.points,
+      reason: r.reason || 'ตรวจสอบ (ไม่นำหนังสือ/สมุด)',
+      applyToGroup: false,
+    });
+  }
+  if (document.getElementById('chkConsiderLastX')?.checked && lastXList.length > 0) {
+    const r = getGroupRuleInfo('lx', 'attendance_last_x');
+    groups.push({
+      key: 'last_x',
+      title: `${x} คนสุดท้าย`,
+      theme: 'indigo',
+      studentIds: lastXList.map(s => String(s.id)),
+      ruleId: r.ruleId,
+      points: r.points,
+      reason: r.reason || `ลงทะเบียนช้า (${x} คนสุดท้าย)`,
+      applyToGroup: false,
+    });
+  }
+  if (document.getElementById('chkConsiderAbsent')?.checked && absentList.length > 0) {
+    const r = getGroupRuleInfo('abs', 'attendance_absent');
+    groups.push({
+      key: 'absent',
+      title: 'ขาดเรียน',
+      theme: 'rose',
+      studentIds: absentList.map(s => String(s.id)),
+      ruleId: r.ruleId,
+      points: r.points,
+      reason: r.reason || 'ขาดเรียน (เช็คชื่อ)',
+      applyToGroup: false,
+    });
+  }
+  pendingCustomGroups.forEach(cg => {
+    if (cg.studentIds && cg.studentIds.length > 0) {
+      groups.push(cg);
+    }
+  });
+
+  return groups;
+}
+
+function togglePreviewGroupDropdown(key) {
+  if (!key) return;
+  if (expandedPreviewGroupKeys.has(key)) expandedPreviewGroupKeys.delete(key);
+  else expandedPreviewGroupKeys.add(key);
+  renderSelectedScoreBatch();
+}
+
+function createCustomScoreGroup() {
+  const customIds = getCustomTargetIds();
+  if (customIds.length === 0) {
+    showSeatToast('กรุณาใส่เลขที่หรือเลือกกลุ่มอย่างน้อย 1 คน', true);
+    return;
+  }
+  const applyGrpChk = document.getElementById('lastXApplyGroupChk');
+  const grpActSel = document.getElementById('lastXGroupActivitySelect');
+  const ruleSel = document.getElementById('lastXScoreRule');
+  const ruleOpt = ruleSel && ruleSel.selectedIndex >= 0 ? ruleSel.options[ruleSel.selectedIndex] : null;
+  const customReason = (document.getElementById('lastXCustomReason')?.value || '').trim();
+  const pts = document.getElementById('lastXCustomPoints')?.value || '-1';
+  const title = customReason || (ruleSel && ruleSel.value && ruleOpt ? ruleOpt.text : 'กำหนดคะแนน');
+  const key = `custom_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+
+  pendingCustomGroups.push({
+    key,
+    title,
+    theme: 'emerald',
+    studentIds: customIds,
+    ruleId: ruleSel ? ruleSel.value : '',
+    points: pts,
+    reason: customReason || title,
+    applyToGroup: Boolean(applyGrpChk && applyGrpChk.checked),
+    groupActivityId: grpActSel && grpActSel.value ? grpActSel.value : '',
+  });
+  expandedPreviewGroupKeys.add(key);
+
+  const numInp = document.getElementById('considerNumbersInput');
+  if (numInp) numInp.value = '';
+  selectedConsiderGroupIds.clear();
+  renderConsiderNumberPicker();
+  renderConsiderGroupChips();
+  onConsiderPrefChanged(false);
+  markSessionDirty();
+  previewConsiderScore();
+  showSeatToast(`สร้างกลุ่ม "${title}" ในรายการแล้ว`, false);
+}
+
+function removePendingCustomGroup(key) {
+  const idx = pendingCustomGroups.findIndex(g => g.key === key);
+  if (idx >= 0) {
+    pendingCustomGroups.splice(idx, 1);
+    expandedPreviewGroupKeys.delete(key);
+    previewConsiderScore();
+  }
+}
+
+function markSessionDirty() {
+  ['btnSummarizeSession', 'btnSummarizeSessionStudents'].forEach(id => {
+    const btn = document.getElementById(id);
+    if (!btn) return;
+    btn.classList.remove('btn-secondary');
+    btn.classList.add('btn-warning');
+    btn.innerHTML = '<i class="bi bi-check2-circle me-1"></i>บันทึกคาบสอน';
+  });
+}
+
+function submitSummarizeSessionForm() {
+  const form = document.getElementById('summarizeSessionForm');
+  if (form && prepareSummarizeSessionSubmit()) {
+    form.submit();
+  }
+}
+
+let editSessionTitleModalInst = null;
+function openEditSessionTitleModal(sessId, currentTitle) {
+  document.getElementById('editSessionTitleId').value = sessId;
+  document.getElementById('editSessionTitleInput').value = currentTitle || '';
+  if (!editSessionTitleModalInst) {
+    editSessionTitleModalInst = new bootstrap.Modal(document.getElementById('editSessionTitleModal'));
+  }
+  editSessionTitleModalInst.show();
+}
+
+function prepareSummarizeSessionSubmit() {
+  const activeGroups = getIndependentConsiderGroups();
+  const payload = activeGroups.map(g => ({
+    key: g.key,
+    title: g.title,
+    student_ids: g.studentIds,
+    rule_id: g.ruleId || '',
+    points: g.points,
+    reason: g.reason || g.title,
+    apply_to_group: !!g.applyToGroup,
+    group_activity_id: g.groupActivityId || '',
+  }));
+  const hid = document.getElementById('pendingScoreGroupsJson');
+  if (hid) hid.value = JSON.stringify(payload);
+  return confirm('ยืนยันบันทึกคาบสอน? ระบบจะบันทึกคะแนนทุกกลุ่มในรายการ บันทึกประวัติ ปิดการเช็คชื่อ และรีเซ็ตหน้าจอกลับเป็นค่าเริ่มต้น');
+}
+
+function scheduleConsiderPreview() {
+  updateConsiderBadgesAndPreview();
+}
+
+function updateConsiderBadgesAndPreview() {
+  getIndependentConsiderGroups();
+  if (currentSideTab !== 'consider') return;
+  if (considerPreviewTimer) clearTimeout(considerPreviewTimer);
+  considerPreviewTimer = setTimeout(previewConsiderScore, 120);
+}
+
+function onConsiderPrefChanged(refreshPreview = false) {
+  const updates = {
+    att_target_mode: getConsiderTargetMode(),
+    att_numbers_text: (document.getElementById('considerNumbersInput')?.value || '').trim(),
+    att_rule_id: document.getElementById('lastXScoreRule')?.value || '',
+    att_points: parseFloat(document.getElementById('lastXCustomPoints')?.value || '-1') || -1,
+    att_reason: (document.getElementById('lastXCustomReason')?.value || '').trim(),
+  };
+  const grpChk = document.getElementById('lastXApplyGroupChk');
+  const grpSel = document.getElementById('lastXGroupActivitySelect');
+  if (grpChk) updates.att_apply_group = !!grpChk.checked;
+  if (grpSel && grpSel.value) updates.att_group_activity_id = grpSel.value;
+  renderConsiderGroupChips();
+  saveTeacherAttPref(updates);
+  getIndependentConsiderGroups();
+  if (refreshPreview) previewConsiderScore();
 }
 
 function onLastXRuleChange() {
@@ -2380,44 +3452,48 @@ function onLastXRuleChange() {
   if (rulePts !== null && rulePts !== '') {
     ptsInp.value = rulePts;
   }
+  onConsiderPrefChanged(true);
 }
 
-function saveLastXScore() {
-  const checkedIds = Array.from(document.querySelectorAll('.last-x-st-chk:checked')).map(el => el.value);
-  if (checkedIds.length === 0) {
-    showSeatToast('กรุณาเลือกนักเรียนอย่างน้อย 1 คน', true);
-    return;
-  }
-  const ruleId = document.getElementById('lastXScoreRule')?.value || '';
-  const pts = document.getElementById('lastXCustomPoints')?.value || '-1';
-  const reason = (document.getElementById('lastXCustomReason')?.value || '').trim();
+function buildGroupFormData(grp, actionName) {
   const fd = new FormData();
   fd.append('csrfmiddlewaretoken', CSRF_TOKEN);
-  fd.append('action', 'award');
+  fd.append('action', actionName);
   fd.append('check_date', CHECK_DATE);
   if (SESSION_ID) fd.append('session_id', SESSION_ID);
-  checkedIds.forEach(id => fd.append('student_ids', id));
-  if (ruleId) fd.append('rule_id', ruleId);
-  fd.append('points', pts);
-  if (reason) fd.append('reason', reason);
-  const applyGrpChk = document.getElementById('lastXApplyGroupChk');
-  const grpActSel = document.getElementById('lastXGroupActivitySelect');
-  if (applyGrpChk) {
-    fd.append('apply_to_group', applyGrpChk.checked ? '1' : '0');
-    if (grpActSel && grpActSel.value) fd.append('group_activity_id', grpActSel.value);
+  grp.studentIds.forEach(id => fd.append('student_ids', id));
+  fd.append('causes_json', JSON.stringify({}));
+  if (grp.ruleId) fd.append('rule_id', grp.ruleId);
+  fd.append('points', String(grp.points ?? '-1'));
+  if (grp.reason) fd.append('reason', grp.reason);
+  fd.append('apply_to_group', grp.applyToGroup ? '1' : '0');
+  if (grp.applyToGroup && grp.groupActivityId) {
+    fd.append('group_activity_id', grp.groupActivityId);
   }
+  return fd;
+}
 
-  fetch(`/api/classroom/${CLASSROOM_ID}/attendance-batch-score/`, { method: 'POST', body: fd })
-    .then(r => r.json())
-    .then(data => {
-      if (!data.ok) {
-        showSeatToast(data.error || 'เกิดข้อผิดพลาดในการบันทึกคะแนน', true);
-        return;
-      }
-      applySnapshot(data);
-      showSeatToast(data.message, false);
-    })
-    .catch(() => showSeatToast('เกิดข้อผิดพลาดในการเชื่อมต่อเซิร์ฟเวอร์', true));
+function previewConsiderScore() {
+  const activeGroups = getIndependentConsiderGroups();
+  if (activeGroups.length === 0) {
+    cachedPreviewGroups = [];
+    renderSelectedScoreBatch();
+    return;
+  }
+  Promise.all(
+    activeGroups.map(grp =>
+      fetch(`/api/classroom/${CLASSROOM_ID}/attendance-batch-score/`, {
+        method: 'POST',
+        body: buildGroupFormData(grp, 'preview'),
+      })
+        .then(r => r.json())
+        .then(data => (data && data.ok ? { ...data, key: grp.key, title: grp.title, theme: grp.theme } : null))
+        .catch(() => null)
+    )
+  ).then(results => {
+    cachedPreviewGroups = results.filter(Boolean);
+    renderSelectedScoreBatch();
+  });
 }
 
 function showSeatToast(msg, isError = false) {
@@ -2466,6 +3542,7 @@ function quickSeatCheck(r, c, studentId, checkType, extraRuleId = '', note = nul
         } catch (e) {}
       }
       showSeatToast(data.message, false);
+      markSessionDirty();
       if (data.seats) {
         applySnapshot(data);
       } else {
@@ -2588,8 +3665,11 @@ function modalSaveExtra(r, c, stId) {
   });
 }
 
+const TEMP_LAB_ROOM_ID = '{% if is_temp_lab_room and active_display_lab_room %}{{ active_display_lab_room.id }}{% endif %}';
 function refreshLiveSeating() {
-  const qs = `check_date=${encodeURIComponent(CHECK_DATE)}` + (SESSION_ID ? `&session_id=${encodeURIComponent(SESSION_ID)}` : '');
+  const qs = `check_date=${encodeURIComponent(CHECK_DATE)}`
+    + (SESSION_ID ? `&session_id=${encodeURIComponent(SESSION_ID)}` : '')
+    + (TEMP_LAB_ROOM_ID ? `&temp_lab_room_id=${encodeURIComponent(TEMP_LAB_ROOM_ID)}` : '');
   fetch(`/api/classroom/${CLASSROOM_ID}/seating-live/?${qs}`)
     .then(r => r.json())
     .then(data => { if (data.ok) applySnapshot(data); })
@@ -3317,8 +4397,11 @@ function refreshLabStatus() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+  applyTeacherAttPrefs();
   renderLiveColumnRanges(latestSnapshot);
   renderAbsentAndBatches(latestSnapshot);
+  filterAttendanceHistoryRows();
+  if (currentSideTab === 'consider') previewConsiderScore();
   refreshDesignStatus();
   refreshLabStatus();
   updateBulkLabMapCounts();
@@ -3361,26 +4444,35 @@ window.addEventListener('beforeunload', (e) => {
   }
 });
 
-let teacherRemainingSec = Number({{ current_session_remaining_seconds|default:0 }});
+let teacherElapsedSec = Number({{ current_session_elapsed_seconds|default:0 }});
 let teacherSessionIsOpen = {% if current_session and current_session.is_open %}true{% else %}false{% endif %};
+const TEACHER_SESSION_ROOM_NAME = '{{ current_session.classroom.name|default:edit_classroom.name|escapejs }}';
 function renderTeacherSessionTimer() {
   const badge = document.getElementById('teacherSessionCountdownBadge');
+  const roomBadge = document.getElementById('teacherSessionRoomBadge');
   if (!badge) return;
-  if (teacherSessionIsOpen && teacherRemainingSec > 0) {
-    const m = Math.floor(teacherRemainingSec / 60);
-    const s = teacherRemainingSec % 60;
-    badge.className = 'badge bg-success';
-    badge.innerHTML = `<i class="bi bi-clock me-1"></i>เปิดเช็คชื่อ <span id="teacherSessionTimer">${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}</span>`;
+  if (teacherSessionIsOpen) {
+    const m = Math.floor(teacherElapsedSec / 60);
+    const s = teacherElapsedSec % 60;
+    badge.className = 'badge bg-success text-white';
+    badge.style.fontSize = '0.92rem';
+    badge.innerHTML = `<i class="bi bi-clock me-1"></i>เปิดรอบเช็คชื่อ เวลา <span id="teacherSessionTimer">${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}</span>`;
+    if (roomBadge) {
+      roomBadge.className = 'badge bg-warning text-dark border border-warning-subtle';
+      roomBadge.style.fontSize = '0.92rem';
+      roomBadge.textContent = TEACHER_SESSION_ROOM_NAME;
+    }
   } else {
     badge.className = 'badge bg-secondary';
+    badge.style.fontSize = '0.92rem';
     badge.textContent = 'ปิดเช็คชื่อแล้ว';
+    if (roomBadge) roomBadge.classList.add('d-none');
   }
 }
 renderTeacherSessionTimer();
 setInterval(() => {
-  if (teacherSessionIsOpen && teacherRemainingSec > 0) {
-    teacherRemainingSec = Math.max(0, teacherRemainingSec - 1);
-    if (teacherRemainingSec === 0) teacherSessionIsOpen = false;
+  if (teacherSessionIsOpen) {
+    teacherElapsedSec += 1;
     renderTeacherSessionTimer();
   }
 }, 1000);

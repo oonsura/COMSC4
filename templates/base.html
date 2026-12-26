@@ -1,36 +1,37 @@
-{% load comsc4_tags %}<!DOCTYPE html>
+{% load static comsc4_tags %}<!DOCTYPE html>
 <html lang="th">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>{% block title %}{{ site_setting.site_title|default:"COMSC4 DEBSIRIN" }}{% endblock %}</title>
-  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet">
-  <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title>{% block title %}{{ effective_site_title|default:site_setting.site_title }}{% endblock %}</title>
+  <link href="{% static 'vendor/bootstrap/bootstrap.min.css' %}" rel="stylesheet">
+  <link href="{% static 'vendor/bootstrap-icons/bootstrap-icons.min.css' %}" rel="stylesheet">
+  <link href="{% static 'vendor/fonts/sarabun.css' %}" rel="stylesheet">
   <style>
     :root {
       {% if user.is_authenticated and user.role == 'student' %}
-      --sidebar-bg-1: {{ theme_colors.student_sidebar_bg_1|default:"#14532d" }};
-      --sidebar-bg-2: {{ theme_colors.student_sidebar_bg_2|default:"#166534" }};
-      --accent: {{ theme_colors.student_accent|default:"#eab308" }};
+      --sidebar-bg-1: {{ theme_colors.student_sidebar_bg_1|default:"#dcfce7" }};
+      --sidebar-bg-2: {{ theme_colors.student_sidebar_bg_2|default:"#fef9c3" }};
+      --accent: {{ theme_colors.student_accent|default:"#db2777" }};
       --primary: {{ theme_colors.student_primary|default:"#15803d" }};
       --topbar-bg: {{ theme_colors.student_topbar_bg|default:"#ffffff" }};
-      --topbar-text: {{ theme_colors.student_topbar_text|default:"#0f172a" }};
-      --body-bg: {{ theme_colors.student_body_bg|default:"#f1f5f9" }};
+      --topbar-text: {{ theme_colors.student_topbar_text|default:"#14532d" }};
+      --body-bg: {{ theme_colors.student_body_bg|default:"#f8fdf9" }};
       --card-bg: {{ theme_colors.student_card_bg|default:"#ffffff" }};
-      --card-header-bg: {{ theme_colors.student_card_header_bg|default:"#ffffff" }};
-      --checkin-box-bg: {{ theme_colors.student_checkin_bg|default:"#ecfdf5" }};
+      --card-header-bg: {{ theme_colors.student_card_header_bg|default:"#fce7f3" }};
+      --checkin-box-bg: {{ theme_colors.student_checkin_bg|default:"#fef9c3" }};
       {% else %}
-      --sidebar-bg-1: {{ theme_colors.teacher_sidebar_bg_1|default:"#0f4c5c" }};
-      --sidebar-bg-2: {{ theme_colors.teacher_sidebar_bg_2|default:"#1a759f" }};
-      --accent: {{ theme_colors.teacher_accent|default:"#facc15" }};
-      --primary: {{ theme_colors.teacher_primary|default:"#0f4c5c" }};
-      --topbar-bg: {{ theme_colors.teacher_topbar_bg|default:"#ffffff" }};
-      --topbar-text: {{ theme_colors.teacher_topbar_text|default:"#0f172a" }};
-      --body-bg: {{ theme_colors.teacher_body_bg|default:"#f1f5f9" }};
+      --sidebar-bg-1: {{ theme_colors.teacher_sidebar_bg_1|default:"#e0f2fe" }};
+      --sidebar-bg-2: {{ theme_colors.teacher_sidebar_bg_2|default:"#fef9c3" }};
+      --accent: {{ theme_colors.teacher_accent|default:"#111827" }};
+      --primary: {{ theme_colors.teacher_primary|default:"#0284c7" }};
+      --topbar-bg: {{ theme_colors.teacher_topbar_bg|default:"#fff7ed" }};
+      --topbar-text: {{ theme_colors.teacher_topbar_text|default:"#111827" }};
+      --body-bg: {{ theme_colors.teacher_body_bg|default:"#f8fbff" }};
       --card-bg: {{ theme_colors.teacher_card_bg|default:"#ffffff" }};
-      --card-header-bg: {{ theme_colors.teacher_card_header_bg|default:"#ffffff" }};
-      --checkin-box-bg: {{ theme_colors.teacher_checkin_bg|default:"#ecfdf5" }};
+      --card-header-bg: {{ theme_colors.teacher_card_header_bg|default:"#ffedd5" }};
+      --checkin-box-bg: {{ theme_colors.teacher_checkin_bg|default:"#fef9c3" }};
       {% endif %}
       --seat-default-bg: {{ theme_colors.seat_default_bg|default:"#ffffff" }};
       --seat-online-bg-1: {{ theme_colors.seat_online_bg_1|default:"#bbf7d0" }};
@@ -47,12 +48,12 @@
     body { background-color: var(--body-bg, #f1f5f9); min-height: 100vh; color: #0f172a; }
     .attendance-checkin-box {
       background-color: var(--checkin-box-bg, #ecfdf5) !important;
-      border: 2px solid #86efac !important;
+      border: 2px solid var(--primary) !important;
     }
     .attendance-checkin-header {
-      background-color: #dcfce7 !important;
-      color: #14532d !important;
-      border-bottom: 1px solid #86efac !important;
+      background-color: var(--card-header-bg, #ffffff) !important;
+      color: var(--topbar-text, #0f172a) !important;
+      border-bottom: 1px solid var(--primary) !important;
     }
     .sidebar .nav-sublink {
       color: rgba(255,255,255,0.85);
@@ -117,6 +118,58 @@
       transform: translateX(2px);
     }
     .sidebar .nav-link i { margin-right: 9px; font-size: 1.05rem; }
+    .sidebar.sidebar-light {
+      border-right: 1px solid rgba(15, 23, 42, 0.08);
+      box-shadow: 2px 0 12px rgba(15, 23, 42, 0.06);
+    }
+    .sidebar.sidebar-light .sidebar-brand {
+      color: var(--topbar-text);
+      border-bottom: 1px solid rgba(15, 23, 42, 0.12);
+    }
+    .sidebar.sidebar-light .text-white { color: var(--topbar-text) !important; }
+    .sidebar.sidebar-light .text-white-50 { color: rgba(15, 23, 42, 0.62) !important; }
+    .sidebar.sidebar-light .text-warning { color: var(--accent) !important; }
+    .sidebar.sidebar-light .border-white { border-color: rgba(15, 23, 42, 0.14) !important; }
+    .sidebar.sidebar-light .nav-link {
+      color: var(--topbar-text);
+      background: rgba(255, 255, 255, 0.58);
+      border-color: rgba(15, 23, 42, 0.08);
+    }
+    .sidebar.sidebar-light .nav-link:hover,
+    .sidebar.sidebar-light .nav-link.active {
+      color: #ffffff;
+      background: var(--primary);
+      border-color: var(--primary);
+    }
+    .sidebar.sidebar-light .nav-sublink {
+      color: var(--topbar-text);
+      background: rgba(255, 255, 255, 0.45);
+      border-color: rgba(15, 23, 42, 0.08);
+    }
+    .sidebar.sidebar-light .nav-sublink:hover,
+    .sidebar.sidebar-light .nav-sublink.active {
+      color: #ffffff;
+      background: var(--primary);
+    }
+    .sidebar .sidebar-dropdown-toggle[aria-expanded="true"] {
+      background: rgba(255, 255, 255, 0.12);
+      border-radius: 8px;
+      margin: 2px 6px;
+    }
+    .sidebar .collapse.show {
+      background: rgba(0, 0, 0, 0.22);
+      border-left: 3px solid var(--accent);
+      border-radius: 8px;
+      margin: 2px 8px 6px;
+      padding: 4px 0;
+    }
+    .sidebar.sidebar-light .sidebar-dropdown-toggle[aria-expanded="true"] {
+      background: rgba(15, 23, 42, 0.08);
+    }
+    .sidebar.sidebar-light .collapse.show {
+      background: rgba(15, 23, 42, 0.06);
+      border-left: 3px solid var(--primary);
+    }
     .main-content {
       margin-left: var(--sidebar-width);
       min-height: 100vh;
@@ -157,7 +210,7 @@
       justify-content: center;
       font-weight: 700;
       color: #fff;
-      background: linear-gradient(135deg, #16a34a, #ca8a04);
+      background: linear-gradient(135deg, var(--primary), var(--accent));
       border: 2px solid #fff;
       box-shadow: 0 2px 6px rgba(0,0,0,0.15);
       flex-shrink: 0;
@@ -172,6 +225,83 @@
       overflow: hidden;
       box-shadow: 0 4px 14px rgba(0,0,0,0.12);
     }
+    .btn-waitlist-star {
+      color: #dc2626;
+      background: transparent;
+      border: 1px solid rgba(220, 38, 38, 0.28);
+      border-radius: 999px;
+      padding: 0.12rem 0.5rem;
+      font-size: 1.55rem;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.3rem;
+      cursor: pointer;
+      transition: transform 0.12s ease, background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+    }
+    .btn-waitlist-star:hover,
+    .btn-waitlist-star:focus {
+      color: #ffffff;
+      background-color: #dc2626;
+      border-color: #dc2626;
+      transform: scale(1.08);
+    }
+    .btn-waitlist-star .wl-star-label {
+      font-size: 0.82rem;
+      font-weight: 600;
+      line-height: 1.1;
+    }
+    .btn-waitlist-star-input {
+      color: #dc2626;
+      border-color: #dc2626;
+      background: #fff;
+      font-size: 1.5rem;
+      line-height: 1;
+      padding: 0.18rem 0.75rem;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .btn-waitlist-star-input:hover,
+    .btn-waitlist-star-input:focus {
+      color: #fff;
+      background-color: #dc2626;
+      border-color: #dc2626;
+    }
+    /* Global TAB styling — ทำให้ Tab ทุกหน้าสังเกตง่าย ชัดเจน */
+    .nav-tabs {
+      background-color: #f1f5f9;
+      padding: 0.4rem 0.4rem 0 0.4rem;
+      border-radius: 0.6rem 0.6rem 0 0;
+      border-bottom: 2px solid #cbd5e1;
+      gap: 0.35rem;
+    }
+    .nav-tabs .nav-link {
+      background-color: #e2e8f0;
+      color: #334155;
+      border: 1.5px solid #cbd5e1;
+      border-bottom: none;
+      border-radius: 0.45rem 0.45rem 0 0;
+      font-weight: 600;
+      padding: 0.5rem 0.95rem;
+      transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    }
+    .nav-tabs .nav-link:hover {
+      background-color: #dbeafe;
+      color: #1d4ed8;
+      border-color: #93c5fd;
+    }
+    .nav-tabs .nav-link.active,
+    .nav-tabs .nav-item.show .nav-link {
+      background-color: #ffffff;
+      color: #1d4ed8;
+      font-weight: 700;
+      border-color: #2563eb #2563eb #ffffff #2563eb;
+      border-width: 2px;
+      margin-bottom: -2px;
+      box-shadow: 0 -2px 6px rgba(37, 99, 235, 0.12);
+    }
     @media (max-width: 991.98px) {
       .sidebar { transform: translateX(-100%); }
       .sidebar.show { transform: translateX(0); }
@@ -183,13 +313,15 @@
 <body>
 {% if user.is_authenticated %}
 {% with url_name=request.resolver_match.url_name %}
-<nav class="sidebar" id="sidebar">
+<nav class="sidebar{% if sidebar_is_light %} sidebar-light{% endif %}" id="sidebar">
   <div class="sidebar-brand">
-    <div class="d-flex align-items-center justify-content-center gap-2 mb-2">
-      <span class="badge bg-warning text-dark px-2 py-1 fw-bold">เขียว-เหลือง</span>
-      <span class="fw-bold">COMSC4</span>
+    <div class="d-flex flex-column align-items-center justify-content-center gap-1 mb-1">
+      <span class="badge bg-warning text-dark px-2 py-1 fw-bold">DEBSIRIN SCHOOL</span>
+      <h6 class="fw-bold mb-0 mt-1">{{ effective_site_title|default:site_setting.site_title }}</h6>
     </div>
-    <h6 class="fw-bold mb-2">{{ site_setting.site_title|default:"COMSC4 DEBSIRIN" }}</h6>
+    <div class="sidebar-semester-banner fw-bold mb-1" style="font-size:18px; line-height:1.2; margin-top:0.65em; color:var(--accent);">
+      ภาคเรียนที่ {{ current_semester|default:"2" }}
+    </div>
     <div class="pt-2 border-top border-white border-opacity-25">
       {% if user.avatar_url %}
         <img src="{{ user.avatar_url }}" alt="{{ user.get_full_name }}" class="avatar-circle avatar-lg mb-2">
@@ -215,18 +347,19 @@
 
   <ul class="nav flex-column py-2">
     {% if user.role == 'student' %}
+      <li class="nav-item">
+        <a class="nav-link {% if url_name == 'student_dashboard' %}active{% endif %}" href="{% url 'core:student_dashboard' %}">
+          <i class="bi bi-house-door-fill"></i>แดชบอร์ด
+        </a>
+      </li>
+
       <a class="d-flex align-items-center justify-content-between text-decoration-none pe-3 sidebar-dropdown-toggle"
          data-bs-toggle="collapse" href="#studentMainNav" role="button"
-         aria-expanded="{% if 'studentMainNav' in student_sidebar_open %}{% if student_sidebar_open.studentMainNav %}true{% else %}false{% endif %}{% elif url_name == 'student_dashboard' or url_name == 'student_scores' or url_name == 'student_profile' %}true{% else %}false{% endif %}">
+         aria-expanded="{% if 'studentMainNav' in student_sidebar_open %}{% if student_sidebar_open.studentMainNav %}true{% else %}false{% endif %}{% elif url_name == 'student_scores' or url_name == 'student_profile' %}true{% else %}false{% endif %}">
         <div class="sidebar-section">ข้อมูลส่วนตัว</div>
         <i class="bi bi-chevron-down text-white-50" style="font-size:0.75rem;"></i>
       </a>
-      <div class="collapse {% if 'studentMainNav' in student_sidebar_open %}{% if student_sidebar_open.studentMainNav %}show{% endif %}{% elif url_name == 'student_dashboard' or url_name == 'student_scores' or url_name == 'student_profile' %}show{% endif %}" id="studentMainNav">
-        <li class="nav-item">
-          <a class="nav-link {% if url_name == 'student_dashboard' %}active{% endif %}" href="{% url 'core:student_dashboard' %}">
-            <i class="bi bi-house-door-fill"></i>แดชบอร์ด
-          </a>
-        </li>
+      <div class="collapse {% if 'studentMainNav' in student_sidebar_open %}{% if student_sidebar_open.studentMainNav %}show{% endif %}{% elif url_name == 'student_scores' or url_name == 'student_profile' %}show{% endif %}" id="studentMainNav">
         <li class="nav-item">
           <a class="nav-link {% if url_name == 'student_scores' %}active{% endif %}" href="{% url 'core:student_scores' %}">
             <i class="bi bi-trophy-fill"></i>คะแนน
@@ -264,7 +397,7 @@
             </a>
             {% for nl in nav_lessons %}
             <a class="nav-sublink {% if url_name == 'student_lessons' and selected_lesson_id == nl.id %}active{% endif %}" href="{% url 'core:student_lessons' %}?lesson_id={{ nl.id }}">
-              <span class="text-truncate">หน่วยที่ {{ nl.unit_number }}: {{ nl.title }}</span>
+              <span class="text-truncate">{{ nl.unit_number }}: {{ nl.title }}</span>
             </a>
             {% endfor %}
           </div>
@@ -273,7 +406,7 @@
           <a class="nav-link {% if url_name == 'student_activities' %}active{% endif %}"
              data-bs-toggle="collapse" href="#studentActivitiesNav" role="button"
              aria-expanded="{% if 'studentActivitiesNav' in student_sidebar_open %}{% if student_sidebar_open.studentActivitiesNav %}true{% else %}false{% endif %}{% elif url_name == 'student_activities' %}true{% else %}false{% endif %}">
-            <i class="bi bi-easel2-fill"></i><span>กิจกรรม</span>
+            <i class="bi bi-easel2-fill"></i><span>ใบงาน / กิจกรรม</span>
             {% if student_pending_activities_count %}
               <span class="badge bg-danger ms-2">ค้าง {{ student_pending_activities_count }}</span>
             {% endif %}
@@ -281,12 +414,16 @@
           </a>
           <div class="collapse {% if 'studentActivitiesNav' in student_sidebar_open %}{% if student_sidebar_open.studentActivitiesNav %}show{% endif %}{% elif url_name == 'student_activities' %}show{% endif %}" id="studentActivitiesNav">
             <a class="nav-sublink {% if url_name == 'student_activities' and not selected_filter_activity_id %}active{% endif %}" href="{% url 'core:student_activities' %}?activity_id=all">
-              <span><i class="bi bi-list-task me-1"></i>กิจกรรมทั้งหมด</span>
+              <span><i class="bi bi-list-task me-1"></i>ใบงาน / กิจกรรมทั้งหมด</span>
               {% if student_pending_activities_count %}<span class="badge bg-warning text-dark">ค้าง {{ student_pending_activities_count }}</span>{% endif %}
             </a>
-            {% for na in nav_activities %}
+            {% for np in nav_activity_periods %}
+            <div class="px-3 pt-2 pb-1 text-warning fw-bold text-truncate" style="font-size:0.72rem;">
+              <i class="bi bi-folder2-open me-1"></i>{{ np.label }}
+            </div>
+            {% for na in np.activities %}
             <a class="nav-sublink {% if url_name == 'student_activities' and selected_filter_activity_id == na.id %}active{% endif %}" href="{% url 'core:student_activities' %}?activity_id={{ na.id }}">
-              <span class="text-truncate" style="max-width:140px;">{{ na.title }}</span>
+              <span class="text-truncate" style="max-width:140px;">{{ na.order_no }}: {{ na.title }}</span>
               {% if na.is_submitted_by_me %}
                 <span class="badge bg-success">ส่งแล้ว</span>
               {% else %}
@@ -294,17 +431,101 @@
               {% endif %}
             </a>
             {% endfor %}
+            {% endfor %}
           </div>
         </li>
       </div>
 
+      {% if student_is_homeroom %}
+      <a class="d-flex align-items-center justify-content-between text-decoration-none pe-3 sidebar-dropdown-toggle"
+         data-bs-toggle="collapse" href="#studentHomeroomNav" role="button"
+         aria-expanded="{% if 'student_homeroom_' in url_name %}true{% else %}false{% endif %}">
+        <div class="sidebar-section">
+          ห้องของฉัน ({{ homeroom_classroom.name|default:homeroom_class_code }})
+          {% if homeroom_total_alerts_count %}
+            <span class="badge bg-danger ms-1">{{ homeroom_total_alerts_count }}</span>
+          {% endif %}
+        </div>
+        <i class="bi bi-chevron-down text-white-50" style="font-size:0.75rem;"></i>
+      </a>
+      <div class="collapse {% if 'student_homeroom_' in url_name %}show{% endif %}" id="studentHomeroomNav">
+        {% if homeroom_profile_open %}
+        <li class="nav-item">
+          <a class="nav-link {% if url_name == 'student_homeroom_profile' %}active{% endif %}" href="{% url 'core:student_homeroom_profile' %}">
+            <i class="bi bi-person-vcard-fill"></i>รายละเอียดส่วนตัว
+            {% if homeroom_profile_incomplete %}
+              <span class="badge bg-warning text-dark ms-auto">กรอกข้อมูล</span>
+            {% endif %}
+          </a>
+        </li>
+        {% endif %}
+        {% if homeroom_personality_open %}
+        <li class="nav-item">
+          <a class="nav-link {% if url_name == 'student_homeroom_personality' %}active{% endif %}" href="{% url 'core:student_homeroom_personality' %}">
+            <i class="bi bi-stars"></i>แบบวิเคราะห์ลักษณะ
+            {% if homeroom_personality_pending %}
+              <span class="badge bg-info text-dark ms-auto">ทำแบบประเมิน</span>
+            {% endif %}
+          </a>
+        </li>
+        {% endif %}
+        <li class="nav-item">
+          <a class="nav-link {% if url_name == 'student_homeroom_members' %}active{% endif %}" href="{% url 'core:student_homeroom_members' %}">
+            <i class="bi bi-people-fill"></i>สมาชิก
+          </a>
+        </li>
+        <li class="nav-item">
+          <a class="nav-link {% if url_name == 'student_homeroom_contacts' %}active{% endif %}" href="{% url 'core:student_homeroom_contacts' %}">
+            <i class="bi bi-telephone-fill"></i>ข้อมูลการติดต่อ
+          </a>
+        </li>
+        <li class="nav-item">
+          <a class="nav-link {% if url_name == 'student_homeroom_duty' %}active{% endif %}" href="{% url 'core:student_homeroom_duty' %}">
+            <i class="bi bi-calendar-event-fill"></i>หน้าที่รับผิดชอบ
+            {% if homeroom_today_duty %}
+              <span class="badge bg-danger ms-auto">เวรวันนี้!</span>
+            {% elif homeroom_upcoming_duties %}
+              <span class="badge bg-warning text-dark ms-auto">{{ homeroom_upcoming_duties|length }}</span>
+            {% endif %}
+          </a>
+        </li>
+        <li class="nav-item">
+          <a class="nav-link {% if url_name == 'student_homeroom_groups' %}active{% endif %}" href="{% url 'core:student_homeroom_groups' %}">
+            <i class="bi bi-diagram-3-fill"></i>กลุ่มงาน
+            {% if homeroom_pending_groups_count %}
+              <span class="badge bg-warning text-dark ms-auto">{{ homeroom_pending_groups_count }}</span>
+            {% endif %}
+          </a>
+        </li>
+        <li class="nav-item">
+          <a class="nav-link {% if url_name == 'student_homeroom_waitlist' %}active{% endif %}" href="{% url 'core:student_homeroom_waitlist' %}">
+            <i class="bi bi-list-check"></i>ตารางว่าที่
+          </a>
+        </li>
+        <li class="nav-item">
+          <a class="nav-link {% if url_name == 'student_homeroom_polls' %}active{% endif %}" href="{% url 'core:student_homeroom_polls' %}">
+            <i class="bi bi-check2-square"></i>ลงคะแนนเสียง
+            {% if homeroom_pending_polls_count %}
+              <span class="badge bg-danger ms-auto">{{ homeroom_pending_polls_count }}</span>
+            {% endif %}
+          </a>
+        </li>
+        <li class="nav-item">
+          <a class="nav-link {% if url_name == 'student_homeroom_grades' %}active{% endif %}" href="{% url 'core:student_homeroom_grades' %}">
+            <i class="bi bi-award-fill"></i>ผลการเรียน
+          </a>
+        </li>
+      </div>
+      {% endif %}
+
+      {% if games_enabled %}
       <a class="d-flex align-items-center justify-content-between text-decoration-none pe-3 sidebar-dropdown-toggle"
          data-bs-toggle="collapse" href="#studentGamesNav" role="button"
-         aria-expanded="{% if 'studentGamesNav' in student_sidebar_open %}{% if student_sidebar_open.studentGamesNav %}true{% else %}false{% endif %}{% elif url_name == 'student_sorting' or 'student_bingo' in url_name %}true{% else %}false{% endif %}">
+         aria-expanded="{% if 'studentGamesNav' in student_sidebar_open %}{% if student_sidebar_open.studentGamesNav %}true{% else %}false{% endif %}{% elif url_name == 'student_sorting' or url_name == 'student_algo_game' or 'student_bingo' in url_name %}true{% else %}false{% endif %}">
         <div class="sidebar-section">กิจกรรมเกม</div>
         <i class="bi bi-chevron-down text-white-50" style="font-size:0.75rem;"></i>
       </a>
-      <div class="collapse {% if 'studentGamesNav' in student_sidebar_open %}{% if student_sidebar_open.studentGamesNav %}show{% endif %}{% elif url_name == 'student_sorting' or 'student_bingo' in url_name %}show{% endif %}" id="studentGamesNav">
+      <div class="collapse {% if 'studentGamesNav' in student_sidebar_open %}{% if student_sidebar_open.studentGamesNav %}show{% endif %}{% elif url_name == 'student_sorting' or url_name == 'student_algo_game' or 'student_bingo' in url_name %}show{% endif %}" id="studentGamesNav">
         {% if site_setting.bingo_menu_open %}
         <li class="nav-item">
           <a class="nav-link {% if 'student_bingo' in url_name %}active{% endif %}" href="{% url 'core:student_bingo_list' %}">
@@ -316,30 +537,47 @@
         {% if site_setting.sorting_menu_open %}
         <li class="nav-item">
           <a class="nav-link {% if url_name == 'student_sorting' %}active{% endif %}" href="{% url 'core:student_sorting' %}">
-            <i class="bi bi-bar-chart-steps"></i>เรียงลำดับ (Sorting)
+            <i class="bi bi-bar-chart-steps"></i>เรียงลำดับ
             {% if active_sorting_count %}<span class="badge bg-warning text-dark ms-auto">{{ active_sorting_count }}</span>{% endif %}
           </a>
         </li>
         {% endif %}
+        {% if site_setting.linear_search_menu_open %}
+        <li class="nav-item">
+          <a class="nav-link {% if url_name == 'student_algo_game' and algo_meta.slug == 'linear-search' %}active{% endif %}" href="{% url 'core:student_algo_game' 'linear-search' %}">
+            <i class="bi bi-search"></i>การค้นหาข้อมูลแบบเรียงลำดับ
+          </a>
+        </li>
+        {% endif %}
+        {% if site_setting.binary_search_menu_open %}
+        <li class="nav-item">
+          <a class="nav-link {% if url_name == 'student_algo_game' and algo_meta.slug == 'binary-search' %}active{% endif %}" href="{% url 'core:student_algo_game' 'binary-search' %}">
+            <i class="bi bi-diagram-2-fill"></i>การค้นหาข้อมูลแบบเรียงทวิภาค
+          </a>
+        </li>
+        {% endif %}
+        {% if site_setting.leap_year_menu_open %}
+        <li class="nav-item">
+          <a class="nav-link {% if url_name == 'student_algo_game' and algo_meta.slug == 'leap-year' %}active{% endif %}" href="{% url 'core:student_algo_game' 'leap-year' %}">
+            <i class="bi bi-calendar-check-fill"></i>ปีอธิกสุรทิน
+          </a>
+        </li>
+        {% endif %}
       </div>
+      {% endif %}
     {% endif %}
 
     {% if user.is_teacher_role %}
       <a class="d-flex align-items-center justify-content-between text-decoration-none pe-3 sidebar-dropdown-toggle"
          data-bs-toggle="collapse" href="#teacherMainNav" role="button"
-         aria-expanded="{% if url_name == 'teacher_dashboard' or url_name == 'teacher_students' or url_name == 'teacher_student_edit' or url_name == 'teacher_import_students' or url_name == 'teacher_attendance' or url_name == 'teacher_lessons_quizzes' or url_name == 'teacher_activities' or url_name == 'teacher_activity_create' or url_name == 'teacher_activity_edit' or url_name == 'teacher_presentations' or url_name == 'teacher_submissions' %}true{% else %}false{% endif %}">
-        <div class="sidebar-section">ผู้ดูแล / ครูผู้สอน</div>
+         aria-expanded="{% if url_name == 'teacher_dashboard' or url_name == 'teacher_attendance' or url_name == 'teacher_lessons_quizzes' or url_name == 'teacher_lesson_access' or url_name == 'teacher_activities' or url_name == 'teacher_activity_create' or url_name == 'teacher_activity_edit' or url_name == 'teacher_presentations' or url_name == 'teacher_submissions' %}true{% else %}false{% endif %}">
+        <div class="sidebar-section">บทเรียน กิจกรรม</div>
         <i class="bi bi-chevron-down text-white-50" style="font-size:0.75rem;"></i>
       </a>
-      <div class="collapse {% if url_name == 'teacher_dashboard' or url_name == 'teacher_students' or url_name == 'teacher_student_edit' or url_name == 'teacher_import_students' or url_name == 'teacher_attendance' or url_name == 'teacher_lessons_quizzes' or url_name == 'teacher_activities' or url_name == 'teacher_activity_create' or url_name == 'teacher_activity_edit' or url_name == 'teacher_presentations' or url_name == 'teacher_submissions' %}show{% endif %}" id="teacherMainNav">
+      <div class="collapse {% if url_name == 'teacher_dashboard' or url_name == 'teacher_attendance' or url_name == 'teacher_lessons_quizzes' or url_name == 'teacher_lesson_access' or url_name == 'teacher_activities' or url_name == 'teacher_activity_create' or url_name == 'teacher_activity_edit' or url_name == 'teacher_presentations' or url_name == 'teacher_submissions' %}show{% endif %}" id="teacherMainNav">
         <li class="nav-item">
           <a class="nav-link {% if url_name == 'teacher_dashboard' %}active{% endif %}" href="{% url 'core:teacher_dashboard' %}">
-            <i class="bi bi-speedometer2"></i>แดชบอร์ดครูผู้สอน
-          </a>
-        </li>
-        <li class="nav-item">
-          <a class="nav-link {% if url_name == 'teacher_students' or url_name == 'teacher_student_edit' or url_name == 'teacher_import_students' %}active{% endif %}" href="{% url 'core:teacher_students' %}">
-            <i class="bi bi-people-fill"></i>จัดการนักเรียน
+            <i class="bi bi-speedometer2"></i>แดชบอร์ด
           </a>
         </li>
         <li class="nav-item">
@@ -350,6 +588,11 @@
         <li class="nav-item">
           <a class="nav-link {% if url_name == 'teacher_lessons_quizzes' %}active{% endif %}" href="{% url 'core:teacher_lessons_quizzes' %}">
             <i class="bi bi-book-half"></i>บทเรียน
+          </a>
+        </li>
+        <li class="nav-item">
+          <a class="nav-link {% if url_name == 'teacher_lesson_access' %}active{% endif %}" href="{% url 'core:teacher_lesson_access' %}">
+            <i class="bi bi-person-check-fill"></i>การเข้าใช้บทเรียน
           </a>
         </li>
         <li class="nav-item">
@@ -370,13 +613,14 @@
         </li>
       </div>
 
+      {% if games_enabled %}
       <a class="d-flex align-items-center justify-content-between text-decoration-none pe-3 sidebar-dropdown-toggle"
          data-bs-toggle="collapse" href="#teacherGamesNav" role="button"
-         aria-expanded="{% if 'teacher_sorting' in url_name or 'teacher_bingo' in url_name or url_name == 'teacher_lotto_manage' %}true{% else %}false{% endif %}">
+         aria-expanded="{% if 'teacher_sorting' in url_name or 'teacher_bingo' in url_name or url_name == 'teacher_lotto_manage' or url_name == 'teacher_algo_game' %}true{% else %}false{% endif %}">
         <div class="sidebar-section">ระบบเกม</div>
         <i class="bi bi-chevron-down text-white-50" style="font-size:0.75rem;"></i>
       </a>
-      <div class="collapse {% if 'teacher_sorting' in url_name or 'teacher_bingo' in url_name or url_name == 'teacher_lotto_manage' %}show{% endif %}" id="teacherGamesNav">
+      <div class="collapse {% if 'teacher_sorting' in url_name or 'teacher_bingo' in url_name or url_name == 'teacher_lotto_manage' or url_name == 'teacher_algo_game' %}show{% endif %}" id="teacherGamesNav">
         <li class="nav-item">
           <a class="nav-link {% if url_name == 'teacher_bingo_manage' or url_name == 'teacher_bingo_control' or url_name == 'teacher_bingo_stats' %}active{% endif %}" href="{% url 'core:teacher_bingo_manage' %}">
             <i class="bi bi-grid-3x3"></i>วงล้อ Bingo
@@ -393,19 +637,42 @@
           </a>
         </li>
         <li class="nav-item">
-          <a class="nav-link" href="{% url 'core:student_sorting' %}">
-            <i class="bi bi-controller"></i>ทดลองเล่นมุมมองนักเรียน
+          <a class="nav-link {% if url_name == 'teacher_algo_game' and algo_meta.slug == 'linear-search' %}active{% endif %}" href="{% url 'core:teacher_algo_game' 'linear-search' %}">
+            <i class="bi bi-search"></i>การค้นหาข้อมูลแบบเรียงลำดับ
+          </a>
+        </li>
+        <li class="nav-item">
+          <a class="nav-link {% if url_name == 'teacher_algo_game' and algo_meta.slug == 'binary-search' %}active{% endif %}" href="{% url 'core:teacher_algo_game' 'binary-search' %}">
+            <i class="bi bi-diagram-2-fill"></i>การค้นหาข้อมูลแบบเรียงทวิภาค
+          </a>
+        </li>
+        <li class="nav-item">
+          <a class="nav-link {% if url_name == 'teacher_algo_game' and algo_meta.slug == 'leap-year' %}active{% endif %}" href="{% url 'core:teacher_algo_game' 'leap-year' %}">
+            <i class="bi bi-calendar-check-fill"></i>ปีอธิกสุรทิน
           </a>
         </li>
       </div>
+      {% endif %}
 
       <a class="d-flex align-items-center justify-content-between text-decoration-none pe-3 sidebar-dropdown-toggle"
          data-bs-toggle="collapse" href="#teacherSettingsNav" role="button"
-         aria-expanded="{% if url_name == 'teacher_scores' or url_name == 'admin_oauth_settings' or url_name == 'admin_manage_staff' or url_name == 'admin_session_settings' or url_name == 'admin_rank_settings' or url_name == 'admin_data_files' %}true{% else %}false{% endif %}">
+         aria-expanded="{% if url_name == 'teacher_students' or url_name == 'teacher_student_edit' or url_name == 'teacher_import_students' or url_name == 'teacher_eduprint_import' or url_name == 'teacher_scores' or url_name == 'admin_oauth_settings' or url_name == 'admin_manage_staff' or url_name == 'admin_session_settings' or url_name == 'admin_rank_settings' or url_name == 'admin_data_files' %}true{% else %}false{% endif %}">
         <div class="sidebar-section">ตั้งค่าระบบ</div>
         <i class="bi bi-chevron-down text-white-50" style="font-size:0.75rem;"></i>
       </a>
-      <div class="collapse {% if url_name == 'teacher_scores' or url_name == 'admin_oauth_settings' or url_name == 'admin_manage_staff' or url_name == 'admin_session_settings' or url_name == 'admin_rank_settings' or url_name == 'admin_data_files' %}show{% endif %}" id="teacherSettingsNav">
+      <div class="collapse {% if url_name == 'teacher_students' or url_name == 'teacher_student_edit' or url_name == 'teacher_import_students' or url_name == 'teacher_eduprint_import' or url_name == 'teacher_scores' or url_name == 'admin_oauth_settings' or url_name == 'admin_manage_staff' or url_name == 'admin_session_settings' or url_name == 'admin_rank_settings' or url_name == 'admin_data_files' %}show{% endif %}" id="teacherSettingsNav">
+        {% if user.is_admin_role %}
+        <li class="nav-item">
+          <a class="nav-link {% if url_name == 'admin_oauth_settings' %}active{% endif %}" href="{% url 'core:admin_oauth_settings' %}">
+            <i class="bi bi-palette-fill"></i>ตั้งค่าทั่วไป
+          </a>
+        </li>
+        {% endif %}
+        <li class="nav-item">
+          <a class="nav-link {% if url_name == 'teacher_students' or url_name == 'teacher_student_edit' or url_name == 'teacher_import_students' or url_name == 'teacher_eduprint_import' %}active{% endif %}" href="{% url 'core:teacher_students' %}">
+            <i class="bi bi-people-fill"></i>จัดการนักเรียน
+          </a>
+        </li>
         <li class="nav-item">
           <a class="nav-link {% if url_name == 'teacher_scores' %}active{% endif %}" href="{% url 'core:teacher_scores' %}">
             <i class="bi bi-award-fill"></i>ระบบคะแนน &amp; กฎคะแนน
@@ -423,21 +690,65 @@
           </a>
         </li>
         <li class="nav-item">
-          <a class="nav-link {% if url_name == 'admin_oauth_settings' %}active{% endif %}" href="{% url 'core:admin_oauth_settings' %}">
-            <i class="bi bi-palette-fill"></i>ตั้งค่าทั่วไป สีธีม OAuth &amp; AI
-          </a>
-        </li>
-        <li class="nav-item">
-          <a class="nav-link {% if url_name == 'admin_manage_staff' %}active{% endif %}" href="{% url 'core:admin_manage_staff' %}">
-            <i class="bi bi-person-gear"></i>จัดการ Admin / ผู้ดูแล
-          </a>
-        </li>
-        <li class="nav-item">
-          <a class="nav-link {% if url_name == 'admin_session_settings' %}active{% endif %}" href="{% url 'core:admin_session_settings' %}">
-            <i class="bi bi-shield-lock-fill"></i>ตั้งค่า 1-Session ต่อบัญชี
+          <a class="nav-link {% if url_name == 'admin_manage_staff' or url_name == 'admin_session_settings' %}active{% endif %}" href="{% url 'core:admin_manage_staff' %}">
+            <i class="bi bi-person-gear"></i>จัดการผู้ดูแล
           </a>
         </li>
         {% endif %}
+      </div>
+
+      <a class="d-flex align-items-center justify-content-between text-decoration-none pe-3 sidebar-dropdown-toggle"
+         data-bs-toggle="collapse" href="#teacherHomeroomNav" role="button"
+         aria-expanded="{% if 'homeroom_' in url_name and 'student_homeroom_' not in url_name or 'teacher_vote_summary' in url_name %}true{% else %}false{% endif %}">
+        <div class="sidebar-section">ห้องของฉัน{% if homeroom_classroom %} ({{ homeroom_classroom.name }}){% endif %}</div>
+        <i class="bi bi-chevron-down text-white-50" style="font-size:0.75rem;"></i>
+      </a>
+      <div class="collapse {% if 'homeroom_' in url_name and 'student_homeroom_' not in url_name or 'teacher_vote_summary' in url_name %}show{% endif %}" id="teacherHomeroomNav">
+        <li class="nav-item">
+          <a class="nav-link {% if url_name == 'homeroom_dashboard' %}active{% endif %}" href="{% url 'core:homeroom_dashboard' %}">
+            <i class="bi bi-house-heart-fill"></i>แดชบอร์ดห้องของฉัน
+          </a>
+        </li>
+        <li class="nav-item">
+          <a class="nav-link {% if url_name == 'homeroom_members' %}active{% endif %}" href="{% url 'core:homeroom_members' %}">
+            <i class="bi bi-person-badge-fill"></i>สมาชิก
+          </a>
+        </li>
+        <li class="nav-item">
+          <a class="nav-link {% if url_name == 'homeroom_contacts' %}active{% endif %}" href="{% url 'core:homeroom_contacts' %}">
+            <i class="bi bi-telephone-fill"></i>ข้อมูลการติดต่อ
+          </a>
+        </li>
+        <li class="nav-item">
+          <a class="nav-link {% if url_name == 'homeroom_duty' or url_name == 'homeroom_waitlist' or url_name == 'homeroom_groups' %}active{% endif %}" href="{% url 'core:homeroom_duty' %}">
+            <i class="bi bi-calendar-week-fill"></i>หน้าที่รับผิดชอบ
+          </a>
+        </li>
+        <li class="nav-item">
+          <a class="nav-link {% if url_name == 'homeroom_profile_summary' or url_name == 'homeroom_personality_summary' %}active{% endif %}" href="{% url 'core:homeroom_profile_summary' %}">
+            <i class="bi bi-pie-chart-fill"></i>สรุปผล
+          </a>
+        </li>
+        <li class="nav-item">
+          <a class="nav-link {% if url_name == 'homeroom_grades' %}active{% endif %}" href="{% url 'core:homeroom_grades' %}">
+            <i class="bi bi-award-fill"></i>ผลการเรียน
+          </a>
+        </li>
+        <li class="nav-item">
+          <a class="nav-link {% if url_name == 'homeroom_finance' %}active{% endif %}" href="{% url 'core:homeroom_finance' %}">
+            <i class="bi bi-wallet2"></i>บัญชีห้อง
+          </a>
+        </li>
+        <li class="nav-item">
+          <a class="nav-link {% if 'teacher_vote_summary' in url_name or url_name == 'homeroom_polls' %}active{% endif %}" href="{% url 'core:teacher_vote_summary_list' %}">
+            <i class="bi bi-bar-chart-line-fill"></i>สรุปแบบประเมิน
+          </a>
+        </li>
+        <li class="nav-item">
+          <a class="nav-link {% if url_name == 'homeroom_settings' %}active{% endif %}" href="{% url 'core:homeroom_settings' %}">
+            <i class="bi bi-gear-fill"></i>ตั้งค่าห้องของฉัน
+          </a>
+        </li>
       </div>
     {% endif %}
 
@@ -456,18 +767,23 @@
       <button class="btn btn-sm btn-outline-secondary d-lg-none" onclick="document.getElementById('sidebar').classList.toggle('show')">
         <i class="bi bi-list fs-5"></i>
       </button>
-      <span class="fw-bold topbar-page-title">{% block page_header %}{{ site_setting.site_subtitle }}{% endblock %}</span>
-      {% if user.is_teacher_role %}
-        <span class="badge bg-primary-subtle text-primary border border-primary-subtle d-none d-md-inline">ปีการศึกษา {{ site_setting.current_academic_year|default:"2569" }}</span>
-      {% endif %}
+      <span class="fw-bold topbar-page-title">{% block page_header %}{{ effective_site_subtitle|default:site_setting.site_subtitle }}{% endblock %}</span>
+      <span class="badge d-none d-md-inline" style="background:var(--primary);color:#fff;">
+        ปีการศึกษา {{ site_setting.current_academic_year|default:"2569" }} · ภาคเรียนที่ {{ current_semester|default:"2" }} ({{ effective_site_title|default:site_setting.site_title }})
+      </span>
     </div>
     <div class="d-flex align-items-center gap-3">
+      {% if is_impersonating_student %}
+        <a href="{% url 'core:stop_impersonate_student' %}" class="btn btn-sm btn-dark fw-bold">
+          <i class="bi bi-arrow-return-left me-1"></i>กลับสู่บัญชีครู/ผู้ดูแล
+        </a>
+      {% endif %}
       {% if user.role == 'student' %}
         <span class="badge bg-success-subtle text-success border border-success-subtle px-3 py-2">
           <i class="bi bi-google me-1"></i>{{ user.email }}
         </span>
       {% endif %}
-      <a href="{% url 'core:student_profile' %}" class="text-decoration-none d-flex align-items-center gap-2">
+      <a href="{% url 'core:student_profile' %}" class="text-decoration-none d-flex align-items-center gap-2" title="ข้อมูลส่วนตัว">
         {% if user.avatar_url %}
           <img src="{{ user.avatar_url }}" class="avatar-circle" style="width:34px;height:34px;">
         {% else %}
@@ -479,24 +795,146 @@
   </div>
 
   <div class="content-area">
+    {% if is_impersonating_student %}
+      <div class="alert alert-warning border-warning d-flex flex-wrap align-items-center gap-2 shadow-sm mb-3 py-2">
+        <div>
+          <i class="bi bi-eye-fill me-2"></i>
+          <strong>โหมดดูมุมมองนักเรียน:</strong> กำลังใช้งานเสมือน <strong>{{ user.get_full_name }}</strong> ({{ user.student_id }})
+        </div>
+      </div>
+    {% endif %}
+    {% if student_is_homeroom and homeroom_today_duty %}
+      <div class="alert alert-danger border-danger d-flex flex-wrap justify-content-between align-items-center gap-2 shadow-sm mb-3 py-2">
+        <div>
+          <i class="bi bi-bell-fill me-2"></i>
+          <strong>แจ้งเตือนเวรประจำวัน:</strong> วันนี้คุณมีหน้าที่เวรประจำวันของห้อง {{ homeroom_classroom.name|default:homeroom_class_code }} กรุณาปฏิบัติหน้าที่ให้เรียบร้อย
+        </div>
+        <a href="{% url 'core:student_homeroom_duty' %}" class="btn btn-sm btn-danger fw-bold">ดูตารางเวรประจำวัน</a>
+      </div>
+    {% endif %}
+    {% block top_messages %}
     {% for m in messages %}
       <div class="alert alert-{% if m.tags == 'error' %}danger{% else %}{{ m.tags|default:'info' }}{% endif %} alert-dismissible fade show shadow-sm" role="alert">
         <i class="bi bi-info-circle-fill me-2"></i>{{ m }}
         <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
       </div>
     {% endfor %}
+    {% endblock %}
     {% block content %}{% endblock %}
   </div>
 </div>
 {% endwith %}
 {% endif %}
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="{% static 'vendor/bootstrap/bootstrap.bundle.min.js' %}"></script>
 {% if user.is_authenticated and user.role == 'student' %}
+<!-- หน้าต่างบังคับให้นักเรียนระบุที่นั่ง (font ขนาด 40px) -->
+<div class="modal fade" id="studentSelfSeatModal" data-bs-backdrop="static" data-bs-keyboard="false" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow-lg">
+      <div class="modal-header bg-primary text-white">
+        <h5 class="modal-title fw-bold"><i class="bi bi-pc-display me-2"></i>ระบุหมายเลขเครื่องที่นั่งของคุณ</h5>
+        {% if is_impersonating_student %}
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" onclick="window._impersonateDismissedSelfSeat = true;" title="ปิดหน้าต่างชั่วคราว"></button>
+        {% endif %}
+      </div>
+      <div class="modal-body text-center p-4">
+        <div id="selfSeatConflictAlert" class="alert alert-danger fw-bold d-none text-start"></div>
+        <div id="selfSeatErrorAlert" class="alert alert-warning fw-bold d-none text-start"></div>
+        <p class="text-muted mb-3">กรุณากรอกหมายเลขเครื่องคอมพิวเตอร์ที่ตนเองนั่งเรียนในคาบนี้</p>
+        <input type="text" id="selfSeatLabelInput" class="form-control text-center fw-bold mx-auto border-primary border-2"
+               style="font-size: 40px; height: 78px; max-width: 240px;" placeholder="เช่น 30" autocomplete="off">
+        <div class="mt-3">
+          <button type="button" id="btnSubmitSelfSeat" class="btn btn-success btn-lg fw-bold px-5" onclick="submitStudentSelfSeat()">
+            <i class="bi bi-check2-circle me-1"></i>ยืนยันที่นั่ง
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
 <script>
 function getCsrfTokenValue() {
   const m = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
   return m ? decodeURIComponent(m[1]) : '{{ csrf_token|escapejs }}';
 }
+let selfSeatModalInst = null;
+function renderSelfSeatConflict(peers, seatLabel) {
+  const alertEl = document.getElementById('selfSeatConflictAlert');
+  if (!alertEl) return;
+  if (!peers || peers.length <= 1) {
+    alertEl.classList.add('d-none');
+    alertEl.innerHTML = '';
+    return;
+  }
+  const names = peers.map(p => `#${p.class_number} ${p.name} (${p.checked_at}น.)`).join('<br>');
+  alertEl.innerHTML = `<i class="bi bi-exclamation-triangle-fill me-1"></i>แจ้งเตือนเนื่องจากระบุที่นั่งซ้ำกัน (เครื่อง ${seatLabel}):<br><div class="small fw-normal mt-1">${names}</div><div class="small mt-1">กรุณาตรวจสอบและระบุหมายเลขเครื่องที่นั่งใหม่</div>`;
+  alertEl.classList.remove('d-none');
+}
+function checkStudentSelfSeatStatus() {
+  fetch('/api/student/self-seat/')
+    .then(r => r.json())
+    .then(data => {
+      if (!data || !data.ok) return;
+      const el = document.getElementById('studentSelfSeatModal');
+      if (!el) return;
+      if (!selfSeatModalInst) selfSeatModalInst = new bootstrap.Modal(el);
+      if (data.needs_seat && !window._impersonateDismissedSelfSeat) {
+        if (data.is_conflict) {
+          renderSelfSeatConflict(data.conflict_peers, data.current_seat);
+        } else {
+          renderSelfSeatConflict([], '');
+        }
+        if (!el.classList.contains('show')) {
+          selfSeatModalInst.show();
+          setTimeout(() => { document.getElementById('selfSeatLabelInput')?.focus(); }, 250);
+        }
+      } else if (el.classList.contains('show')) {
+        selfSeatModalInst.hide();
+      }
+    })
+    .catch(() => {});
+}
+function submitStudentSelfSeat() {
+  const inp = document.getElementById('selfSeatLabelInput');
+  const errEl = document.getElementById('selfSeatErrorAlert');
+  const val = (inp ? inp.value : '').trim();
+  if (errEl) errEl.classList.add('d-none');
+  if (!val) {
+    if (errEl) { errEl.innerText = 'กรุณากรอกเลขเครื่องที่นั่ง'; errEl.classList.remove('d-none'); }
+    return;
+  }
+  const fd = new FormData();
+  fd.append('csrfmiddlewaretoken', getCsrfTokenValue());
+  fd.append('seat_label', val);
+  fetch('/api/student/self-seat/', { method: 'POST', body: fd })
+    .then(r => r.json())
+    .then(data => {
+      if (!data.ok) {
+        if (errEl) { errEl.innerText = data.error || 'เกิดข้อผิดพลาด'; errEl.classList.remove('d-none'); }
+        return;
+      }
+      if (data.is_conflict) {
+        renderSelfSeatConflict(data.conflict_peers, data.seat_label);
+      } else {
+        renderSelfSeatConflict([], '');
+        if (selfSeatModalInst) selfSeatModalInst.hide();
+        if (window.location.pathname.includes('/student/attendance')) {
+          window.location.reload();
+        }
+      }
+    })
+    .catch(() => {
+      if (errEl) { errEl.innerText = 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้'; errEl.classList.remove('d-none'); }
+    });
+}
+document.addEventListener('DOMContentLoaded', () => {
+  const inp = document.getElementById('selfSeatLabelInput');
+  if (inp) {
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submitStudentSelfSeat(); } });
+  }
+  checkStudentSelfSeatStatus();
+  setInterval(checkStudentSelfSeatStatus, 3000);
+});
 window.saveStudentUiPref = function(payload) {
   try {
     fetch("{% url 'core:api_student_ui_pref' %}", {
@@ -524,5 +962,74 @@ document.addEventListener('DOMContentLoaded', function() {
 </script>
 {% endif %}
 {% block extra_js %}{% endblock %}
+<script id="globalDualSaveScript">
+(function() {
+  window.refreshDualSaveButtons = function() {
+    const vh = window.innerHeight || 768;
+    const docScrolls = document.documentElement.scrollHeight > vh * 1.15;
+    document.querySelectorAll('form').forEach(function(form) {
+      if ((form.getAttribute('method') || '').toLowerCase() !== 'post') return;
+      if (form.dataset.noDualSave === '1' || form.closest('.modal')) return;
+      if (form.offsetParent === null) return;
+
+      const saveBtns = Array.from(form.querySelectorAll('button[type="submit"]:not(.auto-top-save-btn)')).filter(function(b) {
+        if (b.offsetParent === null) return false;
+        const txt = (b.textContent || '').trim();
+        return /(บันทึก|ส่งคำตอบ|ส่งผลงาน)/.test(txt) && !/(ลบ|ล้าง|ยกเลิก|รีเซ็ต|ส่งออก|คัดลอก)/.test(txt);
+      });
+      if (!saveBtns.length) return;
+      if (saveBtns.length >= 2) {
+        const oldBar = form.querySelector(':scope > .auto-top-save-bar');
+        if (oldBar) oldBar.classList.add('d-none');
+        return;
+      }
+
+      const rect = form.getBoundingClientRect();
+      const needsDual = (rect.height > vh * 0.85) || (docScrolls && rect.height > vh * 0.65);
+      let topBar = form.querySelector(':scope > .auto-top-save-bar');
+
+      if (!needsDual) {
+        if (topBar) topBar.classList.add('d-none');
+        return;
+      }
+
+      const origBtn = saveBtns[saveBtns.length - 1];
+      if (!topBar) {
+        topBar = document.createElement('div');
+        topBar.className = 'auto-top-save-bar d-flex justify-content-end mb-2 no-print';
+        const cloneBtn = document.createElement('button');
+        cloneBtn.type = 'button';
+        cloneBtn.className = origBtn.className + ' auto-top-save-btn';
+        cloneBtn.innerHTML = origBtn.innerHTML;
+        cloneBtn.addEventListener('click', function() {
+          origBtn.click();
+        });
+        topBar.appendChild(cloneBtn);
+        form.insertBefore(topBar, form.firstChild);
+      } else {
+        const cloneBtn = topBar.querySelector('.auto-top-save-btn');
+        if (cloneBtn) {
+          cloneBtn.disabled = !!origBtn.disabled;
+          cloneBtn.innerHTML = origBtn.innerHTML;
+        }
+        topBar.classList.remove('d-none');
+      }
+    });
+  };
+
+  let dualTimer = null;
+  function scheduleDualSaveRefresh() {
+    clearTimeout(dualTimer);
+    dualTimer = setTimeout(window.refreshDualSaveButtons, 120);
+  }
+  document.addEventListener('DOMContentLoaded', function() {
+    window.refreshDualSaveButtons();
+    setTimeout(window.refreshDualSaveButtons, 200);
+  });
+  window.addEventListener('resize', scheduleDualSaveRefresh);
+  document.addEventListener('shown.bs.tab', scheduleDualSaveRefresh);
+  document.addEventListener('shown.bs.collapse', scheduleDualSaveRefresh);
+})();
+</script>
 </body>
 </html>

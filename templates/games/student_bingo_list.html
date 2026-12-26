@@ -1,6 +1,6 @@
 {% extends 'base.html' %}
-{% block title %}ห้องเกม Bingo - COMSC4{% endblock %}
-{% block page_header %}เลือกห้องเกม Bingo (เล่นพร้อมกันทั้งระดับ &amp; หาผู้ชนะแต่ละห้องต่อเนื่อง){% endblock %}
+{% block title %}เกม Bingo ห้องเรียน - {{ effective_site_title|default:site_setting.site_title }}{% endblock %}
+{% block page_header %}เกม Bingo ห้องเรียน{% endblock %}
 {% block content %}
 <div class="row g-3">
   {% for r in rooms %}

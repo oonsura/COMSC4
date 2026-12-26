@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}ทดลองกรอก / แก้ไขรายละเอียดส่วนตัว (ห้องของฉัน){% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <h3 class="mb-0">
+      <i class="bi bi-person-vcard me-2 text-primary"></i>
+      {% if target_student %}
+        แก้ไขรายละเอียดส่วนตัวของนักเรียน
+      {% else %}
+        เปิดดูและทดลองกรอกรายละเอียดส่วนตัว
+      {% endif %}
+    </h3>
+    {% if hr_cls %}
+      <small class="text-muted">ห้องประจำชั้น: <strong>{{ hr_cls.name }} ({{ hr_cls.code }})</strong> · {{ field_rows|length }} หัวข้อที่เปิดใช้งาน</small>
+    {% endif %}
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    <a href="{% url 'core:homeroom_settings' %}#hrSetProfile" class="btn btn-outline-secondary btn-sm">
+      <i class="bi bi-sliders me-1"></i>กลับหน้าตั้งค่าแบบฟอร์ม
+    </a>
+    <a href="{% url 'core:homeroom_members' %}" class="btn btn-outline-primary btn-sm">
+      <i class="bi bi-people me-1"></i>หน้าสมาชิก
+    </a>
+  </div>
+</div>
+
+<!-- แถบเลือกโหมด: ทดลองใช้งาน (Sandbox) หรือเลือกแก้ไขนักเรียนรายบุคคล -->
+<div class="card shadow-sm mb-3">
+  <div class="card-body py-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <form method="get" class="d-flex flex-wrap align-items-center gap-2 m-0">
+      <label class="small fw-semibold mb-0">เลือกโหมดใช้งาน:</label>
+      <select name="student_id" class="form-select form-select-sm" style="min-width:280px;" onchange="this.form.submit()">
+        <option value="">-- โหมดทดลองกรอกแบบฟอร์ม (ไม่กระทบข้อมูลนักเรียนจริง) --</option>
+        {% for st in students %}
+          <option value="{{ st.id }}" {% if target_student and target_student.id == st.id %}selected{% endif %}>
+            แก้ไขข้อมูล: {{ st.class_number }}. {{ st.get_full_name }} ({{ st.student_id }})
+          </option>
+        {% endfor %}
+      </select>
+    </form>
+
+    <div class="d-flex align-items-center gap-2">
+      <span id="profileOverallBadge" class="badge {% if is_completed %}bg-success{% else %}bg-warning text-dark{% endif %}">
+        {% if is_completed %}
+          <i class="bi bi-check-circle me-1"></i>กรอกข้อมูลที่บังคับครบแล้ว
+        {% else %}
+          <i class="bi bi-exclamation-circle me-1"></i>ยังกรอกข้อบังคับไม่ครบ ({{ missing_required|length }} ข้อ)
+        {% endif %}
+      </span>
+
+      {% if not target_student and has_preview_data %}
+      <form method="post" class="m-0">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="reset_preview">
+        <button type="submit" class="btn btn-outline-danger btn-sm py-0">
+          <i class="bi bi-arrow-counterclockwise me-1"></i>ล้างค่าที่ทดลองกรอก
+        </button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+{% if target_student %}
+<div class="alert alert-primary py-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
+  <div>
+    <i class="bi bi-pencil-square me-1"></i>
+    <strong>โหมดแก้ไขรายละเอียดส่วนตัวนักเรียน:</strong>
+    {{ target_student.class_number }}. {{ target_student.get_full_name }} ({{ target_student.student_id }})
+  </div>
+  <a href="{% url 'core:homeroom_profile_preview' %}" class="btn btn-sm btn-outline-primary bg-white">สลับไปโหมดทดลองกรอก</a>
+</div>
+{% else %}
+<div class="alert alert-info py-2">
+  <i class="bi bi-eye me-1"></i>
+  <strong>โหมดเปิดดูและทดลองใช้งานแบบฟอร์ม:</strong>
+  คุณสามารถทดลองกรอกและกดส่งเพื่อตรวจสอบรูปแบบแบบฟอร์มเหมือนฝั่งนักเรียนได้จริง โดยข้อมูลที่ทดลองกรอกจะเก็บชั่วคราวและไม่บันทึกทับข้อมูลนักเรียน
+</div>
+{% endif %}
+
+{% include "homeroom/_profile_tabs_form.html" with preview_mode=True %}
+{% endblock %}
+{% block extra_js %}
+{% include "homeroom/_profile_tabs_js.html" with preview_mode=True %}
+{% endblock %}

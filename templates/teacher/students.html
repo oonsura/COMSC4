@@ -1,48 +1,113 @@
 {% extends 'base.html' %}
-{% block title %}จัดการนักเรียน - COMSC4{% endblock %}
-{% block page_header %}จัดการนักเรียน (รายชื่อ · นำเข้า CSV/Excel · แก้ไขข้อมูลและรูปประจำตัว){% endblock %}
+{% block title %}จัดการนักเรียน - {{ effective_site_title|default:site_setting.site_title }}{% endblock %}
+{% block page_header %}จัดการนักเรียน (ปีการศึกษา {{ selected_year }}){% endblock %}
 {% block content %}
 <ul class="nav nav-pills mb-3 gap-2">
   <li class="nav-item">
-    <a class="nav-link active fw-bold" href="{% url 'core:teacher_students' %}">
+    <a class="nav-link active fw-bold" href="{% url 'core:teacher_students' %}?year={{ selected_year|urlencode }}&room={{ selected_room|urlencode }}">
       <i class="bi bi-people-fill me-1"></i>รายชื่อนักเรียน
     </a>
   </li>
   <li class="nav-item">
-    <a class="nav-link bg-white border fw-bold" href="{% url 'core:teacher_import_students' %}">
+    <a class="nav-link bg-white border fw-bold" href="{% url 'core:teacher_import_students' %}?year={{ selected_year|urlencode }}">
       <i class="bi bi-file-earmark-arrow-up-fill text-success me-1"></i>นำเข้ารายชื่อนักเรียน (CSV / Excel)
     </a>
   </li>
+  <li class="nav-item">
+    <a class="nav-link bg-white border fw-bold" href="{% url 'core:teacher_eduprint_import' %}?year={{ selected_year|urlencode }}">
+      <i class="bi bi-cloud-download-fill text-primary me-1"></i>นำเข้าจาก EDUPRINT API
+    </a>
+  </li>
 </ul>
+
+{% if is_past_year %}
+<div class="alert alert-warning border-warning d-flex flex-wrap justify-content-between align-items-center gap-2 shadow-sm mb-3">
+  <div>
+    <i class="bi bi-clock-history me-2"></i>
+    <b>กำลังดูข้อมูลปีการศึกษาที่ผ่านมา ({{ selected_year }}):</b>
+    มีนักเรียนทั้งหมด <b>{{ year_total_count }}</b> คน (สามารถแก้ไขหรือลบรายชื่อได้ แต่ไม่สามารถใช้ล็อกอินในปีปัจจุบัน {{ cur_yr }} ได้)
+  </div>
+  <a href="{% url 'core:teacher_students' %}?year={{ cur_yr|urlencode }}&room={{ selected_room|urlencode }}" class="btn btn-sm btn-dark fw-bold">
+    <i class="bi bi-arrow-return-left me-1"></i>กลับสู่ปีปัจจุบัน ({{ cur_yr }})
+  </a>
+</div>
+{% elif year_total_count == 0 %}
+<div class="alert alert-info border-info d-flex flex-wrap justify-content-between align-items-center gap-2 shadow-sm mb-3">
+  <div>
+    <i class="bi bi-info-circle-fill me-2"></i>
+    <b>ปีการศึกษา {{ selected_year }} ยังไม่มีรายชื่อนักเรียน:</b>
+    กรุณานำเข้ารายชื่อนักเรียน (CSV / Excel) หรือเพิ่มนักเรียนรายคนสำหรับปีการศึกษานี้
+  </div>
+  <a href="{% url 'core:teacher_import_students' %}?year={{ selected_year|urlencode }}" class="btn btn-sm btn-primary fw-bold">
+    <i class="bi bi-file-earmark-arrow-up-fill me-1"></i>นำเข้ารายชื่อนักเรียนปี {{ selected_year }}
+  </a>
+</div>
+{% endif %}
+
 <div class="card mb-3">
   <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
     <form method="get" class="d-flex flex-wrap gap-2 align-items-center">
+      <span class="small fw-bold text-muted">ปี:</span>
+      <select name="year" class="form-select form-select-sm fw-bold border-primary" style="width:auto;" onchange="this.form.submit()">
+        {% for y in all_years %}
+        <option value="{{ y }}" {% if y == selected_year %}selected{% endif %}>{{ y }}</option>
+        {% endfor %}
+      </select>
       <select name="room" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()">
         <option value="all" {% if selected_room == 'all' %}selected{% endif %}>ทุกห้องเรียน</option>
         {% for c in classrooms %}
-        <option value="{{ c.code }}" {% if c.code == selected_room %}selected{% endif %}>{{ c.name }} (ห้อง {{ c.code }})</option>
+        <option value="{{ c.code }}" {% if c.code == selected_room %}selected{% endif %}>{{ c.name }}</option>
         {% endfor %}
       </select>
-      <input type="text" name="q" class="form-control form-control-sm" style="width:220px;" placeholder="ค้นหาเลขประจำตัว / ชื่อ..." value="{{ q }}">
+      <input type="text" name="q" class="form-control form-control-sm" style="width:200px;" placeholder="ค้นหาเลขประจำตัว / ชื่อ..." value="{{ q }}">
       <button type="submit" class="btn btn-sm btn-primary"><i class="bi bi-search me-1"></i>ค้นหา</button>
     </form>
     <div class="d-flex flex-wrap gap-2">
-      <a href="{% url 'core:teacher_import_students' %}" class="btn btn-sm btn-primary fw-bold">
-        <i class="bi bi-file-earmark-arrow-up-fill me-1"></i>Import / Preview รายชื่อ (CSV / Excel)
+      <a href="{% url 'core:teacher_import_students' %}?year={{ selected_year|urlencode }}" class="btn btn-sm btn-primary fw-bold">
+        <i class="bi bi-file-earmark-arrow-up-fill me-1"></i>นำเข้า / Preview
       </a>
-      <a href="?room={{ selected_room }}&q={{ q }}&export=xlsx" class="btn btn-sm btn-outline-success fw-bold">
-        <i class="bi bi-file-earmark-excel me-1"></i>Export Excel (.xlsx)
+      <a href="{% url 'core:teacher_eduprint_import' %}?year={{ selected_year|urlencode }}" class="btn btn-sm btn-outline-primary fw-bold">
+        <i class="bi bi-cloud-download-fill me-1"></i>ดึงจาก EDUPRINT API
+      </a>
+      <a href="{% url 'core:teacher_students_report' %}?year={{ selected_year|urlencode }}{% if selected_room and selected_room != 'all' %}&rooms={{ selected_room|urlencode }}{% endif %}" class="btn btn-sm btn-info text-dark fw-bold">
+        <i class="bi bi-file-earmark-ruled-fill me-1"></i>สร้างรายงาน
+      </a>
+      <a href="?year={{ selected_year|urlencode }}&room={{ selected_room|urlencode }}&q={{ q|urlencode }}&export=xlsx" class="btn btn-sm btn-outline-success fw-bold">
+        <i class="bi bi-file-earmark-excel me-1"></i>Export Excel
       </a>
       <button type="button" class="btn btn-sm btn-success fw-bold" data-bs-toggle="modal" data-bs-target="#addStudentModal">
-        <i class="bi bi-person-plus-fill me-1"></i>เพิ่มนักเรียนรายคน
+        <i class="bi bi-person-plus-fill me-1"></i>เพิ่มนักเรียน
       </button>
     </div>
   </div>
+
+  <!-- แถบเครื่องมือจัดการลบรายชื่อ (เลือกลบหลายรายการ / ลบทั้งหมด โดยยืนยันด้วยรหัสผ่าน) -->
+  <div class="px-3 py-2 bg-light border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <div class="small fw-semibold text-secondary">
+      แสดง <b>{{ total_filtered_count }}</b> คน (รวมทั้งปี {{ selected_year }}: <b>{{ year_total_count }}</b> คน)
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+      <button type="button" class="btn btn-sm btn-outline-danger fw-bold" id="btnDeleteSelectedStudents"
+              disabled onclick="openDeleteSelectedStudentsModal()">
+        <i class="bi bi-trash3-fill me-1"></i>ลบที่เลือก (<span id="selectedStudentsCount">0</span> คน)
+      </button>
+      <button type="button" class="btn btn-sm btn-danger fw-bold"
+              {% if year_total_count == 0 %}disabled{% endif %}
+              onclick="openDeleteAllStudentsModal()">
+        <i class="bi bi-exclamation-triangle-fill me-1"></i>ลบทั้งหมด
+      </button>
+    </div>
+  </div>
+
   <div class="card-body p-0">
     <div class="table-responsive">
       <table class="table table-hover align-middle mb-0">
         <thead class="table-light">
           <tr>
+            <th style="width:40px;" class="text-center">
+              <input type="checkbox" class="form-check-input" id="chkSelectAllStudents" title="เลือกทั้งหมดในหน้านี้"
+                     onchange="toggleAllStudentCheckboxes(this.checked)">
+            </th>
             <th>รูปประจำตัว</th>
             <th>เลขประจำตัว</th>
             <th>อีเมลโรงเรียน (OAuth)</th>
@@ -57,6 +122,11 @@
         <tbody>
           {% for st in students %}
           <tr>
+            <td class="text-center">
+              <input type="checkbox" class="form-check-input stu-select-chk" value="{{ st.id }}"
+                     data-label="{{ st.student_id }} {{ st.get_full_name }}"
+                     onchange="syncStudentSelectionState()">
+            </td>
             <td>
               {% if st.avatar_url %}
                 <img src="{{ st.avatar_url }}" class="avatar-circle" style="width:42px;height:42px;">
@@ -71,14 +141,22 @@
             <td>{{ st.class_number }}</td>
             <td><span class="badge bg-light text-dark border">{{ st.group_name }}</span></td>
             <td class="text-end"><span class="badge bg-success fs-6">{{ st.total_score|floatformat:1 }}</span></td>
-            <td class="text-end">
-              <a href="{% url 'core:teacher_student_edit' st.id %}" class="btn btn-sm btn-outline-primary">
+            <td class="text-end text-nowrap">
+              <a href="{% url 'core:teacher_impersonate_student' st.id %}" class="btn btn-sm btn-outline-info me-1" title="เข้าดูและใช้งานเสมือนนักเรียนคนนี้">
+                <i class="bi bi-eye-fill"></i>
+              </a>
+              <a href="{% url 'core:teacher_student_edit' st.id %}" class="btn btn-sm btn-outline-primary me-1">
                 <i class="bi bi-pencil-square me-1"></i>แก้ไขรูป/ข้อมูล
               </a>
+              <button type="button" class="btn btn-sm btn-outline-danger"
+                      title="ลบนักเรียนคนนี้"
+                      onclick="openDeleteSingleStudentModal({{ st.id }}, '{{ st.student_id|escapejs }} {{ st.get_full_name|escapejs }}')">
+                <i class="bi bi-trash-fill"></i>
+              </button>
             </td>
           </tr>
           {% empty %}
-          <tr><td colspan="9" class="text-center text-muted py-4">ไม่พบข้อมูลนักเรียน</td></tr>
+          <tr><td colspan="10" class="text-center text-muted py-4">ไม่พบข้อมูลนักเรียนในปีการศึกษา {{ selected_year }}</td></tr>
           {% endfor %}
         </tbody>
       </table>
@@ -93,39 +171,46 @@
       <form method="post">
         {% csrf_token %}
         <input type="hidden" name="action" value="create_student">
+        <input type="hidden" name="year" value="{{ selected_year }}">
         <div class="modal-header">
-          <h6 class="modal-title fw-bold">เพิ่มข้อมูลนักเรียนใหม่ (ผูกอีเมล s[รหัส]@debsirin.ac.th อัตโนมัติ)</h6>
+          <h6 class="modal-title fw-bold">เพิ่มข้อมูลนักเรียนใหม่ ปีการศึกษา {{ selected_year }} (ผูกอีเมล s[รหัส]@debsirin.ac.th อัตโนมัติ)</h6>
           <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
         </div>
         <div class="modal-body">
           <div class="row g-2">
             <div class="col-md-6">
               <label class="form-label small fw-bold">เลขประจำตัว 5 หลัก</label>
-              <input type="text" name="student_id" class="form-control" pattern="\d{5}" placeholder="เช่น 54321" required>
+              <div class="input-group">
+                <input type="text" name="student_id" id="addStuIdInput" class="form-control" pattern="\d{5}" placeholder="เช่น 54321" required>
+                <button type="button" class="btn btn-outline-primary fw-bold" onclick="fetchAddStudentFromEduprint()" title="ดึงข้อมูลนักเรียนรายคนจาก EDUPRINT API">
+                  <i class="bi bi-cloud-download"></i>
+                </button>
+              </div>
+              <div class="small mt-1 d-none" id="addStuEduprintMsg"></div>
             </div>
             <div class="col-md-6">
               <label class="form-label small fw-bold">คำนำหน้า</label>
-              <input type="text" name="title_prefix" class="form-control" value="นาย">
+              <input type="text" name="title_prefix" id="addStuPrefixInput" class="form-control" value="นาย">
             </div>
             <div class="col-md-6">
               <label class="form-label small fw-bold">ชื่อ</label>
-              <input type="text" name="first_name" class="form-control" required>
+              <input type="text" name="first_name" id="addStuFirstInput" class="form-control" required>
             </div>
             <div class="col-md-6">
               <label class="form-label small fw-bold">นามสกุล</label>
-              <input type="text" name="last_name" class="form-control" required>
+              <input type="text" name="last_name" id="addStuLastInput" class="form-control" required>
             </div>
             <div class="col-md-4">
               <label class="form-label small fw-bold">ห้องเรียน</label>
-              <select name="room_code" class="form-select">
+              <select name="room_code" id="addStuRoomSelect" class="form-select">
                 {% for c in classrooms %}
-                <option value="{{ c.code }}">{{ c.name }}</option>
+                <option value="{{ c.code }}" {% if c.code == selected_room %}selected{% endif %}>{{ c.name }}</option>
                 {% endfor %}
               </select>
             </div>
             <div class="col-md-4">
               <label class="form-label small fw-bold">เลขที่</label>
-              <input type="number" name="class_number" class="form-control" value="1" required>
+              <input type="number" name="class_number" id="addStuNoInput" class="form-control" value="1" required>
             </div>
             <div class="col-md-4">
               <label class="form-label small fw-bold">กลุ่มเรียน</label>
@@ -140,4 +225,167 @@
     </div>
   </div>
 </div>
+
+<!-- Modal ยืนยันรหัสผ่านก่อนลบรายชื่อนักเรียน -->
+<div class="modal fade" id="deleteStudentsPasswordModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <form method="post" class="modal-content border-danger border-2" id="deleteStudentsModalForm">
+      {% csrf_token %}
+      <input type="hidden" name="action" id="delStuAction" value="delete_selected_students">
+      <input type="hidden" name="year" value="{{ selected_year }}">
+      <input type="hidden" name="room" value="{{ selected_room }}">
+      <input type="hidden" name="q" value="{{ q }}">
+      <div id="delStuHiddenIdsWrap"></div>
+
+      <div class="modal-header bg-danger text-white">
+        <h6 class="modal-title fw-bold"><i class="bi bi-exclamation-octagon-fill me-2"></i>ยืนยันการลบรายชื่อนักเรียน (ปีการศึกษา {{ selected_year }})</h6>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="alert alert-danger small fw-semibold mb-3" id="delStuWarningText">
+          คำเตือน: ข้อมูลนักเรียน คะแนน และผลงานส่งงานของนักเรียนที่ลบจะถูกลบออกจากระบบถาวร
+        </div>
+
+        <div class="mb-3 d-none" id="delStuScopeWrap">
+          <label class="form-label small fw-bold">ขอบเขตการลบทั้งหมด</label>
+          <select name="delete_scope" class="form-select form-select-sm fw-bold">
+            <option value="filtered">เฉพาะตามตัวกรองปัจจุบัน ({{ total_filtered_count }} คน)</option>
+            <option value="year">นักเรียนทั้งหมดในปีการศึกษา {{ selected_year }} ({{ year_total_count }} คน)</option>
+          </select>
+        </div>
+
+        <label class="form-label small fw-bold text-dark">รหัสผ่านยืนยันของบัญชี {{ user.username }} <span class="text-danger">*</span></label>
+        <input type="password" name="confirm_password" id="delStuPasswordInput" class="form-control fw-bold" required
+               placeholder="กรอกรหัสผ่านของบัญชี {{ user.username }} เพื่อยืนยันการลบ">
+      </div>
+      <div class="modal-footer bg-light">
+        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">ยกเลิก</button>
+        <button type="submit" class="btn btn-danger btn-sm fw-bold">
+          <i class="bi bi-trash-fill me-1"></i>ยืนยันลบรายชื่อนักเรียน
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+function syncStudentSelectionState() {
+  const chks = Array.from(document.querySelectorAll('.stu-select-chk'));
+  const checked = chks.filter(c => c.checked);
+  const countEl = document.getElementById('selectedStudentsCount');
+  const btn = document.getElementById('btnDeleteSelectedStudents');
+  const master = document.getElementById('chkSelectAllStudents');
+  if (countEl) countEl.textContent = String(checked.length);
+  if (btn) btn.disabled = (checked.length === 0);
+  if (master) master.checked = (chks.length > 0 && checked.length === chks.length);
+}
+
+function toggleAllStudentCheckboxes(isChecked) {
+  document.querySelectorAll('.stu-select-chk').forEach(c => { c.checked = !!isChecked; });
+  syncStudentSelectionState();
+}
+
+function _openStuDeleteModal(action, ids, warningMsg, showScope) {
+  document.getElementById('delStuAction').value = action;
+  document.getElementById('delStuWarningText').innerText = warningMsg;
+  document.getElementById('delStuPasswordInput').value = '';
+  const wrap = document.getElementById('delStuHiddenIdsWrap');
+  wrap.innerHTML = '';
+  (ids || []).forEach(id => {
+    const inp = document.createElement('input');
+    inp.type = 'hidden';
+    inp.name = 'student_ids';
+    inp.value = String(id);
+    wrap.appendChild(inp);
+  });
+  const scopeWrap = document.getElementById('delStuScopeWrap');
+  if (scopeWrap) scopeWrap.classList.toggle('d-none', !showScope);
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('deleteStudentsPasswordModal')).show();
+}
+
+function openDeleteSelectedStudentsModal() {
+  const checked = Array.from(document.querySelectorAll('.stu-select-chk:checked'));
+  if (!checked.length) return;
+  const ids = checked.map(c => c.value);
+  _openStuDeleteModal(
+    'delete_selected_students',
+    ids,
+    `คุณกำลังจะลบรายชื่อนักเรียนที่เลือกจำนวน ${ids.length} คน ออกจากปีการศึกษา {{ selected_year|escapejs }} อย่างถาวร`,
+    false
+  );
+}
+
+function openDeleteSingleStudentModal(stuId, stuLabel) {
+  _openStuDeleteModal(
+    'delete_selected_students',
+    [stuId],
+    `ยืนยันลบนักเรียน "${stuLabel}" ออกจากปีการศึกษา {{ selected_year|escapejs }} อย่างถาวร?`,
+    false
+  );
+}
+
+function openDeleteAllStudentsModal() {
+  _openStuDeleteModal(
+    'delete_all_students',
+    [],
+    'คำเตือนสำคัญ! คุณกำลังจะลบรายชื่อนักเรียนทั้งหมดตามขอบเขตที่เลือก (ไม่สามารถกู้คืนได้)',
+    true
+  );
+}
+
+async function fetchAddStudentFromEduprint() {
+  const sidEl = document.getElementById('addStuIdInput');
+  const msgEl = document.getElementById('addStuEduprintMsg');
+  const sid = (sidEl ? sidEl.value : '').trim();
+  if (!msgEl) return;
+  if (!sid) {
+    msgEl.className = 'small mt-1 text-danger';
+    msgEl.textContent = 'กรุณากรอกเลขประจำตัวนักเรียนก่อนกดดึงข้อมูล';
+    return;
+  }
+  msgEl.className = 'small mt-1 text-muted';
+  msgEl.textContent = 'กำลังดึงข้อมูลจาก EDUPRINT...';
+  try {
+    const resp = await fetch(`/api/eduprint/students/${encodeURIComponent(sid)}/?year={{ selected_year|urlencode }}`, {
+      credentials: 'same-origin',
+    });
+    const data = await resp.json();
+    if (!resp.ok || !data.ok || !data.item) {
+      msgEl.className = 'small mt-1 text-danger';
+      msgEl.textContent = data.error || 'ไม่พบข้อมูลนักเรียนใน EDUPRINT';
+      return;
+    }
+    const it = data.item;
+    let prefix = 'นาย';
+    let firstName = (it.first_name || '').trim();
+    for (const pf of ['เด็กชาย', 'เด็กหญิง', 'นางสาว', 'นาย', 'นาง', 'ด.ช.', 'ด.ญ.', 'น.ส.']) {
+      if (firstName.startsWith(pf) && firstName.length > pf.length) {
+        prefix = pf;
+        firstName = firstName.slice(pf.length).trim();
+        break;
+      }
+    }
+    document.getElementById('addStuPrefixInput').value = prefix;
+    document.getElementById('addStuFirstInput').value = firstName;
+    document.getElementById('addStuLastInput').value = (it.last_name || '').trim();
+    if (it.no && /^\d+$/.test(String(it.no))) {
+      document.getElementById('addStuNoInput').value = String(it.no);
+    }
+    const roomSel = document.getElementById('addStuRoomSelect');
+    if (roomSel && data.suggested_room_code) {
+      const hasOpt = Array.from(roomSel.options).some(o => o.value === data.suggested_room_code);
+      if (hasOpt) roomSel.value = data.suggested_room_code;
+    }
+    const advTxt = (it.advisors || []).join(', ');
+    const srcTxt = data.is_offline_fallback ? ' (แคชออฟไลน์)' : '';
+    msgEl.className = 'small mt-1 text-success';
+    msgEl.textContent = `ดึงสำเร็จ${srcTxt}: ${it.level}/${it.room}` + (it.elective ? ` · วิชาเลือก: ${it.elective}` : '') + (advTxt ? ` · ที่ปรึกษา: ${advTxt}` : '');
+  } catch (err) {
+    msgEl.className = 'small mt-1 text-danger';
+    msgEl.textContent = 'เกิดข้อผิดพลาดในการเชื่อมต่อเซิร์ฟเวอร์';
+  }
+}
+</script>
 {% endblock %}

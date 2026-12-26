@@ -1,6 +1,6 @@
 {% extends 'base.html' %}
-{% block title %}ควบคุม DSBasicSorting (Form2) - COMSC4{% endblock %}
-{% block page_header %}ระบบควบคุมและติดตามการเล่น DSBasicSorting แบบ Real-time (Bubble ฟองสบู่ / Selection แบบเลือก / Insertion แบบแทรก){% endblock %}
+{% block title %}ควบคุมเรียงลำดับ (Sorting) - {{ effective_site_title|default:site_setting.site_title }}{% endblock %}
+{% block page_header %}ควบคุมกิจกรรมเรียงลำดับ (Sorting){% endblock %}
 {% block extra_css %}
 <style>
   .ctrl-listbox {
@@ -104,13 +104,18 @@
       </span>
       {% endif %}
     </div>
-    <form method="post" class="d-inline">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="toggle_main_menu">
-      <button type="submit" class="btn btn-sm {% if site_setting.sorting_menu_open %}btn-success{% else %}btn-secondary{% endif %} fw-bold">
-        <i class="bi bi-power me-1"></i>เมนูหลักนักเรียน: {% if site_setting.sorting_menu_open %}เปิดอยู่{% else %}ซ่อนอยู่{% endif %}
-      </button>
-    </form>
+    <div class="d-flex flex-wrap gap-2">
+      <a href="{% url 'core:student_sorting' %}" class="btn btn-sm btn-outline-primary fw-bold">
+        <i class="bi bi-controller me-1"></i>ทดลองเล่นมุมมองนักเรียน
+      </a>
+      <form method="post" class="d-inline">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="toggle_main_menu">
+        <button type="submit" class="btn btn-sm {% if site_setting.sorting_menu_open %}btn-success{% else %}btn-secondary{% endif %} fw-bold">
+          <i class="bi bi-power me-1"></i>เมนูหลักนักเรียน: {% if site_setting.sorting_menu_open %}เปิดอยู่{% else %}ซ่อนอยู่{% endif %}
+        </button>
+      </form>
+    </div>
   </div>
 </div>
 

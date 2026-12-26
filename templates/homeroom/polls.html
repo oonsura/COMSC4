@@ -1,0 +1,190 @@
+{% extends "base.html" %}
+{% block title %}ลงคะแนนเสียง (ห้องของฉัน){% endblock %}
+{% block content %}
+{% include 'homeroom/_assessment_section_tabs.html' %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <h3 class="mb-0"><i class="bi bi-check2-square me-2 text-primary"></i>ลงคะแนนเสียงในห้องประจำชั้น</h3>
+    {% if hr_cls %}<small class="text-muted">ห้อง: <strong>{{ hr_cls.name }} ({{ hr_cls.code }})</strong></small>{% endif %}
+  </div>
+  <a href="{% url 'core:homeroom_waitlist' %}" class="btn btn-outline-warning btn-sm"><i class="bi bi-list-check me-1"></i>ดูตารางว่าที่</a>
+</div>
+
+{% if not hr_code %}
+<div class="alert alert-warning">ยังไม่ได้กำหนด ชั้น/ห้อง ประจำชั้น ใน <a href="{% url 'core:admin_oauth_settings' %}">ตั้งค่าระบบ</a></div>
+{% else %}
+
+<!-- สร้างแบบลงคะแนนเสียง -->
+<div class="card shadow-sm mb-4">
+  <div class="card-header bg-white fw-bold"><i class="bi bi-plus-circle me-1 text-success"></i>สร้างแบบลงคะแนนเสียงใหม่</div>
+  <div class="card-body">
+    <form method="post" enctype="multipart/form-data">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="create_poll">
+      <div class="row g-3 mb-3">
+        <div class="col-md-6">
+          <label class="form-label fw-semibold">หัวข้อการลงคะแนนเสียง *</label>
+          <input type="text" name="title" class="form-control" required placeholder="เช่น เลือกแบบเสื้อห้อง / นัดหมายกิจกรรม">
+        </div>
+        <div class="col-md-6">
+          <label class="form-label fw-semibold">รูปภาพประกอบหัวข้อ (ถ้ามี)</label>
+          <input type="file" name="poll_image" class="form-control" accept="image/*">
+        </div>
+        <div class="col-md-9">
+          <label class="form-label fw-semibold">คำอธิบายเพิ่มเติม</label>
+          <input type="text" name="description" class="form-control" placeholder="รายละเอียดเพิ่มเติมสำหรับนักเรียน">
+        </div>
+        <div class="col-md-3 d-flex align-items-end">
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" name="allow_multiple" value="1" id="allowMultipleChk">
+            <label class="form-check-label" for="allowMultipleChk">เลือกได้หลายตัวเลือก</label>
+          </div>
+        </div>
+      </div>
+
+      <label class="form-label fw-semibold">ตัวเลือก (แทรกรูปภาพประกอบแต่ละตัวเลือกได้)</label>
+      <div id="pollOptionsContainer" class="mb-2">
+        <div class="row g-2 mb-2 poll-opt-row">
+          <input type="hidden" name="opt_slot" value="1">
+          <div class="col-md-6"><input type="text" name="opt_text_1" class="form-control" placeholder="ตัวเลือกที่ 1" required></div>
+          <div class="col-md-5"><input type="file" name="opt_image_1" class="form-control" accept="image/*"></div>
+          <div class="col-md-1"><button type="button" class="btn btn-outline-danger w-100" onclick="this.closest('.poll-opt-row').remove()" title="ลบ">&times;</button></div>
+        </div>
+        <div class="row g-2 mb-2 poll-opt-row">
+          <input type="hidden" name="opt_slot" value="2">
+          <div class="col-md-6"><input type="text" name="opt_text_2" class="form-control" placeholder="ตัวเลือกที่ 2" required></div>
+          <div class="col-md-5"><input type="file" name="opt_image_2" class="form-control" accept="image/*"></div>
+          <div class="col-md-1"><button type="button" class="btn btn-outline-danger w-100" onclick="this.closest('.poll-opt-row').remove()" title="ลบ">&times;</button></div>
+        </div>
+      </div>
+      <div class="d-flex justify-content-between">
+        <button type="button" class="btn btn-outline-secondary btn-sm" onclick="addPollOptionRow()"><i class="bi bi-plus me-1"></i>เพิ่มตัวเลือก</button>
+        <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>สร้างแบบลงคะแนนเสียง</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- รายการโพล -->
+{% for row in polls_data %}
+<div class="card shadow-sm mb-3">
+  <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <div>
+      <span class="fw-bold fs-5">{{ row.poll.title }}</span>
+      {% if row.poll.is_open %}
+        <span class="badge bg-success ms-1">เปิดรับโหวต</span>
+      {% else %}
+        <span class="badge bg-secondary ms-1">ปิดแล้ว</span>
+      {% endif %}
+      <span class="badge bg-light text-dark border ms-1">โหวตแล้ว {{ row.total_voters }}/{{ students|length }} คน</span>
+    </div>
+    <div class="d-flex gap-2 align-items-center">
+      <form method="post" class="d-inline-flex align-items-center m-0 px-2 border rounded py-1 bg-light">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="toggle_poll_open">
+        <input type="hidden" name="poll_id" value="{{ row.poll.id }}">
+        <div class="form-check form-switch mb-0 d-inline-flex align-items-center">
+          <input class="form-check-input" type="checkbox" role="switch" id="pollOpenToggle{{ row.poll.id }}" {% if row.poll.is_open %}checked{% endif %} onchange="this.form.submit()" title="เปิด/ปิดรับโหวต">
+          <label class="form-check-label small fw-semibold ms-1" for="pollOpenToggle{{ row.poll.id }}">{% if row.poll.is_open %}เปิดรับโหวต{% else %}ปิดแล้ว{% endif %}</label>
+        </div>
+      </form>
+      <form method="post" class="d-inline" onsubmit="return confirm('ยืนยันลบแบบลงคะแนนเสียงนี้?')">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="delete_poll">
+        <input type="hidden" name="poll_id" value="{{ row.poll.id }}">
+        <button type="submit" class="btn btn-sm btn-outline-danger" title="ลบแบบลงคะแนนเสียง" aria-label="ลบ"><i class="bi bi-trash-fill"></i></button>
+      </form>
+    </div>
+  </div>
+  <div class="card-body">
+    {% if row.poll.description %}<p class="text-muted">{{ row.poll.description }}</p>{% endif %}
+    {% if row.poll.image %}
+      <div class="mb-3"><img src="{{ row.poll.image.url }}" alt="{{ row.poll.title }}" class="img-thumbnail" style="max-height:240px;"></div>
+    {% endif %}
+
+    <div class="row g-3 mb-3">
+      {% for opt in row.option_rows %}
+      <div class="col-md-6">
+        <div class="border rounded p-2 h-100">
+          <div class="d-flex justify-content-between align-items-center mb-1">
+            <strong>{{ opt.option.text }}</strong>
+            <span class="badge bg-primary">{{ opt.count }} เสียง ({{ opt.percent }}%)</span>
+          </div>
+          {% if opt.option.image %}
+            <div class="mb-2"><img src="{{ opt.option.image.url }}" alt="{{ opt.option.text }}" class="img-thumbnail" style="max-height:140px;"></div>
+          {% endif %}
+          <div class="progress mb-2" style="height:8px;">
+            <div class="progress-bar" style="width:{{ opt.percent }}%;"></div>
+          </div>
+          {% if opt.voters %}
+            <div class="small text-muted">ผู้เลือก: {% for v in opt.voters %}{{ v.class_number }}.{{ v.first_name }}{% if not forloop.last %}, {% endif %}{% endfor %}</div>
+          {% endif %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+
+    <div class="border-top pt-3 row g-3 align-items-end">
+      <div class="col-lg-6">
+        <div class="small fw-semibold text-danger mb-1">ผู้ที่ยังไม่ลงคะแนน ({{ row.non_voters|length }} คน):</div>
+        <div class="small text-muted mb-2">
+          {% for st in row.non_voters %}{{ st.class_number }}.{{ st.get_full_name }} ({{ st.student_id }}){% if not forloop.last %}, {% endif %}{% empty %}<span class="text-success">ลงคะแนนครบทุกคนแล้ว</span>{% endfor %}
+        </div>
+        {% if row.non_voters %}
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="push_poll_nonvoters_waitlist">
+          <input type="hidden" name="poll_id" value="{{ row.poll.id }}">
+          <button type="submit" class="btn-waitlist-star" title="ส่งผู้ยังไม่ลงคะแนนทั้งหมดเข้าว่าที่"><span>✪</span><span class="wl-star-label">ทั้งหมด ({{ row.non_voters|length }})</span></button>
+        </form>
+        {% endif %}
+      </div>
+      <div class="col-lg-6">
+        <form method="post" class="row g-2 align-items-end">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="push_single_waitlist">
+          <input type="hidden" name="poll_id" value="{{ row.poll.id }}">
+          <div class="col-sm-5">
+            <label class="form-label small mb-1">นำเลขประจำตัวเข้าว่าที่</label>
+            <input type="text" name="student_id" class="form-control form-control-sm" list="pollStudentList" placeholder="เช่น 51401 หรือเลือกชื่อ" required>
+          </div>
+          <div class="col-sm-4">
+            <label class="form-label small mb-1">เหตุผล</label>
+            <input type="text" name="reason" class="form-control form-control-sm" value="ยังไม่ลงคะแนน: {{ row.poll.title }}">
+          </div>
+          <div class="col-sm-3">
+            <button type="submit" class="btn-waitlist-star w-100" title="นำเลขประจำตัวเข้าว่าที่" aria-label="เข้าว่าที่">✪</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% empty %}
+  <div class="alert alert-info">ยังไม่มีแบบลงคะแนนเสียง</div>
+{% endfor %}
+
+<datalist id="pollStudentList">
+  {% for st in students %}
+    <option value="{{ st.student_id }}">{{ st.class_number }}. {{ st.get_full_name }}</option>
+  {% endfor %}
+</datalist>
+{% endif %}
+{% endblock %}
+{% block extra_js %}
+<script>
+let pollOptSlotCounter = 2;
+function addPollOptionRow() {
+  pollOptSlotCounter += 1;
+  const c = document.getElementById('pollOptionsContainer');
+  const div = document.createElement('div');
+  div.className = 'row g-2 mb-2 poll-opt-row';
+  div.innerHTML =
+    '<input type="hidden" name="opt_slot" value="' + pollOptSlotCounter + '">' +
+    '<div class="col-md-6"><input type="text" name="opt_text_' + pollOptSlotCounter + '" class="form-control" placeholder="ตัวเลือกที่ ' + pollOptSlotCounter + '" required></div>' +
+    '<div class="col-md-5"><input type="file" name="opt_image_' + pollOptSlotCounter + '" class="form-control" accept="image/*"></div>' +
+    '<div class="col-md-1"><button type="button" class="btn btn-outline-danger w-100" onclick="this.closest(\'.poll-opt-row\').remove()">&times;</button></div>';
+  c.appendChild(div);
+}
+</script>
+{% endblock %}

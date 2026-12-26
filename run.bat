@@ -16,9 +16,12 @@ echo ============================================================
 echo [Python] Using %PY%
 %PY% --version
 
-:: Stop any previous runserver occupying port 8000 (e.g. old DSCOMPOSN session)
-for /f "tokens=5" %%a in ('netstat -aon ^| findstr ":8000" ^| findstr "LISTENING"') do (
-    echo [Port 8000] Stopping previous server process PID %%a...
+if not defined COMSC4_HOST set COMSC4_HOST=127.0.0.4
+if not defined COMSC4_PORT set COMSC4_PORT=8004
+
+:: Stop any previous runserver occupying %COMSC4_HOST%:%COMSC4_PORT%
+for /f "tokens=5" %%a in ('netstat -aon ^| findstr "%COMSC4_HOST%:%COMSC4_PORT%" ^| findstr "LISTENING"') do (
+    echo [%COMSC4_HOST%:%COMSC4_PORT%] Stopping previous server process PID %%a...
     taskkill /F /T /PID %%a >nul 2>&1
 )
 
@@ -36,15 +39,15 @@ echo [2/3] Applying database migrations and seeding initial Debsirin student dat
 %PY% manage.py migrate --noinput
 %PY% -c "import os, django; os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'comsc4.settings'); django.setup(); from core.services import seed_initial_comsc4_data; seed_initial_comsc4_data(); print('Initial COMSC4 data ready!')"
 
-echo [3/3] Starting COMSC4 server at http://127.0.0.1:8000/ (Press Ctrl+C to stop)
+echo [3/3] Starting COMSC4 server at http://%COMSC4_HOST%:%COMSC4_PORT%/ (Press Ctrl+C to stop)
 echo ------------------------------------------------------------
 echo   Admin Login     : admin / 1234
 echo   Teacher Login   : teacher / 1234
 echo   Special Student : 99999 / 1234 (Somchai Jaidee M.4/1)
 echo   Student OAuth   : s51443@debsirin.ac.th
 echo ------------------------------------------------------------
-start "" http://127.0.0.1:8000/
-%PY% manage.py runserver 127.0.0.1:8000
+start "" http://%COMSC4_HOST%:%COMSC4_PORT%/
+%PY% manage.py runserver %COMSC4_HOST%:%COMSC4_PORT%
 pause
 exit /b
 

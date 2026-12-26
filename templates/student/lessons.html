@@ -1,73 +1,196 @@
 {% extends 'base.html' %}
 {% load comsc4_tags %}
-{% block title %}บทเรียน - COMSC4{% endblock %}
-{% block page_header %}บทเรียนและแบบสอบถามท้ายบท{% endblock %}
+{% block title %}{% if current_lesson %}{{ current_lesson.unit_number }}: {{ current_lesson.title }}{% else %}บทเรียน &amp; แบบทดสอบ{% endif %} - {{ effective_site_title|default:site_setting.site_title }}{% endblock %}
+{% block page_header %}บทเรียน &amp; แบบทดสอบ{% endblock %}
 {% block content %}
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
   <div class="d-flex flex-wrap gap-2">
-    <a href="{% url 'core:student_lessons' %}?lesson_id=all" class="btn btn-sm {% if not selected_lesson_id %}btn-primary fw-bold{% else %}btn-outline-primary{% endif %}">
+    <a href="{% url 'core:student_lessons' %}?lesson_id=all" class="btn btn-sm {% if not current_lesson %}btn-primary fw-bold{% else %}btn-outline-primary{% endif %}">
       <i class="bi bi-collection me-1"></i>บทเรียนทั้งหมด ({{ lessons|length }})
     </a>
     {% for l in lessons %}
-    <a href="?lesson_id={{ l.id }}" class="btn btn-sm {% if selected_lesson_id == l.id %}btn-success fw-bold{% else %}btn-outline-secondary{% endif %}">
-      หน่วยที่ {{ l.unit_number }}: {{ l.title|truncatechars:26 }}
+    <a href="?lesson_id={{ l.id }}" class="btn btn-sm {% if current_lesson and current_lesson.id == l.id %}btn-success fw-bold{% else %}btn-outline-secondary{% endif %}" title="{{ l.title }}">
+      {{ l.unit_number }}: {{ l.title|truncatechars:26 }}
     </a>
     {% endfor %}
   </div>
 </div>
 
-{% for lesson in lessons %}
-<div class="card mb-4 shadow-sm {% if selected_lesson_id == lesson.id %}border border-2 border-primary{% endif %}">
+{% if current_lesson %}
+{% with lesson=current_lesson %}
+<div class="card mb-3 shadow-sm border border-2 border-primary-subtle">
   <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2 bg-light">
-    <div class="d-flex align-items-center gap-2">
-      <span class="badge bg-primary">หน่วยที่ {{ lesson.unit_number }}</span>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <span class="badge bg-primary fs-6">{{ lesson.unit_number }}</span>
       <h5 class="fw-bold mb-0">{{ lesson.title }}</h5>
+      {% if lesson.interactive_module %}
+        <span class="badge bg-info text-dark"><i class="bi bi-cpu me-1"></i>{{ lesson.get_interactive_module_display }}</span>
+      {% endif %}
     </div>
     <span class="small text-muted">{{ lesson.created_at|date:"d/m/Y" }}</span>
   </div>
   <div class="card-body">
     {% if lesson.summary %}
-      <p class="text-secondary small mb-2">{{ lesson.summary }}</p>
+      <p class="text-secondary mb-3">{{ lesson.summary }}</p>
     {% endif %}
-    <div class="bg-light p-3 rounded border mb-3">{{ lesson.content_html|safe }}</div>
+    {% if lesson.content_html %}
+    <div class="bg-light p-3 rounded border mb-3 lesson-content-body">{{ lesson.content_html|safe }}</div>
+    {% endif %}
 
-    <!-- แบบสอบถาม / แบบทดสอบของบทเรียนนี้ -->
-    <div class="border-top pt-3">
-      <h6 class="fw-bold text-success mb-2">
-        <i class="bi bi-ui-checks-grid me-1"></i>แบบสอบถาม / แบบทดสอบประจำบทเรียน ({{ lesson.active_quizzes|length }} ชุด)
-      </h6>
-      {% if lesson.active_quizzes %}
-        <div class="row g-2">
-          {% for qz in lesson.active_quizzes %}
-          {% with att=my_attempts|get_item:qz.id %}
-          <div class="col-md-6">
-            <div class="border rounded-3 p-3 bg-white d-flex flex-wrap justify-content-between align-items-center gap-2 h-100">
-              <div>
-                <div class="fw-bold">{{ qz.title }}</div>
-                <div class="small text-muted">
-                  <i class="bi bi-cpu me-1"></i>{{ qz.ai_engine_used }} · {{ qz.questions.count }} ข้อ · {{ qz.time_limit_minutes }} นาที
-                </div>
-                {% if att %}
-                  <span class="badge bg-success mt-1">ทำแล้ว: {{ att.score }}/{{ att.max_score }} คะแนน</span>
-                {% else %}
-                  <span class="badge bg-warning text-dark mt-1">ยังไม่ได้ทำ</span>
-                {% endif %}
-              </div>
-              <a href="{% url 'core:student_take_quiz' qz.id %}" class="btn btn-sm btn-primary fw-bold">
-                <i class="bi bi-pencil-square me-1"></i>{% if att %}ทำซ้ำ{% else %}ทำแบบสอบถาม{% endif %}
-              </a>
-            </div>
-          </div>
-          {% endwith %}
-          {% endfor %}
-        </div>
-      {% else %}
-        <div class="text-muted small">ยังไม่มีแบบสอบถามในบทเรียนนี้</div>
+    {% if lesson.document_pdf %}
+    <div class="border rounded p-2 bg-light mb-3">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+        <span class="fw-bold small text-danger"><i class="bi bi-file-earmark-pdf-fill me-1"></i>เอกสารประกอบบทเรียน</span>
+        <a href="{{ lesson.document_pdf.url }}" target="_blank" download class="btn btn-sm btn-outline-danger">
+          <i class="bi bi-download me-1"></i>ดาวน์โหลด PDF
+        </a>
+      </div>
+      {% if lesson.pdf_display_mode == 'embed' %}
+      <iframe src="{{ lesson.document_pdf.url }}" style="width:100%;height:380px;border:1px solid #cbd5e1;border-radius:8px;"></iframe>
       {% endif %}
     </div>
+    {% endif %}
+
+    {% if lesson.youtube_embed_url %}
+    <div class="card border-danger-subtle mb-3 overflow-hidden">
+      <div class="card-header bg-danger-subtle text-danger-emphasis py-2 d-flex justify-content-between align-items-center">
+        <span class="fw-bold small"><i class="bi bi-youtube me-1"></i>วิดีโอการสอนประจำบทเรียน</span>
+        <a href="{{ lesson.video_url }}" target="_blank" class="btn btn-xs btn-outline-danger py-0 px-2 fw-bold">
+          <i class="bi bi-box-arrow-up-right me-1"></i>เปิดใน YouTube
+        </a>
+      </div>
+      <div class="ratio ratio-16x9 bg-dark">
+        <iframe src="{{ lesson.youtube_embed_url }}" title="{{ lesson.title }}"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                referrerpolicy="strict-origin-when-cross-origin"
+                allowfullscreen></iframe>
+      </div>
+    </div>
+    {% endif %}
+
+    {% if lesson.attachment or lesson.video_url %}
+    <div class="d-flex flex-wrap gap-2 mb-3">
+      {% if lesson.attachment %}
+      <a href="{{ lesson.attachment.url }}" target="_blank" class="btn btn-sm btn-outline-primary">
+        <i class="bi bi-paperclip me-1"></i>ดาวน์โหลดสื่อประกอบ
+      </a>
+      {% endif %}
+      {% if lesson.video_url %}
+      <a href="{{ lesson.video_url }}" target="_blank" class="btn btn-sm btn-outline-danger">
+        <i class="bi bi-play-btn-fill me-1"></i>เปิดวิดีโอประกอบบทเรียน
+      </a>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    {% if lesson.interactive_module %}
+      {% url 'core:api_lesson_track' lesson.id as lesson_track_url %}
+      {% include 'components/_algo_interactive_lab.html' with algo_type=lesson.interactive_module track_url=lesson_track_url %}
+    {% endif %}
+
+    {% if lesson.active_quizzes %}
+    <div class="border-top pt-3 mt-3">
+      <h6 class="fw-bold text-success mb-2">
+        <i class="bi bi-ui-checks-grid me-1"></i>แบบทดสอบประจำบทเรียน ({{ lesson.active_quizzes|length }} ชุด)
+      </h6>
+      <div class="row g-2">
+        {% for qz in lesson.active_quizzes %}
+        {% with att=my_attempts|get_item:qz.id %}
+        <div class="col-md-6">
+          <div class="border rounded-3 p-3 bg-white d-flex flex-wrap justify-content-between align-items-center gap-2 h-100">
+            <div>
+              <div class="fw-bold">{{ qz.title }}</div>
+              <div class="small text-muted">
+                <i class="bi bi-cpu me-1"></i>{{ qz.ai_engine_used }} · {{ qz.questions.count }} ข้อ · {{ qz.time_limit_minutes }} นาที
+              </div>
+              {% if att %}
+                <span class="badge bg-success mt-1">ทำแล้ว: {{ att.score }}/{{ att.max_score }} คะแนน</span>
+              {% else %}
+                <span class="badge bg-warning text-dark mt-1">ยังไม่ได้ทำ</span>
+              {% endif %}
+            </div>
+            <a href="{% url 'core:student_take_quiz' qz.id %}" class="btn btn-sm btn-primary fw-bold">
+              <i class="bi bi-pencil-square me-1"></i>{% if att %}ทำซ้ำ{% else %}ทำแบบทดสอบ{% endif %}
+            </a>
+          </div>
+        </div>
+        {% endwith %}
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+  </div>
+  <div class="card-footer bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+    {% if prev_lesson %}
+      <a href="?lesson_id={{ prev_lesson.id }}" class="btn btn-sm btn-outline-secondary fw-semibold">
+        <i class="bi bi-chevron-left me-1"></i>{{ prev_lesson.unit_number }}: {{ prev_lesson.title|truncatechars:30 }}
+      </a>
+    {% else %}<span></span>{% endif %}
+    <a href="?lesson_id=all" class="btn btn-sm btn-light border"><i class="bi bi-grid-3x3-gap me-1"></i>สารบัญบทเรียน</a>
+    {% if next_lesson %}
+      <a href="?lesson_id={{ next_lesson.id }}" class="btn btn-sm btn-primary fw-semibold">
+        {{ next_lesson.unit_number }}: {{ next_lesson.title|truncatechars:30 }}<i class="bi bi-chevron-right ms-1"></i>
+      </a>
+    {% else %}<span></span>{% endif %}
   </div>
 </div>
-{% empty %}
-<div class="alert alert-info">ยังไม่มีบทเรียนในระบบ</div>
-{% endfor %}
+{% endwith %}
+
+{% else %}
+<div class="row g-3">
+  {% for lesson in lessons %}
+  <div class="col-md-6 col-xl-4">
+    <a href="?lesson_id={{ lesson.id }}" class="card h-100 shadow-sm text-decoration-none text-dark lesson-overview-card">
+      <div class="card-body">
+        <div class="d-flex align-items-center gap-2 mb-2">
+          <span class="badge bg-primary fs-6">{{ lesson.unit_number }}</span>
+          <h6 class="fw-bold mb-0">{{ lesson.title }}</h6>
+        </div>
+        {% if lesson.summary %}<p class="small text-secondary mb-2">{{ lesson.summary|truncatechars:140 }}</p>{% endif %}
+        <div class="d-flex flex-wrap gap-1">
+          {% if lesson.youtube_embed_url %}<span class="badge bg-danger"><i class="bi bi-youtube me-1"></i>วิดีโอ YouTube</span>{% endif %}
+          {% if lesson.interactive_module %}<span class="badge bg-info-subtle text-info-emphasis border"><i class="bi bi-cpu me-1"></i>มีชุดจำลอง</span>{% endif %}
+          {% if lesson.active_quizzes %}<span class="badge bg-success-subtle text-success-emphasis border"><i class="bi bi-ui-checks-grid me-1"></i>แบบทดสอบ {{ lesson.active_quizzes|length }} ชุด</span>{% endif %}
+          {% if user.role == 'student' %}
+            {% if lesson.my_access and lesson.my_access.view_count %}
+              <span class="badge bg-primary-subtle text-primary-emphasis border"><i class="bi bi-eye-fill me-1"></i>เปิดแล้ว</span>
+            {% else %}
+              <span class="badge bg-warning-subtle text-warning-emphasis border"><i class="bi bi-eye-slash me-1"></i>ยังไม่เปิด</span>
+            {% endif %}
+            {% if lesson.interactive_module and lesson.my_access and lesson.my_access.has_lab_activity %}
+              <span class="badge bg-success"><i class="bi bi-check2-circle me-1"></i>ทดลองแล้ว</span>
+            {% endif %}
+          {% endif %}
+        </div>
+      </div>
+    </a>
+  </div>
+  {% empty %}
+  <div class="col-12"><div class="alert alert-info">ยังไม่มีบทเรียนในระบบ</div></div>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}
+
+{% block extra_css %}
+<style>
+  .lesson-overview-card { transition: transform .15s ease, box-shadow .15s ease; }
+  .lesson-overview-card:hover { transform: translateY(-3px); box-shadow: 0 8px 20px rgba(0,0,0,.12) !important; }
+  .lesson-content-body h5 { font-weight: 700; color: #1d4ed8; margin-top: .75rem; }
+  .lesson-content-body h6 { font-weight: 700; color: #0f766e; margin-top: .75rem; }
+  .lesson-content-body table { background: #fff; }
+  .lesson-content-body pre { background: #0f172a; color: #e2e8f0; padding: .75rem 1rem; border-radius: 8px; font-size: .88rem; }
+  .lesson-flowchart-wrap {
+    background: #fff;
+    border: 1px solid #cbd5e1;
+    border-radius: 12px;
+    padding: 0.9rem;
+    overflow-x: auto;
+  }
+  .lesson-flowchart-wrap svg { font-family: 'Sarabun', 'Noto Sans Thai', system-ui, sans-serif; }
+</style>
+{% endblock %}
+
+{% block extra_js %}
+<script src="/static/js/algo_interactive_lab.js?v=20261203b"></script>
 {% endblock %}

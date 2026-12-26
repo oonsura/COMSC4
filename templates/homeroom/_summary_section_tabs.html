@@ -1,0 +1,14 @@
+{% with uname=request.resolver_match.url_name %}
+<ul class="nav nav-tabs mb-3 no-print" id="hrSummarySectionTabs" role="tablist">
+  <li class="nav-item" role="presentation">
+    <a class="nav-link {% if uname == 'homeroom_profile_summary' %}active{% endif %}" href="{% url 'core:homeroom_profile_summary' %}">
+      <i class="bi bi-pie-chart-fill me-1"></i>สรุปข้อมูลส่วนตัว
+    </a>
+  </li>
+  <li class="nav-item" role="presentation">
+    <a class="nav-link {% if uname == 'homeroom_personality_summary' %}active{% endif %}" href="{% url 'core:homeroom_personality_summary' %}">
+      <i class="bi bi-stars me-1"></i>สรุปคุณลักษณะ
+    </a>
+  </li>
+</ul>
+{% endwith %}

@@ -1,6 +1,6 @@
 {% extends 'base.html' %}
-{% block title %}ตรวจสอบการส่งงาน & อนุมัติคำร้อง - COMSC4{% endblock %}
-{% block page_header %}ตรวจสอบการส่งงานทั้งหมด · ให้คะแนนตามรอบการตรวจ · อนุมัติคำร้อง &amp; Export{% endblock %}
+{% block title %}ตรวจสอบการส่งงาน - {{ effective_site_title|default:site_setting.site_title }}{% endblock %}
+{% block page_header %}ตรวจสอบการส่งงาน{% endblock %}
 {% block content %}
 <!-- 1. คำร้องขอส่งงานล่าช้าที่รออนุมัติ (เปิดสิทธิ์เฉพาะรายบุคคล ปิดภายใน 2 วัน) -->
 {% if pending_requests %}
@@ -85,7 +85,7 @@
           {% endif %}
           <optgroup label="เลือกเฉพาะห้อง">
             {% for c in classrooms %}
-            <option value="{{ c.code }}" {% if selected_room == c.code %}selected{% endif %}>{{ c.name }} ({{ c.code }})</option>
+            <option value="{{ c.code }}" {% if selected_room == c.code %}selected{% endif %}>{{ c.name }}</option>
             {% endfor %}
           </optgroup>
         </select>
@@ -149,16 +149,57 @@
     </div>
 
     {% if activity_round_summaries %}
-    <div class="d-flex flex-wrap gap-2 mt-2 pt-2 border-top align-items-center small">
-      <span class="fw-bold text-primary"><i class="bi bi-clock-history me-1"></i>ครั้งที่การตรวจของกิจกรรม:</span>
-      {% for ars in activity_round_summaries %}
-      <span class="badge bg-light text-dark border border-primary-subtle px-2 py-1">
-        <b>{{ ars.activity.title|truncatechars:26 }}</b>:
-        ตรวจแล้ว <span class="text-success fw-bold">{{ ars.graded_rounds_count }}</span> ครั้ง
-        · ถัดไป <span class="text-primary fw-bold">ครั้งที่ {{ ars.next_round_no }}</span> (+{{ ars.next_score|floatformat:1 }} คะแนน)
-      </span>
-      {% endfor %}
-    </div>
+      {% if activity_round_summaries|length == 1 %}
+        {% with ars=activity_round_summaries.0 %}
+        <div class="d-flex flex-wrap gap-2 mt-2 pt-2 border-top align-items-center small">
+          <span class="fw-bold text-primary"><i class="bi bi-clock-history me-1"></i>ครั้งที่การตรวจของกิจกรรม:</span>
+          <span class="badge bg-light text-dark border border-primary-subtle px-2 py-1">
+            <b>{{ ars.activity.title }}</b>:
+            ตรวจแล้ว <span class="text-success fw-bold">{{ ars.graded_rounds_count }}</span> ครั้ง
+            · ถัดไป <span class="text-primary fw-bold">ครั้งที่ {{ ars.next_round_no }}</span> (+{{ ars.next_score|floatformat:1 }} คะแนน)
+          </span>
+        </div>
+        {% endwith %}
+      {% else %}
+        <div class="mt-2 pt-2 border-top">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 small">
+            <span class="fw-bold text-primary">
+              <i class="bi bi-clock-history me-1"></i>ครั้งที่การตรวจของกิจกรรม ({{ activity_round_summaries|length }} ใบงาน)
+            </span>
+            <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2" data-bs-toggle="collapse" data-bs-target="#activityRoundsCollapse" aria-expanded="false">
+              <i class="bi bi-table me-1"></i>ดูรายละเอียด
+            </button>
+          </div>
+          <div class="collapse mt-2" id="activityRoundsCollapse">
+            <div class="table-responsive border rounded" style="max-height:240px; overflow-y:auto;">
+              <table class="table table-sm table-hover align-middle mb-0 small">
+                <thead class="table-light sticky-top">
+                  <tr>
+                    <th>ใบงาน / กิจกรรม</th>
+                    <th class="text-center" style="width:110px;">ตรวจแล้ว</th>
+                    <th class="text-center" style="width:110px;">รอบถัดไป</th>
+                    <th class="text-center" style="width:110px;">คะแนน</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for ars in activity_round_summaries %}
+                  <tr>
+                    <td>
+                      <a href="?room={{ selected_room|urlencode }}&period_id={{ selected_period_id|urlencode }}&activity_id={{ ars.activity.id }}&status={{ selected_status|urlencode }}" class="text-decoration-none fw-semibold text-dark">
+                        {{ ars.activity.title }}
+                      </a>
+                    </td>
+                    <td class="text-center"><span class="text-success fw-bold">{{ ars.graded_rounds_count }} ครั้ง</span></td>
+                    <td class="text-center"><span class="text-primary fw-bold">ครั้งที่ {{ ars.next_round_no }}</span></td>
+                    <td class="text-center fw-semibold">+{{ ars.next_score|floatformat:1 }}</td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      {% endif %}
     {% endif %}
   </div>
 </div>
@@ -198,7 +239,7 @@
 
         {% if not selected_activity_obj or not selected_activity_obj.is_group_activity %}
           <div class="d-inline-flex flex-wrap align-items-center gap-2 bg-info-subtle border border-info-subtle rounded px-2 py-1">
-            <span class="fw-bold text-primary">เงื่อนไขเพิ่มเติม (เฉพาะรอบตรวจนี้):</span>
+            <span class="fw-bold text-primary">เงื่อนไข:</span>
             {% if has_existing_groups %}
             <label class="form-check form-check-inline mb-0 small fw-bold" style="cursor:pointer;">
               <input class="form-check-input" type="checkbox" name="consider_group" value="1" id="chkConsiderGroup">
@@ -220,9 +261,18 @@
         {% endif %}
       </div>
 
-      <button type="submit" class="btn btn-sm btn-success fw-bold px-3 {% if summary.ungraded_count == 0 %}disabled{% endif %}">
-        <i class="bi bi-check2-all me-1"></i>ให้คะแนนที่ยังไม่ตรวจ ({{ summary.ungraded_count }} รายการ)
-      </button>
+      <div class="d-flex flex-wrap gap-2">
+        {% if prelim_ready_count > 0 %}
+        <button type="submit" formaction="" name="action" value="confirm_all_prelim_scores"
+                class="btn btn-sm btn-primary fw-bold px-3"
+                onclick="return confirm('ยืนยันคะแนนตรวจเบื้องต้นทั้งหมด {{ prelim_ready_count }} รายการให้เป็นคะแนนจริง?')">
+          <i class="bi bi-patch-check-fill me-1"></i>ยืนยันคะแนนเบื้องต้นทั้งหมด ({{ prelim_ready_count }} รายการ)
+        </button>
+        {% endif %}
+        <button type="submit" class="btn btn-sm btn-success fw-bold px-3 {% if summary.ungraded_count == 0 %}disabled{% endif %}">
+          <i class="bi bi-check2-all me-1"></i>ให้คะแนนที่ยังไม่ตรวจ ({{ summary.ungraded_count }} รายการ)
+        </button>
+      </div>
     </form>
   </div>
 </div>
@@ -284,6 +334,58 @@
                   {% if item.submission.gdrive_file_url %}<a href="{{ item.submission.gdrive_file_url }}" target="_blank" class="badge bg-success-subtle text-success border border-success-subtle text-decoration-none me-1"><i class="bi bi-cloud-check"></i> Drive</a>{% endif %}
                   {{ item.submission.work_text|default:item.submission.work_title }}
                 </div>
+                {% if item.prelim_score != None and item.submission.score_awarded == None %}
+                  <div class="badge bg-primary mt-1">ตรวจเบื้องต้น: {{ item.prelim_score|floatformat:1 }}/{{ item.activity.max_score|floatformat:0 }}</div>
+                {% endif %}
+                {% if item.prelim_details %}
+                  <button type="button" class="btn btn-xs btn-outline-primary py-0 px-1 mt-1"
+                          data-bs-toggle="modal" data-bs-target="#prelimModal_{{ item.submission.id }}">
+                    ดูคำตอบรายข้อ ({{ item.prelim_details|length }})
+                  </button>
+                  <div class="modal fade" id="prelimModal_{{ item.submission.id }}" tabindex="-1">
+                    <div class="modal-dialog modal-lg">
+                      <div class="modal-content">
+                        <div class="modal-header py-2">
+                          <h6 class="modal-title fw-bold">ตรวจคำตอบรายข้อ: {{ item.student.get_full_name }} — {{ item.activity.title }}</h6>
+                          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                        </div>
+                        <div class="modal-body text-start">
+                          {% for pd in item.prelim_details %}
+                          <div class="border rounded p-2 mb-2 bg-light">
+                            <div class="d-flex justify-content-between fw-bold small">
+                              <span>ข้อ {{ pd.no }}: {{ pd.question }}</span>
+                              <span class="badge {% if pd.status == 'pass' %}bg-success{% elif pd.status == 'partial' %}bg-info text-dark{% else %}bg-warning text-dark{% endif %}">
+                                เบื้องต้น {{ pd.earned }}/{{ pd.max_points }}
+                              </span>
+                            </div>
+                            <div class="bg-white border rounded p-2 my-1 small">{{ pd.answer|default:"(ไม่ได้ตอบ)" }}</div>
+                            <div class="text-muted" style="font-size:.76rem;">{{ pd.feedback }}</div>
+                            {% if pd.thinking_process %}
+                            <div class="mt-1 pt-1 border-top" style="font-size:.75rem;">
+                              <div><b>กระบวนการตอบ:</b> {{ pd.thinking_process }}</div>
+                              <div><b class="text-success">จุดเด่น:</b> {{ pd.strengths }} · <b class="text-danger">ควรเสริม:</b> {{ pd.missing_points }}</div>
+                            </div>
+                            {% endif %}
+                          </div>
+                          {% endfor %}
+                        </div>
+                        <div class="modal-footer py-2">
+                          <form method="post" class="d-flex gap-2 align-items-center w-100 justify-content-end m-0">
+                            {% csrf_token %}
+                            <input type="hidden" name="action" value="grade_single_submission">
+                            <input type="hidden" name="back_qs" value="{{ current_qs }}">
+                            <input type="hidden" name="submission_id" value="{{ item.submission.id }}">
+                            <label class="small fw-bold mb-0">ยืนยันคะแนนจริง:</label>
+                            <input type="number" step="0.5" min="0" name="score_awarded" class="form-control form-control-sm text-center fw-bold" style="width:90px;"
+                                   value="{% if item.prelim_score != None %}{{ item.prelim_score }}{% else %}{{ item.activity_next_score }}{% endif %}">
+                            <input type="text" name="feedback" class="form-control form-control-sm" style="max-width:220px;" placeholder="ความเห็นครู (ถ้ามี)" value="{{ item.submission.feedback }}">
+                            <button type="submit" class="btn btn-sm btn-primary fw-bold">ยืนยันให้คะแนน</button>
+                          </form>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                {% endif %}
                 {% if item.submission.similarity_warning %}
                   <div class="badge bg-danger mt-1 text-wrap text-start"><i class="bi bi-exclamation-triangle-fill me-1"></i>คล้ายเพื่อน {{ item.submission.similarity_score|floatformat:2 }}</div>
                 {% elif item.submission.ai_review_status == 'warning' and item.submission.ai_review_feedback %}
@@ -296,21 +398,21 @@
             <td>
               {% if item.submission %}
                 {% if item.submission.score_awarded != None %}
-                  <span class="badge bg-success fs-6">{{ item.submission.score_awarded|floatformat:0 }}</span>
+                  <span class="badge bg-success fs-6">{{ item.submission.score_awarded|floatformat:1 }}</span>
                 {% else %}
                   <form method="post" class="d-flex gap-1 align-items-center m-0">
                     {% csrf_token %}
                     <input type="hidden" name="action" value="grade_single_submission">
                     <input type="hidden" name="back_qs" value="{{ current_qs }}">
                     <input type="hidden" name="submission_id" value="{{ item.submission.id }}">
-                    <input type="number" step="1" min="0" name="score_awarded" id="rowScoreInp_{{ item.submission.id }}"
-                           class="form-control form-control-sm text-center fw-bold bg-light" style="width:58px;"
-                           value="{{ item.activity_next_score|floatformat:0 }}" readonly>
+                    <input type="number" step="0.5" min="0" name="score_awarded" id="rowScoreInp_{{ item.submission.id }}"
+                           class="form-control form-control-sm text-center fw-bold bg-light" style="width:62px;"
+                           value="{% if item.prelim_score != None %}{{ item.prelim_score }}{% else %}{{ item.activity_next_score|floatformat:0 }}{% endif %}" readonly>
                     <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1"
                             onclick="unlockRowScoreInput({{ item.submission.id }}, this)" title="แก้ไขคะแนน">
                       <i class="bi bi-pencil"></i>
                     </button>
-                    <button type="submit" class="btn btn-sm btn-primary py-0 px-2 fw-bold">ให้</button>
+                    <button type="submit" class="btn btn-sm btn-primary py-0 px-2 fw-bold">{% if item.prelim_score != None %}ยืนยัน{% else %}ให้{% endif %}</button>
                   </form>
                 {% endif %}
               {% else %}

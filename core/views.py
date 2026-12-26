@@ -5,6 +5,8 @@ import csv
 import json
 import random
 import re
+import secrets
+import socket
 import uuid
 from collections import Counter
 from datetime import date, datetime, timedelta
@@ -15,21 +17,37 @@ from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
 from django.core.files.storage import default_storage
+from django.db import transaction
 from django.db.models import Count, Max, Q, Sum
-from django.http import HttpResponse, JsonResponse
+from django.db.models.functions import Coalesce
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import strip_tags
+from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 
+from .eduprint_client import (
+    get_eduprint_client,
+    get_eduprint_config_summary,
+    update_eduprint_env_config,
+)
 from .excel_import import (
     STUDENT_COLUMNS,
     STUDENT_COLUMNS_TH,
     build_workbook,
+    compute_eduprint_roster_diff,
+    csv_template_response,
     import_students_file,
     import_students_from_preview,
+    normalize_header_text,
     preview_students,
+    preview_students_from_eduprint,
+    resolve_classroom_code,
     students_export_workbook,
+    students_template_data,
     students_template_workbook,
     workbook_response,
 )
@@ -39,17 +57,20 @@ from .models import (
     AIQuiz, AIQuizAttempt, AIQuizQuestion,
     ActivityAnswerKeyItem, ActivityBulkGradeBatch, ActivityExtensionRequest,
     ActivityGradingTier, ActivityGroup, ActivityGroupMember,
-    ActivityPresentationDraw, ActivitySubmission,
+    ActivityInteractiveState, ActivityPresentationDraw, ActivitySubmission,
     AttendanceRecord, AttendanceSession,
     BingoCard, BingoDrawnNumber, BingoRoom, BingoWinner,
-    Classroom, LabRoomLayout, LearningActivity, LessonContent,
+    Classroom, LabRoomLayout, LearningActivity, LessonAccessLog, LessonContent,
     LottoResult, LottoSession,
     ScoreLog, ScorePeriod, ScoreRule,
     SortingActivity, SortingExamRecord, SortingScore,
     StudentMaterialCheck, ScoreRankTier, SystemSetting, User, UserProfile, UserSession,
+    VoteSummaryCoverImage, VoteSummaryQuestion, VoteSummaryReport,
 )
 from .services import (
+    ALGO_MODULES_META,
     DEFAULT_SCORE_RANK_TIERS,
+    SYSTEM_RULE_LINK_CHOICES,
     VALID_AUTO_SEAT_DIRECTIONS,
     approve_extension_request,
     assign_student_to_activity_group,
@@ -58,6 +79,8 @@ from .services import (
     build_academic_year_files_summary,
     build_auto_seat_numbers,
     build_default_grading_tiers,
+    build_google_oauth_authorize_url,
+    build_google_oauth_redirect_uri,
     build_room_period_stats_tabs,
     build_sorting_steps,
     bulk_grade_activity_submissions,
@@ -74,28 +97,43 @@ from .services import (
     create_new_academic_year,
     delete_activity_files_for_year,
     delete_all_data_for_academic_year,
+    delete_attendance_session_and_recalculate,
     delete_sorting_activity_and_recalculate,
+    delete_students_queryset,
     draw_next_bingo_number,
     ensure_academic_year_exists,
     ensure_activity_default_grading_tiers,
     ensure_activity_room_groups,
+    ensure_attendance_consider_rules,
+    ensure_default_algorithm_lessons,
+    ensure_default_clang_lessons,
     ensure_default_lab_rooms,
     ensure_default_score_rank_tiers,
+    ensure_period2_interactive_worksheets,
+    ensure_video_worksheets_from_lessons,
+    evaluate_qa_itemized_answers,
     evaluate_student_submission_with_ai,
     filter_sorting_qs_by_room,
     finalize_lotto_session_scores,
     finalize_score_period,
     finalize_sorting_exam_record,
+    fix_youtube_iframes_html,
     generate_ai_quiz_questions,
+    generate_interactive_worksheet_challenge,
+    generate_pkce_pair,
     generate_student_bingo_grid,
     generate_unique_student_username,
     get_active_score_period,
     get_active_students_qs,
+    get_algo_module_meta,
     get_bingo_room_label,
     get_current_academic_year,
+    get_current_semester,
     get_default_activity_max_score,
     get_effective_drawn_list_and_set,
     get_effective_drawn_qs,
+    get_effective_period_max_score,
+    get_google_oauth_config,
     get_group_source_activities_for_room,
     get_latest_attendance_room_code,
     get_lotto_eligible_students_qs,
@@ -106,6 +144,9 @@ from .services import (
     get_student_activity_access,
     get_user_ui_preferences,
     get_valid_student_bingo_picks,
+    is_student_allowed_in_current_semester,
+    move_activity_order,
+    move_lesson_order,
     normalize_bingo_room_filter,
     normalize_sorting_room_filter,
     parse_gdrive_folder_id,
@@ -113,6 +154,8 @@ from .services import (
     recalculate_period_students_scores,
     reject_extension_request,
     remember_activity_max_score,
+    renumber_activities_order,
+    renumber_lessons_units,
     reset_all_games_for_academic_year,
     resolve_score_rank,
     reward_sorting_exam_top_x,
@@ -122,23 +165,84 @@ from .services import (
     seed_sample_activities_room01,
     serialize_activity_groups_for_room,
     switch_current_academic_year,
+    sync_activities_score_period,
+    sync_presentation_draw_score_log,
+    sync_submission_score_log,
     toggle_student_material_check,
+    update_academic_year_info,
     upload_file_to_gdrive,
+    validate_interactive_worksheet_submission,
     validate_student_bingo_pick,
     verify_admin_latest_password,
     verify_gdrive_folder_access,
+    verify_google_oauth_code_and_fetch_identity,
 )
-
-
-def teacher_required(view_func):
-    @wraps(view_func)
-    @login_required
-    def _wrapped(request, *args, **kwargs):
-        if not request.user.is_teacher_role:
-            messages.error(request, 'หน้านี้สำหรับผู้ดูแล/ครูผู้สอนหรือ Admin เท่านั้น')
-            return redirect('core:home')
-        return view_func(request, *args, **kwargs)
-    return _wrapped
+from .vote_summary_service import (
+    analyze_vote_summary_report,
+    auto_detect_vote_schema,
+    build_vote_summary_docx,
+    build_vote_summary_pdf,
+    build_vote_summary_template_data,
+    build_vote_summary_template_workbook,
+    fetch_google_sheet_rows,
+    generate_qualitative_summary_text,
+    parse_uploaded_vote_file,
+)
+from .homeroom import (
+    build_custom_report_excel_bytes,
+    collect_student_report_rows,
+    get_report_field_catalog,
+    paginate_report_rows,
+)
+from .ai_answer_keys import (
+    ensure_ai_answer_keys_for_all_activities,
+    generate_ai_answer_for_question,
+)
+from .view_helpers import (
+    _parse_check_date,
+    _safe_float,
+    _safe_int,
+    teacher_required,
+)
+from .views_games import (
+    _sorting_short_code,
+    _build_sorting_live_data,
+    _guard_games_semester,
+    student_algo_game_view,
+    teacher_algo_game_view,
+    student_sorting_view,
+    api_sorting_heartbeat,
+    api_sorting_progress,
+    api_sorting_submit,
+    api_sorting_broadcast_play,
+    api_sorting_live_board,
+    api_sorting_student_history,
+    teacher_sorting_export_csv_view,
+    student_bingo_list_view,
+    student_bingo_play_view,
+    _build_bingo_drawn_scope_map,
+    _build_bingo_drawn_by_room,
+    api_bingo_state,
+    api_bingo_draw,
+    api_bingo_grant_picker,
+    api_bingo_student_accept,
+    api_bingo_student_pick,
+    api_bingo_student_forfeit,
+    student_lotto_view,
+    teacher_sorting_manage_view,
+    teacher_sorting_summary_view,
+    _build_bingo_stats_context,
+    teacher_bingo_manage_view,
+    teacher_bingo_control_view,
+    teacher_bingo_stats_view,
+    _get_lotto_pending_points,
+    _parse_lotto_filter_params,
+    teacher_lotto_manage_view,
+    api_lotto_draw,
+    api_lotto_remove_result,
+    api_lotto_finalize,
+    api_lotto_state,
+)
 
 
 def admin_required(view_func):
@@ -150,6 +254,17 @@ def admin_required(view_func):
             return redirect('core:home')
         return view_func(request, *args, **kwargs)
     return _wrapped
+
+
+def _get_safe_next_url(request, candidate=''):
+    raw = (candidate or request.POST.get('next') or request.GET.get('next') or '').strip()
+    if raw and url_has_allowed_host_and_scheme(
+        raw,
+        allowed_hosts={request.get_host()},
+        require_https=request.is_secure(),
+    ):
+        return raw
+    return ''
 
 
 def _finalize_user_login(request, user, force_takeover=False):
@@ -199,12 +314,27 @@ def _finalize_user_login(request, user, force_takeover=False):
         is_active=True,
     )
     request.session.pop('pending_login_user_id', None)
+    next_url = _get_safe_next_url(request, request.session.pop('post_login_next_url', ''))
+    if next_url:
+        return redirect(next_url)
     return redirect('core:home')
 
 
 # =============================================================================
 # ระบบล็อกอิน (Google OAuth @debsirin.ac.th + Username/Password + 1-Session Choice)
 # =============================================================================
+def csrf_failure_view(request, reason=''):
+    """จัดการกรณี CSRF Token หมดอายุหรือแท็บค้างอย่างนุ่มนวล แทนหน้า Error 403 ดิบ"""
+    auth_paths = {'/login/', '/login/google-oauth/', '/login/session-conflict/', '/logout/'}
+    if request.path in auth_paths:
+        messages.warning(
+            request,
+            'หน้าเข้าสู่ระบบหมดอายุ หรือมีการสลับ/ออกจากระบบในแท็บอื่น กรุณาลองเข้าสู่ระบบใหม่อีกครั้ง',
+        )
+        return redirect('core:login')
+    return render(request, 'auth/csrf_error.html', {'reason': reason}, status=403)
+
+
 def home_redirect_view(request):
     if User.objects.count() == 0:
         seed_initial_comsc4_data()
@@ -215,6 +345,7 @@ def home_redirect_view(request):
     return redirect('core:student_attendance')
 
 
+@never_cache
 def login_view(request):
     if User.objects.count() == 0:
         seed_initial_comsc4_data()
@@ -223,7 +354,6 @@ def login_view(request):
 
     setting = SystemSetting.get()
     cur_yr = get_current_academic_year()
-    sample_students = get_active_students_qs(cur_yr).order_by('room_code', 'class_number')[:8]
 
     if request.method == 'POST':
         login_mode = request.POST.get('login_mode', 'staff')
@@ -247,7 +377,15 @@ def login_view(request):
                         user = by_stu
             if user and user.is_active:
                 if user.is_teacher_role or user.allow_password_login:
-                    return _finalize_user_login(request, user)
+                    if user.is_student_role:
+                        allowed_sem, err_sem = is_student_allowed_in_current_semester(user)
+                        if not allowed_sem:
+                            messages.error(request, err_sem)
+                            return redirect('core:login')
+                    return _finalize_user_login(request, user) if not _get_safe_next_url(request) else (
+                        request.session.__setitem__('post_login_next_url', _get_safe_next_url(request))
+                        or _finalize_user_login(request, user)
+                    )
                 messages.error(
                     request,
                     'บัญชีนักเรียนทั่วไปกรุณาเข้าสู่ระบบผ่านปุ่ม Google OAuth (@debsirin.ac.th) ทางด้านซ้าย '
@@ -256,39 +394,145 @@ def login_view(request):
             else:
                 messages.error(request, 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง')
 
+    oauth_cfg = get_google_oauth_config(setting)
     return render(request, 'auth/login.html', {
         'site_setting': setting,
-        'sample_students': sample_students,
+        'google_oauth_configured': oauth_cfg['is_configured'],
+        'google_oauth_redirect_uri': build_google_oauth_redirect_uri(request),
+        'next_url': _get_safe_next_url(request),
     })
 
 
-@require_POST
+@never_cache
 def google_oauth_login_view(request):
     """
-    A.1 & A.2 ระบบล็อกอินด้วย Google OAuth ผ่านอีเมลโรงเรียน @debsirin.ac.th
-    - ตรวจสอบว่าโดเมนตรงกับ allowed_oauth_domain (เช่น debsirin.ac.th)
-    - กรณีนักเรียน: แยกเลขประจำตัวนักเรียน 5 หลักจากรูปแบบ s[เลขประจำตัว 5 หลัก]@debsirin.ac.th
-      เพื่อตรวจสอบกับฐานข้อมูลในปีการศึกษาปัจจุบัน หากตรงให้เข้าสู่ระบบในฐานะนักเรียน
-    - กรณีครู/Admin ที่ถูกเพิ่มด้วยอีเมลโรงเรียน @debsirin.ac.th: สามารถล็อกอินผ่าน Google OAuth ได้ทันที
+    เริ่มกระบวนการ Google OAuth 2.0 + OIDC Authorization Code Flow with PKCE (S256):
+    - ไม่อนุญาตให้พิมพ์อีเมลแล้วเข้าสู่ระบบตรงๆ โดยไม่ผ่านการยืนยันตัวตนจาก Google
+    - สร้าง state, nonce และ PKCE code_verifier/code_challenge แล้วส่งผู้ใช้ไปหน้าลงชื่อเข้าใช้ของ Google
     """
-    setting = SystemSetting.get()
-    cur_yr = get_current_academic_year()
-    allowed_domain = (setting.allowed_oauth_domain or 'debsirin.ac.th').strip().lower().lstrip('@')
-    email = (request.POST.get('google_email') or '').strip().lower()
-
-    if not email or '@' not in email:
-        messages.error(request, 'กรุณาระบุอีเมลบัญชี Google ของโรงเรียน')
-        return redirect('core:login')
-
-    local_part, domain_part = email.split('@', 1)
-    if domain_part != allowed_domain:
+    oauth_cfg = get_google_oauth_config()
+    if not oauth_cfg['is_configured']:
         messages.error(
             request,
-            f'ปฏิเสธการเข้าสู่ระบบ: ต้องใช้อีเมลโรงเรียนโดเมน @{allowed_domain} เท่านั้น (ที่คุณระบุคือ @{domain_part})'
+            'ยังไม่ได้ตั้งค่า Google OAuth Client ID และ Client Secret — '
+            'กรุณากำหนด GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET และ GOOGLE_OAUTH_REDIRECT_URI ใน Environment Variable (.env) '
+            'หรือให้ผู้ดูแลระบบตั้งค่าในเมนู "ตั้งค่าทั่วไป สีธีม OAuth & AI" ก่อนใช้งาน',
         )
         return redirect('core:login')
 
-    # 1. ตรวจสอบว่าเป็นครู/ผู้ดูแลหรือ Admin ที่ลงทะเบียนด้วยอีเมลโรงเรียนหรือไม่ (A.2)
+    state = secrets.token_urlsafe(32)
+    nonce = secrets.token_urlsafe(24)
+    code_verifier, code_challenge = generate_pkce_pair()
+    redirect_uri = build_google_oauth_redirect_uri(request)
+
+    request.session['google_oauth_state'] = state
+    request.session['google_oauth_nonce'] = nonce
+    request.session['google_oauth_code_verifier'] = code_verifier
+    request.session['google_oauth_redirect_uri'] = redirect_uri
+    request.session['google_oauth_ts'] = int(timezone.now().timestamp())
+
+    safe_next = _get_safe_next_url(request)
+    if safe_next:
+        request.session['post_login_next_url'] = safe_next
+    else:
+        request.session.pop('post_login_next_url', None)
+
+    auth_url = build_google_oauth_authorize_url(
+        oauth_cfg['client_id'],
+        redirect_uri,
+        state,
+        nonce,
+        allowed_domain=oauth_cfg['allowed_domain'],
+        code_challenge=code_challenge,
+    )
+    return redirect(auth_url)
+
+
+@never_cache
+def google_oauth_callback_view(request):
+    """
+    รับ Authorization Code จาก Google ตรวจสอบ state, แลก Token พร้อม PKCE code_verifier + ตรวจ ID Token/UserInfo กับ Google จริง
+    แล้วจับคู่อีเมลที่ยืนยันแล้วกับบัญชี Admin/ครู หรือบัญชีนักเรียนในปีการศึกษาปัจจุบัน
+    """
+    oauth_session_keys = (
+        'google_oauth_state',
+        'google_oauth_nonce',
+        'google_oauth_code_verifier',
+        'google_oauth_redirect_uri',
+        'google_oauth_ts',
+    )
+    oauth_error = (request.GET.get('error') or '').strip()
+    if oauth_error:
+        for k in oauth_session_keys:
+            request.session.pop(k, None)
+        request.session.pop('post_login_next_url', None)
+        if oauth_error == 'access_denied':
+            messages.warning(request, 'คุณได้ยกเลิกการเข้าสู่ระบบด้วยบัญชี Google')
+        else:
+            messages.error(request, f'Google ปฏิเสธการยืนยันตัวตน: {oauth_error}')
+        return redirect('core:login')
+
+    expected_state = request.session.pop('google_oauth_state', '')
+    expected_nonce = request.session.pop('google_oauth_nonce', '')
+    code_verifier = request.session.pop('google_oauth_code_verifier', '')
+    expected_redirect_uri = request.session.pop('google_oauth_redirect_uri', '')
+    oauth_ts = int(request.session.pop('google_oauth_ts', 0) or 0)
+
+    code = (request.GET.get('code') or '').strip()
+    state = (request.GET.get('state') or '').strip()
+    now_ts = int(timezone.now().timestamp())
+
+    if (
+        not expected_state
+        or not state
+        or not secrets.compare_digest(expected_state, state)
+        or not code
+        or not code_verifier
+        or not oauth_ts
+        or (now_ts - oauth_ts) > 600
+    ):
+        request.session.pop('post_login_next_url', None)
+        messages.error(request, 'รหัสยืนยันความปลอดภัย (OAuth State / PKCE) ไม่ถูกต้องหรือหมดอายุ กรุณากดเข้าสู่ระบบด้วย Google ใหม่อีกครั้ง')
+        return redirect('core:login')
+
+    oauth_cfg = get_google_oauth_config()
+    if not oauth_cfg['is_configured']:
+        request.session.pop('post_login_next_url', None)
+        messages.error(request, 'ยังไม่ได้ตั้งค่า Google OAuth Client ID และ Client Secret')
+        return redirect('core:login')
+
+    try:
+        identity = verify_google_oauth_code_and_fetch_identity(
+            code=code,
+            redirect_uri=expected_redirect_uri or build_google_oauth_redirect_uri(request),
+            client_id=oauth_cfg['client_id'],
+            client_secret=oauth_cfg['client_secret'],
+            expected_nonce=expected_nonce,
+            code_verifier=code_verifier,
+        )
+    except Exception as ex:
+        request.session.pop('post_login_next_url', None)
+        messages.error(request, f'การยืนยันตัวตนกับ Google ไม่สำเร็จ: {ex}')
+        return redirect('core:login')
+
+    email = (identity.get('email') or '').strip().lower()
+    if not identity.get('email_verified') or '@' not in email:
+        messages.error(request, 'บัญชี Google นี้ยังไม่ได้ยืนยันอีเมล จึงไม่สามารถเข้าสู่ระบบได้')
+        return redirect('core:login')
+
+    allowed_domain = oauth_cfg['allowed_domain']
+    local_part, domain_part = email.split('@', 1)
+    hd_val = (identity.get('hd') or '').strip().lower()
+    if domain_part != allowed_domain or (hd_val and hd_val != allowed_domain):
+        messages.error(
+            request,
+            f'ปฏิเสธการเข้าสู่ระบบ: ต้องใช้อีเมลโรงเรียนโดเมน @{allowed_domain} เท่านั้น (บัญชี Google ที่ใช้คือ {email})',
+        )
+        return redirect('core:login')
+
+    cur_yr = get_current_academic_year()
+
+    # 1. ตรวจสอบว่าเป็น Admin/ครู ที่ลงทะเบียนอีเมลโรงเรียนและอนุญาต Google OAuth หรือไม่ (A.2)
     staff_user = User.objects.filter(
         email__iexact=email,
         role__in=[User.ROLE_ADMIN, User.ROLE_TEACHER],
@@ -296,7 +540,7 @@ def google_oauth_login_view(request):
         is_active=True,
     ).first()
     if staff_user:
-        messages.success(request, f'เข้าสู่ระบบด้วย Google OAuth สำเร็จ ({staff_user.get_full_name()})')
+        messages.success(request, f'ยืนยันตัวตน Google สำเร็จ ({staff_user.get_full_name()})')
         return _finalize_user_login(request, staff_user)
 
     # 2. ตรวจสอบรูปแบบอีเมลนักเรียน s[เลขประจำตัว 5 หลัก]@debsirin.ac.th ในปีการศึกษาปัจจุบัน (A.1)
@@ -304,8 +548,7 @@ def google_oauth_login_view(request):
     if not m:
         messages.error(
             request,
-            f'รูปแบบอีเมลนักเรียนไม่ถูกต้อง ต้องเป็น s[เลขประจำตัวนักเรียน 5 หลัก]@{allowed_domain} '
-            f'เช่น s12345@{allowed_domain}'
+            f'บัญชี Google {email} ไม่มีสิทธิ์เข้าใช้งานในระบบ (ไม่ใช่บัญชีครู/ผู้ดูแลที่ลงทะเบียน และไม่ตรงรูปแบบนักเรียน s[5 หลัก]@{allowed_domain})',
         )
         return redirect('core:login')
 
@@ -320,8 +563,13 @@ def google_oauth_login_view(request):
     if not student:
         messages.error(
             request,
-            f'ไม่พบเลขประจำตัวนักเรียน {extracted_student_id} (จากอีเมล {email}) ในฐานข้อมูลปีการศึกษา {cur_yr}'
+            f'ไม่พบเลขประจำตัวนักเรียน {extracted_student_id} (จากอีเมล {email}) ในฐานข้อมูลปีการศึกษา {cur_yr}',
         )
+        return redirect('core:login')
+
+    allowed_sem, err_sem = is_student_allowed_in_current_semester(student)
+    if not allowed_sem:
+        messages.error(request, err_sem)
         return redirect('core:login')
 
     if student.email.lower() != email:
@@ -330,11 +578,12 @@ def google_oauth_login_view(request):
 
     messages.success(
         request,
-        f'ยืนยันตัวตน Google OAuth สำเร็จ: รหัสนักเรียน {student.student_id} ({student.get_full_name()})'
+        f'ยืนยันตัวตน Google OAuth สำเร็จ: รหัสนักเรียน {student.student_id} ({student.get_full_name()})',
     )
     return _finalize_user_login(request, student)
 
 
+@never_cache
 def session_conflict_view(request):
     """
     A.1 หน้าจอให้ผู้ใช้งานเลือกว่าจะ:
@@ -407,24 +656,27 @@ def student_dashboard_view(request):
     student = request.user
     student.recalculate_total_score()
     cur_yr = (student.academic_year if student.is_student_role else '') or get_current_academic_year()
-    recent_scores = student.score_logs.filter(academic_year=cur_yr).select_related('rule', 'score_period')[:8]
-    active_sorting = SortingActivity.objects.filter(academic_year=cur_yr, is_active=True)[:3]
-    active_bingo = BingoRoom.objects.filter(academic_year=cur_yr, status__in=[BingoRoom.STATUS_OPEN, BingoRoom.STATUS_PLAYING])[:3]
-    active_lotto = LottoSession.objects.filter(academic_year=cur_yr, is_open=True)[:2]
-    open_attendance = AttendanceSession.objects.filter(academic_year=cur_yr, is_open=True)
+    cur_sem = get_current_semester()
+    recent_scores = student.score_logs.filter(academic_year=cur_yr).filter(
+        Q(score_period__semester=cur_sem) | Q(score_period__isnull=True, semester=cur_sem)
+    ).select_related('rule', 'score_period')[:8]
+    active_sorting = SortingActivity.objects.filter(academic_year=cur_yr, semester=cur_sem, is_active=True)[:3]
+    active_bingo = BingoRoom.objects.filter(academic_year=cur_yr, semester=cur_sem, status__in=[BingoRoom.STATUS_OPEN, BingoRoom.STATUS_PLAYING])[:3]
+    active_lotto = LottoSession.objects.filter(academic_year=cur_yr, semester=cur_sem, is_open=True)[:2]
+    open_attendance = AttendanceSession.objects.filter(academic_year=cur_yr, semester=cur_sem, is_open=True)
     if student.classroom:
         open_attendance = open_attendance.filter(classroom=student.classroom)
 
     classmates = get_active_students_qs(cur_yr, room_code=student.room_code).order_by('class_number', 'student_id')
     my_lotto_wins = list(
-        LottoResult.objects.filter(student=student, session__academic_year=cur_yr, removed=False)
+        LottoResult.objects.filter(student=student, session__academic_year=cur_yr, session__semester=cur_sem, removed=False)
         .select_related('session')
         .order_by('-created_at', '-id')
     )
     my_lotto_count = len(my_lotto_wins)
     my_lotto_points = round(sum(float(w.points_awarded or 0.0) for w in my_lotto_wins if w.is_awarded), 2)
     tiers = ensure_default_score_rank_tiers()
-    periods = list(ScorePeriod.objects.filter(academic_year=cur_yr).order_by('order_no', 'id'))
+    periods = list(ScorePeriod.objects.filter(academic_year=cur_yr, semester=cur_sem).order_by('order_no', 'id'))
     rank_overview = compute_student_rank_overview(student, periods=periods, tiers=tiers)
     active_period_id = _resolve_saved_period_id(
         student, request.GET.get('period_id'), periods, 'dashboard_period_id', fallback_pref_key='scores_period_id'
@@ -456,17 +708,70 @@ def student_profile_view(request):
     if request.method == 'POST':
         action = request.POST.get('action', 'update_info')
         if action == 'upload_cropped_avatar':
+            import io as _io
+            import base64 as _base64
+            from .homeroom.photo_review import record_rejected_student_photo
+            from .homeroom_views import add_students_to_waitlist
+            from .models import HomeroomWaitlistEntry
+            from .services import StudentPhotoValidationError
             cropped_b64 = request.POST.get('cropped_image_data', '')
             uploaded_file = request.FILES.get('avatar_file')
-            rotate_deg = int(request.POST.get('rotate_deg') or 0)
+            rotate_deg = _safe_int(request.POST.get('rotate_deg'), 0)
+            setting = SystemSetting.get()
+            is_hr_stu = user.is_student_role and setting.is_homeroom_student(user)
+
+            raw_photo_bytes = b''
+            if cropped_b64 and ',' in cropped_b64:
+                try:
+                    raw_photo_bytes = _base64.b64decode(cropped_b64.split(',', 1)[1])
+                except Exception:
+                    raw_photo_bytes = b''
+            elif uploaded_file:
+                try:
+                    uploaded_file.seek(0)
+                    raw_photo_bytes = uploaded_file.read()
+                    uploaded_file.seek(0)
+                except Exception:
+                    raw_photo_bytes = b''
+
             try:
                 process_cropped_or_rotated_avatar(
                     user,
                     uploaded_file=uploaded_file,
                     cropped_base64=cropped_b64,
                     rotate_deg=rotate_deg,
+                    enforce_face_check=is_hr_stu,
                 )
-                messages.success(request, 'อัปโหลด หมุน และ Crop รูปประจำตัวเรียบร้อยแล้ว')
+                messages.success(request, 'อัปโหลด ตรวจสอบใบหน้า Auto-Crop และปรับขนาดรูปประจำตัวเรียบร้อยแล้ว')
+            except StudentPhotoValidationError as vex:
+                hr_room = setting.get_homeroom_code()
+                if is_hr_stu and hr_room:
+                    cur_yr = get_current_academic_year()
+                    if raw_photo_bytes:
+                        record_rejected_student_photo(user, raw_photo_bytes, vex.errors, cur_yr, hr_room)
+                    if setting.homeroom_photo_strict_waitlist:
+                        add_students_to_waitlist(
+                            [user],
+                            reason='อัปโหลดรูปประจำตัวไม่ถูกต้อง: ' + '; '.join(vex.errors),
+                            source_type=HomeroomWaitlistEntry.SOURCE_PHOTO,
+                            room_code=hr_room,
+                            academic_year=cur_yr,
+                            actor=user,
+                            source_ref=f'photo_invalid_{cur_yr}_{user.id}',
+                        )
+                        messages.error(
+                            request,
+                            'รูปประจำตัวไม่ผ่านเกณฑ์ตรวจสอบ: ' + ' / '.join(vex.errors)
+                            + ' — ระบบได้นำรายชื่อเข้าตารางว่าที่อัตโนมัติ และส่งรูปให้ครูพิจารณาแล้ว กรุณาอัปโหลดรูปหน้าตรงที่ชัดเจนใหม่อีกครั้ง',
+                        )
+                    else:
+                        messages.warning(
+                            request,
+                            'รูปประจำตัวไม่ผ่านเกณฑ์ตรวจสอบ: ' + ' / '.join(vex.errors)
+                            + ' — กรุณาอัปโหลดรูปหน้าตรงที่ชัดเจนใหม่ หรือรอครูที่ปรึกษาตรวจสอบอนุมัติรูปนี้',
+                        )
+                else:
+                    messages.error(request, 'รูปประจำตัวไม่ผ่านเกณฑ์ตรวจสอบ: ' + ' / '.join(vex.errors))
             except Exception as ex:
                 messages.error(request, f'ไม่สามารถบันทึกรูปภาพได้: {ex}')
             return redirect('core:student_profile')
@@ -501,7 +806,9 @@ def student_profile_view(request):
 def student_lessons_view(request):
     """เนื้อหาบทเรียนและแบบสอบถาม/แบบทดสอบภายในแต่ละบทเรียน"""
     cur_yr = (request.user.academic_year if request.user.is_student_role else '') or get_current_academic_year()
-    lessons = list(LessonContent.objects.filter(academic_year=cur_yr, is_published=True).order_by('unit_number', 'id'))
+    cur_sem = get_current_semester()
+    ensure_default_algorithm_lessons(academic_year=cur_yr, semester=cur_sem)
+    lessons = list(LessonContent.objects.filter(academic_year=cur_yr, semester=cur_sem, is_published=True).order_by('unit_number', 'id'))
     raw_lid = (request.GET.get('lesson_id') or '').strip()
     if raw_lid == 'all':
         selected_lesson_id = 0
@@ -512,12 +819,16 @@ def student_lessons_view(request):
         if request.user.is_student_role:
             save_user_ui_preferences(request.user, {'lessons_lesson_id': selected_lesson_id})
     elif request.user.is_student_role:
-        saved_lid = get_user_ui_preferences(request.user).get('lessons_lesson_id') or 0
-        selected_lesson_id = int(saved_lid) if str(saved_lid).isdigit() else 0
+        prefs = get_user_ui_preferences(request.user)
+        if 'lessons_lesson_id' in prefs:
+            saved_lid = prefs.get('lessons_lesson_id') or 0
+            selected_lesson_id = int(saved_lid) if str(saved_lid).isdigit() else 0
+        else:
+            selected_lesson_id = lessons[0].id if lessons else 0
     else:
-        selected_lesson_id = 0
+        selected_lesson_id = lessons[0].id if lessons else 0
 
-    active_quizzes = list(AIQuiz.objects.filter(academic_year=cur_yr, is_active=True).prefetch_related('questions').order_by('id'))
+    active_quizzes = list(AIQuiz.objects.filter(academic_year=cur_yr, semester=cur_sem, is_active=True).prefetch_related('questions').order_by('id'))
     by_lesson = {}
     orphans = []
     for qz in active_quizzes:
@@ -532,19 +843,84 @@ def student_lessons_view(request):
             l_quizzes.extend(orphans)
         lesson.active_quizzes = l_quizzes
 
+    # แสดงบทเรียนแยกหน่วยละ 1 หน้า (ไม่นำมาต่อเนื่องกัน)
+    current_lesson = None
+    prev_lesson = None
+    next_lesson = None
     if selected_lesson_id:
-        filtered = [l for l in lessons if l.id == selected_lesson_id]
-        if filtered:
-            lessons = filtered + [l for l in lessons if l.id != selected_lesson_id]
+        pos = next((i for i, l in enumerate(lessons) if l.id == selected_lesson_id), None)
+        if pos is None:
+            selected_lesson_id = 0
+        else:
+            current_lesson = lessons[pos]
+            prev_lesson = lessons[pos - 1] if pos > 0 else None
+            next_lesson = lessons[pos + 1] if pos < len(lessons) - 1 else None
 
     my_attempts = {
         a.quiz_id: a for a in AIQuizAttempt.objects.filter(student=request.user).order_by('created_at')
     }
+
+    my_access = {}
+    if request.user.is_student_role:
+        if current_lesson and not request.session.get('_impersonate_teacher_id'):
+            _record_lesson_access(request.user, current_lesson, 'view')
+        my_access = {
+            log.lesson_id: log for log in LessonAccessLog.objects.filter(student=request.user, lesson__in=lessons)
+        }
+    for lesson in lessons:
+        lesson.my_access = my_access.get(lesson.id)
+
     return render(request, 'student/lessons.html', {
         'lessons': lessons,
+        'current_lesson': current_lesson,
+        'prev_lesson': prev_lesson,
+        'next_lesson': next_lesson,
         'selected_lesson_id': selected_lesson_id,
         'my_attempts': my_attempts,
     })
+
+
+def _record_lesson_access(student, lesson, action):
+    """บันทึกการเปิดบทเรียน / การทดลองชุดจำลองของนักเรียน"""
+    now = timezone.now()
+    with transaction.atomic():
+        log, _ = LessonAccessLog.objects.select_for_update().get_or_create(student=student, lesson=lesson)
+        if action == 'view':
+            log.view_count += 1
+            log.first_viewed_at = log.first_viewed_at or now
+            log.last_viewed_at = now
+        else:
+            if action == 'anim':
+                log.lab_anim_count += 1
+            elif action == 'practice_step':
+                log.lab_practice_count += 1
+            elif action == 'practice_done':
+                log.lab_practice_done_count += 1
+            else:
+                return log
+            log.first_lab_at = log.first_lab_at or now
+            log.last_lab_at = now
+            # ทดลองชุดจำลองได้ก็ถือว่าเปิดบทเรียนแล้ว
+            if not log.first_viewed_at:
+                log.first_viewed_at = now
+                log.last_viewed_at = now
+                log.view_count = max(1, log.view_count)
+        log.save()
+    return log
+
+
+@login_required
+@require_POST
+def api_lesson_track(request, lesson_id):
+    """รับสัญญาณการทดลองชุดจำลองในบทเรียน (anim / practice_step / practice_done)"""
+    if not request.user.is_student_role or request.session.get('_impersonate_teacher_id'):
+        return JsonResponse({'ok': True, 'skipped': True})
+    lesson = get_object_or_404(LessonContent, pk=lesson_id, is_published=True)
+    action = (request.POST.get('action') or '').strip()
+    if action not in ('anim', 'practice_step', 'practice_done'):
+        return JsonResponse({'ok': False, 'error': 'invalid action'}, status=400)
+    _record_lesson_access(request.user, lesson, action)
+    return JsonResponse({'ok': True})
 
 
 @login_required
@@ -563,7 +939,7 @@ def student_take_quiz_view(request, quiz_id):
 
         max_sc = round(len(questions) * float(quiz.points_per_question), 2)
         earned_sc = round(correct_cnt * float(quiz.points_per_question), 2)
-        time_spent = int(request.POST.get('time_spent_seconds') or 0)
+        time_spent = _safe_int(request.POST.get('time_spent_seconds'), 0, min_val=0)
 
         already_attempted = AIQuizAttempt.objects.filter(quiz=quiz, student=request.user).exists()
         attempt = AIQuizAttempt.objects.create(
@@ -625,25 +1001,18 @@ def api_activity_group_move(request, activity_id):
 def student_activities_view(request):
     """กิจกรรมของนักเรียน (เฉพาะผลงานตนเอง + แจ้งเตือนงานค้าง + ลากกล่องจับกลุ่ม + เฉพาะห้องที่กำหนด)"""
     cur_yr = (request.user.academic_year if request.user.is_student_role else '') or get_current_academic_year()
+    cur_sem = get_current_semester()
     user_room = (request.user.room_code or '').strip()
     activities = [
-        act for act in LearningActivity.objects.filter(academic_year=cur_yr).select_related('score_period').order_by('id')
+        act for act in LearningActivity.objects.filter(academic_year=cur_yr, semester=cur_sem).select_related('score_period').order_by('score_period__order_no', 'order_no', 'id')
         if act.applies_to_room(user_room)
     ]
     if request.method == 'POST':
         action = (request.POST.get('action') or 'submit_work').strip()
-        act_id = int(request.POST.get('activity_id') or 0)
+        act_id = _safe_int(request.POST.get('activity_id'), 0, min_val=0)
         act = get_object_or_404(LearningActivity, pk=act_id)
         if not act.applies_to_room(user_room):
             messages.error(request, f'กิจกรรม "{act.title}" ไม่ได้กำหนดสำหรับห้องเรียนของคุณ')
-            return redirect('core:student_activities')
-
-        if action == 'move_group':
-            try:
-                assign_student_to_activity_group(act, request.user, request.POST.get('group_id'))
-                messages.success(request, f'จัดกลุ่มสำหรับกิจกรรม "{act.title}" เรียบร้อยแล้ว')
-            except ValueError as ex:
-                messages.error(request, str(ex))
             return redirect('core:student_activities')
 
         if action == 'request_extension':
@@ -680,14 +1049,6 @@ def student_activities_view(request):
                 if file_ext not in allowed_exts:
                     messages.error(request, f'ประเภทไฟล์ไม่ถูกต้องสำหรับกิจกรรมนี้ (อนุญาตเฉพาะ {", ".join(allowed_exts)})')
                     return redirect(f'/student/activities/?activity_id={act.id}')
-        if not work_title:
-            if work_text:
-                work_title = work_text[:80]
-            elif work_file:
-                work_title = f'ผลงานแนบไฟล์: {work_file.name[:60]}'
-            else:
-                work_title = act.title[:80]
-
         sub_year = act.academic_year or get_current_academic_year()
         file_orig_name = (work_file.name or '')[:255] if work_file else ''
         file_orig_size = int(getattr(work_file, 'size', 0) or 0) if work_file else 0
@@ -700,10 +1061,40 @@ def student_activities_view(request):
             if not gd_res.get('ok'):
                 messages.warning(request, f'บันทึกไฟล์บนเซิร์ฟเวอร์แล้ว แต่ส่งขึ้น Google Drive ไม่สำเร็จ: {gd_res.get("error", "")}')
 
-        ai_eval = evaluate_student_submission_with_ai(
-            act, request.user, work_title=work_title, work_text=work_text,
-            has_file=bool(work_file or ActivitySubmission.objects.filter(activity=act, student=request.user).exclude(work_file='').exists()),
+        qa_questions = act.get_qa_questions_list()
+        has_qa_post = bool(qa_questions) and (
+            any(f'qa_answer_{q["no"]}' in request.POST for q in qa_questions) or not work_text
         )
+        qa_answers_json_val = '[]'
+        prelim_detail_json_val = '[]'
+        prelim_score_val = None
+        has_existing_file = bool(
+            work_file or ActivitySubmission.objects.filter(activity=act, student=request.user).exclude(work_file='').exists()
+        )
+        if has_qa_post:
+            qa_map = {q['no']: (request.POST.get(f'qa_answer_{q["no"]}') or '').strip() for q in qa_questions}
+            ai_eval = evaluate_qa_itemized_answers(act, request.user, qa_map, has_file=has_existing_file)
+            if ai_eval.get('formatted_work_text'):
+                work_text = ai_eval['formatted_work_text']
+            qa_answers_json_val = json.dumps(ai_eval.get('qa_answers_list') or [], ensure_ascii=False)
+            prelim_detail_json_val = json.dumps(ai_eval.get('items') or [], ensure_ascii=False)
+            prelim_score_val = ai_eval.get('prelim_score')
+        else:
+            ai_eval = evaluate_student_submission_with_ai(
+                act, request.user, work_title=work_title, work_text=work_text,
+                has_file=has_existing_file,
+            )
+            max_sc = float(act.max_score or 5.0)
+            if work_text or has_existing_file:
+                prelim_score_val = max_sc if (ai_eval['is_sufficient'] and ai_eval['is_relevant']) else round(max_sc * 0.5, 1)
+
+        if not work_title:
+            if work_text:
+                work_title = work_text.splitlines()[0][:80]
+            elif work_file:
+                work_title = f'ผลงานแนบไฟล์: {work_file.name[:60]}'
+            else:
+                work_title = act.title[:80]
 
         if act.is_group_activity:
             membership = ActivityGroupMember.objects.filter(activity=act, student=request.user).select_related('group').first()
@@ -714,12 +1105,19 @@ def student_activities_view(request):
             if request.user not in member_students:
                 member_students.append(request.user)
             first_saved_file = None
+            now_checked = timezone.now()
             for idx_m, m_st in enumerate(member_students):
                 sub_m, _ = ActivitySubmission.objects.get_or_create(activity=act, student=m_st)
                 sub_m.academic_year = sub_year
                 sub_m.group = membership.group
                 sub_m.work_title = work_title
                 sub_m.work_text = work_text
+                if has_qa_post:
+                    sub_m.qa_answers_json = qa_answers_json_val
+                    sub_m.prelim_detail_json = prelim_detail_json_val
+                if prelim_score_val is not None:
+                    sub_m.prelim_score = prelim_score_val
+                    sub_m.prelim_checked_at = now_checked
                 sub_m.ai_review_status = ai_eval['status']
                 sub_m.ai_review_feedback = ai_eval['ai_feedback']
                 sub_m.similarity_warning = ai_eval['similarity_warning']
@@ -749,6 +1147,12 @@ def student_activities_view(request):
         sub.academic_year = sub_year
         sub.work_title = work_title
         sub.work_text = work_text
+        if has_qa_post:
+            sub.qa_answers_json = qa_answers_json_val
+            sub.prelim_detail_json = prelim_detail_json_val
+        if prelim_score_val is not None:
+            sub.prelim_score = prelim_score_val
+            sub.prelim_checked_at = timezone.now()
         sub.ai_review_status = ai_eval['status']
         sub.ai_review_feedback = ai_eval['ai_feedback']
         sub.similarity_warning = ai_eval['similarity_warning']
@@ -765,6 +1169,8 @@ def student_activities_view(request):
             messages.warning(request, ai_eval['similarity_warning'])
         elif not ai_eval['is_sufficient'] or not ai_eval['is_relevant']:
             messages.warning(request, f'ข้อแนะนำจาก AI: {ai_eval["ai_feedback"]}')
+        if has_qa_post:
+            return redirect(f'/student/activities/?activity_id={act.id}')
         return redirect('core:student_activities')
 
     room_students_qs = User.objects.filter(role=User.ROLE_STUDENT)
@@ -784,6 +1190,29 @@ def student_activities_view(request):
         act.access = get_student_activity_access(act, request.user)
         act.revealed_answers = list(act.answer_key_items.filter(is_revealed=True).order_by('order_no', 'id'))
         act.my_sub = my_subs.get(act.id)
+        act.qa_questions = act.get_qa_questions_list()
+        ans_map = act.my_sub.get_qa_answers_map() if act.my_sub else {}
+        prelim_map = {
+            int(it.get('no') or 0): it
+            for it in (act.my_sub.get_prelim_details_list() if act.my_sub else [])
+        }
+        act.qa_rows = []
+        for q_item in act.qa_questions:
+            q_no = int(q_item['no'])
+            p_it = prelim_map.get(q_no) or {}
+            act.qa_rows.append({
+                'no': q_no,
+                'question': q_item['question'],
+                'max_points': q_item['max_points'],
+                'answer': ans_map.get(q_no, ''),
+                'prelim_status': p_it.get('status', ''),
+                'prelim_earned': p_it.get('earned'),
+                'prelim_feedback': p_it.get('feedback', ''),
+                'thinking_process': p_it.get('thinking_process', ''),
+                'strengths': p_it.get('strengths', ''),
+                'missing_points': p_it.get('missing_points', ''),
+                'model_hint': p_it.get('model_hint') or q_item.get('model_answer', ''),
+            })
         if act.id not in my_subs:
             pending_activities.append(act)
         if act.is_group_activity:
@@ -796,6 +1225,30 @@ def student_activities_view(request):
             act.groups_json = '[]'
             act.my_group = None
 
+    # แยกใบงาน / กิจกรรม ตามช่วงคะแนน และแสดงแยกเป็นหน้า (ทีละ 1 ใบงาน ไม่ต่อเนื่องกัน)
+    period_buckets = {}
+    for act in activities:
+        sp = act.score_period
+        pkey = sp.id if sp else 0
+        if pkey not in period_buckets:
+            period_buckets[pkey] = {
+                'period': sp,
+                'period_id': pkey,
+                'label': f'ช่วงที่ {sp.order_no}: {sp.name}' if sp else 'ใบงาน / กิจกรรมทั่วไป',
+                'activities': [],
+                'pending_count': 0,
+                'submitted_count': 0,
+            }
+        period_buckets[pkey]['activities'].append(act)
+        if act.id in my_subs:
+            period_buckets[pkey]['submitted_count'] += 1
+        else:
+            period_buckets[pkey]['pending_count'] += 1
+    period_groups = list(period_buckets.values())
+
+    raw_period_id = (request.GET.get('period_id') or '').strip()
+    selected_period_id = int(raw_period_id) if raw_period_id.isdigit() else 0
+
     filter_act_id = (request.GET.get('activity_id') or '').strip()
     if filter_act_id == 'all':
         selected_filter_activity_id = 0
@@ -805,18 +1258,47 @@ def student_activities_view(request):
         selected_filter_activity_id = int(filter_act_id)
         if request.user.is_student_role:
             save_user_ui_preferences(request.user, {'activities_activity_id': selected_filter_activity_id})
+    elif 'period_id' in request.GET:
+        selected_filter_activity_id = 0
+        if request.user.is_student_role:
+            save_user_ui_preferences(request.user, {'activities_activity_id': 0})
     elif request.user.is_student_role:
         saved_aid = get_user_ui_preferences(request.user).get('activities_activity_id') or 0
         selected_filter_activity_id = int(saved_aid) if str(saved_aid).isdigit() else 0
     else:
         selected_filter_activity_id = 0
+
+    current_activity = None
+    prev_activity = None
+    next_activity = None
+    same_period_activities = []
     if selected_filter_activity_id:
-        selected_list = [a for a in activities if a.id == selected_filter_activity_id]
-        if selected_list:
-            activities = selected_list + [a for a in activities if a.id != selected_filter_activity_id]
+        pos = next((i for i, a in enumerate(activities) if a.id == selected_filter_activity_id), None)
+        if pos is None:
+            selected_filter_activity_id = 0
+        else:
+            current_activity = activities[pos]
+            prev_activity = activities[pos - 1] if pos > 0 else None
+            next_activity = activities[pos + 1] if pos < len(activities) - 1 else None
+            same_period_activities = [a for a in activities if a.score_period_id == current_activity.score_period_id]
+            if not selected_period_id:
+                selected_period_id = current_activity.score_period_id or 0
+
+    visible_period_groups = (
+        [pg for pg in period_groups if pg['period_id'] == selected_period_id]
+        if (not current_activity and selected_period_id and any(pg['period_id'] == selected_period_id for pg in period_groups))
+        else period_groups
+    )
 
     return render(request, 'student/activities.html', {
         'activities': activities,
+        'current_activity': current_activity,
+        'prev_activity': prev_activity,
+        'next_activity': next_activity,
+        'same_period_activities': same_period_activities,
+        'period_groups': period_groups,
+        'visible_period_groups': visible_period_groups,
+        'selected_period_id': selected_period_id,
         'my_subs': my_subs,
         'pending_activities': pending_activities,
         'selected_filter_activity_id': selected_filter_activity_id,
@@ -825,17 +1307,165 @@ def student_activities_view(request):
     })
 
 
+def _get_or_init_interactive_ws_state(act, student):
+    state, _ = ActivityInteractiveState.objects.get_or_create(activity=act, student=student)
+    try:
+        challenge = json.loads(state.challenge_json or '{}')
+    except Exception:
+        challenge = {}
+    needs_upgrade = (
+        not isinstance(challenge, dict)
+        or challenge.get('type') != act.interactive_worksheet
+        or (act.interactive_worksheet == LearningActivity.WS_BINARY_SEARCH and challenge.get('round_mode') != 'ceil' and not state.is_passed)
+    )
+    if needs_upgrade:
+        challenge = generate_interactive_worksheet_challenge(act.interactive_worksheet)
+        state.challenge_json = json.dumps(challenge, ensure_ascii=False)
+        state.is_passed = False
+        state.passed_at = None
+        state.save(update_fields=['challenge_json', 'is_passed', 'passed_at'])
+    return state, challenge
+
+
 @login_required
+def api_activity_ws_state(request, activity_id):
+    """คืนสถานะและชุดโจทย์สุ่มปัจจุบันของใบงานอัตโนมัติ"""
+    act = get_object_or_404(LearningActivity, pk=activity_id)
+    if not act.interactive_worksheet:
+        return JsonResponse({'ok': False, 'error': 'กิจกรรมนี้ไม่ใช่ใบงานแบบสุ่มโจทย์อัตโนมัติ'}, status=400)
+    user_room = (request.user.room_code or '').strip()
+    if request.user.is_student_role and not act.applies_to_room(user_room):
+        return JsonResponse({'ok': False, 'error': 'ใบงานนี้ไม่ได้กำหนดสำหรับห้องเรียนของคุณ'}, status=403)
+
+    state, challenge = _get_or_init_interactive_ws_state(act, request.user)
+    sub = ActivitySubmission.objects.filter(activity=act, student=request.user).first()
+    access = get_student_activity_access(act, request.user)
+    return JsonResponse({
+        'ok': True,
+        'activity_id': act.id,
+        'ws_type': act.interactive_worksheet,
+        'challenge': challenge,
+        'attempt_count': state.attempt_count,
+        'wrong_count': state.wrong_count,
+        'is_passed': state.is_passed,
+        'submitted': bool(sub),
+        'submission_summary': (sub.work_text or sub.work_title) if sub else '',
+        'submitted_at': timezone.localtime(sub.submitted_at).strftime('%d/%m/%Y %H:%M') if sub else '',
+        'is_locked': bool(access['is_locked']),
+        'lock_reason': access.get('lock_reason', ''),
+    })
+
+
+@login_required
+@require_POST
+def api_activity_ws_submit(request, activity_id):
+    """ตรวจคำตอบใบงานอัตโนมัติ: ผิด -> แจ้งและสุ่มโจทย์ใหม่; ถูกครบ -> บันทึกส่งงานเข้าระบบ"""
+    act = get_object_or_404(LearningActivity, pk=activity_id)
+    if not act.interactive_worksheet:
+        return JsonResponse({'ok': False, 'error': 'กิจกรรมนี้ไม่ใช่ใบงานแบบสุ่มโจทย์อัตโนมัติ'}, status=400)
+    user_room = (request.user.room_code or '').strip()
+    if request.user.is_student_role and not act.applies_to_room(user_room):
+        return JsonResponse({'ok': False, 'error': 'ใบงานนี้ไม่ได้กำหนดสำหรับห้องเรียนของคุณ'}, status=403)
+    access = get_student_activity_access(act, request.user)
+    if access['is_locked']:
+        return JsonResponse({'ok': False, 'error': access.get('lock_reason') or 'ใบงานปิดรับงานแล้ว'}, status=403)
+
+    try:
+        payload = json.loads(request.body.decode('utf-8') or '{}')
+    except Exception:
+        return JsonResponse({'ok': False, 'incomplete': True, 'message': 'รูปแบบข้อมูลคำตอบไม่ถูกต้อง'}, status=400)
+
+    with transaction.atomic():
+        state, challenge = _get_or_init_interactive_ws_state(act, request.user)
+        state = ActivityInteractiveState.objects.select_for_update().get(pk=state.pk)
+        result = validate_interactive_worksheet_submission(challenge, payload)
+        if not result.get('complete'):
+            return JsonResponse({
+                'ok': False,
+                'incomplete': True,
+                'passed': False,
+                'reset': False,
+                'message': result.get('error_message') or 'กรุณากรอกข้อมูลให้ครบทุกช่องก่อนกดส่งงาน',
+            }, status=400)
+
+        state.attempt_count += 1
+        if not result.get('passed'):
+            state.wrong_count += 1
+            state.is_passed = False
+            state.passed_at = None
+            new_challenge = generate_interactive_worksheet_challenge(act.interactive_worksheet)
+            state.challenge_json = json.dumps(new_challenge, ensure_ascii=False)
+            state.save()
+            return JsonResponse({
+                'ok': False,
+                'passed': False,
+                'reset': True,
+                'message': result.get('error_message') or 'คำตอบยังไม่ถูกต้อง ระบบสุ่มโจทย์ใหม่ให้แล้ว',
+                'attempt_count': state.attempt_count,
+                'wrong_count': state.wrong_count,
+                'challenge': new_challenge,
+            })
+
+        state.is_passed = True
+        state.passed_at = timezone.now()
+        state.save()
+
+        sub_year = act.academic_year or get_current_academic_year()
+        summary_text = result.get('summary_text') or 'ผ่านการตรวจคำตอบอัตโนมัติ 100%'
+        sub, _ = ActivitySubmission.objects.get_or_create(activity=act, student=request.user)
+        sub.academic_year = sub_year
+        sub.work_title = f'{act.title[:160]} (ตรวจอัตโนมัติผ่าน 100%)'[:200]
+        sub.work_text = summary_text
+        sub.ai_review_status = 'ok'
+        sub.ai_review_feedback = 'ตรวจคำตอบอัตโนมัติผ่านถูกต้องครบทุกข้อ 100%'
+        sub.similarity_warning = ''
+        sub.similarity_score = 0.0
+        sub.save()
+
+    return JsonResponse({
+        'ok': True,
+        'passed': True,
+        'reset': False,
+        'message': f'ยอดเยี่ยม! ตอบถูกครบทุกข้อ ระบบบันทึกการส่งงาน "{act.title}" เข้าระบบเรียบร้อยแล้ว',
+        'attempt_count': state.attempt_count,
+        'wrong_count': state.wrong_count,
+        'submitted': True,
+        'submission_summary': summary_text,
+        'submitted_at': timezone.localtime(sub.submitted_at).strftime('%d/%m/%Y %H:%M'),
+    })
+
+
+@login_required
+def _get_lan_aware_client_ip(request):
+    """คืน IP ของผู้ใช้งาน โดยหากเป็น loopback (127.0.0.1 / ::1) ให้แปลงเป็น IP วง LAN จริงของเครื่อง"""
+    raw_ip = get_client_ip(request)
+    if raw_ip in ('::1', 'localhost') or raw_ip.startswith('127.'):
+        lan_ip = ''
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.connect(('8.8.8.8', 80))
+                lan_ip = s.getsockname()[0]
+        except Exception:
+            try:
+                lan_ip = socket.gethostbyname(socket.gethostname())
+            except Exception:
+                lan_ip = ''
+        if lan_ip and not lan_ip.startswith('127.'):
+            return lan_ip
+    return raw_ip
+
+
 def student_attendance_view(request):
     """เช็คชื่อเข้าเรียน 1 คลิก ("ยืนยันการเข้าเรียน") — ปิดอัตโนมัติใน 25 นาที และไม่แสดงปุ่มหากห้องยังไม่เปิด"""
     student = request.user
     cur_yr = (student.academic_year if student.is_student_role else '') or get_current_academic_year()
+    cur_sem = get_current_semester()
     auto_close_expired_attendance_sessions(student.classroom if student.classroom_id else None)
 
-    open_qs = AttendanceSession.objects.filter(academic_year=cur_yr, is_open=True).select_related('classroom').order_by('-opened_at', '-created_at', '-id')
+    open_qs = AttendanceSession.objects.filter(academic_year=cur_yr, semester=cur_sem, is_open=True).select_related('classroom').order_by('-opened_at', '-created_at', '-id')
     if student.classroom:
         open_session = open_qs.filter(classroom=student.classroom).first()
-        display_session = open_session or AttendanceSession.objects.filter(academic_year=cur_yr, classroom=student.classroom).select_related('classroom').order_by('-opened_at', '-created_at', '-id').first()
+        display_session = open_session or AttendanceSession.objects.filter(academic_year=cur_yr, semester=cur_sem, classroom=student.classroom).select_related('classroom').order_by('-opened_at', '-created_at', '-id').first()
     else:
         open_session = open_qs.first()
         display_session = open_session
@@ -843,15 +1473,10 @@ def student_attendance_view(request):
     can_check_in = bool(open_session and open_session.is_open and not open_session.is_expired)
     current_session = open_session
 
-    client_ip = get_client_ip(request)
+    client_ip = _get_lan_aware_client_ip(request)
     if request.method == 'POST':
         if not can_check_in or not open_session:
             messages.error(request, 'ขณะนี้ห้องเรียนของคุณยังไม่ได้เปิดการเช็คชื่อ หรือหมดเวลาเช็คชื่อแล้ว')
-            return redirect('core:student_attendance')
-
-        code = (request.POST.get('check_in_code') or '').strip()
-        if code and code.upper() != open_session.check_in_code.upper():
-            messages.error(request, 'รหัสเช็คชื่อไม่ถูกต้อง กรุณาตรวจสอบโค้ดจากหน้าจอครูผู้สอน')
             return redirect('core:student_attendance')
 
         room_obj = open_session.classroom
@@ -892,7 +1517,7 @@ def student_attendance_view(request):
         allowed_ip = (open_session.allowed_ip_prefix or SystemSetting.get().attendance_check_ip_prefix or '').strip()
         if allowed_ip:
             prefixes = [p.strip() for p in allowed_ip.split(',') if p.strip()]
-            if prefixes and not any(client_ip.startswith(p) for p in prefixes) and client_ip not in ('127.0.0.1', '::1'):
+            if prefixes and not any(client_ip.startswith(p) for p in prefixes):
                 messages.error(request, f'ไม่อนุญาตให้เช็คชื่อนอกเครือข่ายห้องเรียน (IP ของคุณ: {client_ip})')
                 return redirect('core:student_attendance')
 
@@ -921,6 +1546,7 @@ def student_attendance_view(request):
                 default_points=open_session.attendance_points,
                 source_module='attendance',
                 custom_reason=f'เช็คชื่อคาบ "{open_session.title}" ที่นั่ง {rec.seat_code} (IP: {client_ip})',
+                attendance_session=open_session,
             )
         messages.success(request, f'เช็คชื่อสำเร็จ! ที่นั่งของคุณคือ {rec.seat_code} (IP: {client_ip})')
         return redirect('core:student_attendance')
@@ -983,13 +1609,223 @@ def student_attendance_view(request):
     })
 
 
+def _resolve_room_seat_by_label(room_obj, raw_label):
+    """จับคู่เลขเครื่องที่นักเรียนกรอกกับพิกัด (row, col) บนแผนผังห้อง"""
+    val = str(raw_label or '').strip()
+    if not val or not room_obj:
+        return None, None, ''
+    disabled_set = room_obj.get_disabled_seats_set()
+    custom_labels = room_obj.get_custom_labels_dict()
+    norm_num = str(int(val)) if val.isdigit() else val.upper()
+
+    for k, lbl in custom_labels.items():
+        if k in disabled_set:
+            continue
+        lbl_str = str(lbl or '').strip()
+        if not lbl_str:
+            continue
+        lbl_norm = str(int(lbl_str)) if lbl_str.isdigit() else lbl_str.upper()
+        if lbl_str == val or lbl_norm == norm_num:
+            parts = k.split('_')
+            if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+                return int(parts[0]), int(parts[1]), norm_num
+
+    if val.isdigit():
+        target_idx = int(val)
+        idx = 0
+        for rr in room_obj.get_rows_sequence():
+            for cc in range(1, room_obj.get_effective_cols() + 1):
+                k = f'{rr}_{cc}'
+                if k in disabled_set:
+                    continue
+                idx += 1
+                if idx == target_idx:
+                    return rr, cc, norm_num
+    return None, None, ''
+
+
+def _recompute_session_seat_conflicts(session):
+    """อัปเดตสถานะ seat_conflict ของบันทึกทั้งหมดในรอบเช็คชื่อเมื่อมีเลขเครื่องซ้ำกัน"""
+    recs = list(session.records.exclude(status=AttendanceRecord.STATUS_ABSENT).select_related('student'))
+    by_label = {}
+    for r in recs:
+        lbl = (r.self_seat_label or '').strip()
+        if lbl:
+            by_label.setdefault(lbl, []).append(r)
+    for r in recs:
+        lbl = (r.self_seat_label or '').strip()
+        is_dup = bool(lbl and len(by_label.get(lbl, [])) > 1)
+        if r.seat_conflict != is_dup:
+            r.seat_conflict = is_dup
+            r.save(update_fields=['seat_conflict'])
+    return by_label
+
+
+@login_required
+def api_student_self_seat(request):
+    """API สำหรับหน้าต่างบังคับให้นักเรียนระบุเลขเครื่องที่นั่ง และตรวจจับกรณีระบุที่นั่งซ้ำกัน"""
+    student = request.user
+    if not getattr(student, 'is_student_role', False):
+        return JsonResponse({'ok': True, 'needs_seat': False, 'is_conflict': False})
+    cur_yr = (student.academic_year if student.is_student_role else '') or get_current_academic_year()
+    cur_sem = get_current_semester()
+    auto_close_expired_attendance_sessions(student.classroom if student.classroom_id else None)
+    if not student.classroom_id:
+        return JsonResponse({'ok': True, 'needs_seat': False, 'is_conflict': False})
+
+    open_session = (
+        AttendanceSession.objects.filter(
+            academic_year=cur_yr, semester=cur_sem, classroom=student.classroom, is_open=True, self_seat_mode=True
+        )
+        .select_related('classroom')
+        .order_by('-opened_at', '-created_at', '-id')
+        .first()
+    )
+    if not open_session or open_session.is_expired:
+        return JsonResponse({'ok': True, 'needs_seat': False, 'is_conflict': False})
+
+    if request.method == 'GET':
+        rec = AttendanceRecord.objects.filter(session=open_session, student=student).first()
+        if not rec or rec.status == AttendanceRecord.STATUS_ABSENT or not (rec.self_seat_label or '').strip():
+            return JsonResponse({
+                'ok': True,
+                'needs_seat': True,
+                'is_conflict': False,
+                'current_seat': '',
+                'conflict_peers': [],
+                'session_id': open_session.id,
+            })
+        if rec.seat_conflict:
+            peers = [
+                {
+                    'id': r.student_id,
+                    'name': r.student.get_full_name(),
+                    'class_number': r.student.class_number,
+                    'checked_at': _fmt_local_time(r.checked_at),
+                }
+                for r in open_session.records.filter(
+                    self_seat_label=rec.self_seat_label
+                ).exclude(status=AttendanceRecord.STATUS_ABSENT).select_related('student').order_by('checked_at')
+            ]
+            return JsonResponse({
+                'ok': True,
+                'needs_seat': True,
+                'is_conflict': True,
+                'current_seat': rec.self_seat_label,
+                'conflict_peers': peers,
+                'session_id': open_session.id,
+            })
+        return JsonResponse({
+            'ok': True,
+            'needs_seat': False,
+            'is_conflict': False,
+            'current_seat': rec.self_seat_label,
+            'checked_at': _fmt_local_time(rec.checked_at),
+            'session_id': open_session.id,
+        })
+
+    if request.method != 'POST':
+        return JsonResponse({'ok': False, 'error': 'Method not allowed'}, status=405)
+
+    raw_label = (request.POST.get('seat_label') or '').strip()
+    if not raw_label:
+        return JsonResponse({'ok': False, 'error': 'กรุณากรอกเลขเครื่องที่นั่ง'}, status=400)
+
+    seat_row, seat_col, norm_label = _resolve_room_seat_by_label(open_session.classroom, raw_label)
+    if seat_row is None or seat_col is None:
+        return JsonResponse({'ok': False, 'error': f'ไม่พบหมายเลขเครื่อง "{raw_label}" ในแผนผังห้องนี้'}, status=400)
+
+    client_ip = _get_lan_aware_client_ip(request)
+    allowed_ip = (open_session.allowed_ip_prefix or SystemSetting.get().attendance_check_ip_prefix or '').strip()
+    if allowed_ip:
+        prefixes = [p.strip() for p in allowed_ip.split(',') if p.strip()]
+        if prefixes and not any(client_ip.startswith(p) for p in prefixes):
+            return JsonResponse(
+                {'ok': False, 'error': f'ไม่อนุญาตให้เช็คชื่อนอกเครือข่ายห้องเรียน (IP ของคุณ: {client_ip})'},
+                status=403,
+            )
+    now_dt = timezone.now()
+    rec = AttendanceRecord.objects.filter(session=open_session, student=student).first()
+    if rec is None:
+        rec = AttendanceRecord.objects.create(
+            session=open_session,
+            student=student,
+            seat_row=seat_row,
+            seat_col=seat_col,
+            ip_address=client_ip,
+            status=AttendanceRecord.STATUS_PRESENT,
+            self_seat_label=norm_label,
+            first_seat_label=norm_label,
+            first_checked_at=now_dt,
+            checked_at=now_dt,
+        )
+        if not ScoreLog.objects.filter(
+            student=student, academic_year=cur_yr, source_module='attendance',
+            reason__contains=f'[SESSION:{open_session.id}]'
+        ).exists():
+            award_points_by_rule(
+                student=student,
+                rule_code='attendance_on_time',
+                default_name='เข้าเรียนตรงเวลาและเช็คชื่อตามแผนผังที่นั่ง',
+                default_points=open_session.attendance_points,
+                custom_reason=f'เข้าเรียน {open_session.classroom.name} เครื่อง {norm_label} [SESSION:{open_session.id}]',
+                source_module='attendance',
+                awarded_by=open_session.created_by,
+                attendance_session=open_session,
+            )
+    else:
+        if not rec.first_seat_label:
+            rec.first_seat_label = norm_label
+            rec.first_checked_at = rec.checked_at or now_dt
+        if norm_label == rec.first_seat_label:
+            rec.checked_at = rec.first_checked_at or rec.checked_at or now_dt
+        else:
+            rec.checked_at = now_dt
+        rec.seat_row = seat_row
+        rec.seat_col = seat_col
+        rec.ip_address = client_ip
+        rec.status = AttendanceRecord.STATUS_PRESENT
+        rec.self_seat_label = norm_label
+        rec.save(update_fields=[
+            'seat_row', 'seat_col', 'ip_address', 'status',
+            'self_seat_label', 'first_seat_label', 'first_checked_at', 'checked_at',
+        ])
+
+    by_label = _recompute_session_seat_conflicts(open_session)
+    rec.refresh_from_db()
+    peers = [
+        {
+            'id': r.student_id,
+            'name': r.student.get_full_name(),
+            'class_number': r.student.class_number,
+            'checked_at': _fmt_local_time(r.checked_at),
+        }
+        for r in sorted(by_label.get(norm_label, []), key=lambda x: x.checked_at)
+    ]
+    return JsonResponse({
+        'ok': True,
+        'is_conflict': bool(rec.seat_conflict),
+        'seat_label': norm_label,
+        'checked_at': _fmt_local_time(rec.checked_at),
+        'conflict_peers': peers if rec.seat_conflict else [],
+        'message': (
+            f'แจ้งเตือน: เครื่อง {norm_label} มีผู้ระบุซ้ำกัน กรุณาตรวจสอบและระบุที่นั่งใหม่'
+            if rec.seat_conflict
+            else f'บันทึกที่นั่งเครื่อง {norm_label} เรียบร้อยแล้ว ({_fmt_local_time(rec.checked_at)}น.)'
+        ),
+    })
+
+
 @login_required
 def student_scores_view(request):
     """หน้าดูถ้วยรางวัล 2 ช่วงคะแนน, เกณฑ์ 7 ระดับ และสถิติแยกตาม 2 ช่วงคะแนน (ไม่เปิดเผยชื่อเพื่อน)"""
     student = request.user
     student.recalculate_total_score()
     cur_yr = (student.academic_year if student.is_student_role else '') or get_current_academic_year()
-    my_logs = student.score_logs.filter(academic_year=cur_yr).select_related('rule', 'score_period').all()
+    cur_sem = get_current_semester()
+    my_logs = student.score_logs.filter(academic_year=cur_yr).filter(
+        Q(score_period__semester=cur_sem) | Q(score_period__isnull=True, semester=cur_sem)
+    ).select_related('rule', 'score_period').all()
     if student.is_student_role:
         room_code = student.room_code or '01'
     else:
@@ -1000,7 +1836,7 @@ def student_scores_view(request):
     classrooms = Classroom.objects.all()
 
     tiers = ensure_default_score_rank_tiers()
-    periods = list(ScorePeriod.objects.filter(academic_year=cur_yr).order_by('order_no', 'id'))
+    periods = list(ScorePeriod.objects.filter(academic_year=cur_yr, semester=cur_sem).order_by('order_no', 'id'))
     rank_overview = compute_student_rank_overview(student, periods=periods, tiers=tiers)
     period_summaries = rank_overview['period_entries']
     active_period_id = _resolve_saved_period_id(
@@ -1079,1054 +1915,14 @@ SORTING_SHORT_MAP = {
 }
 
 
-def _sorting_short_code(mode_or_sort, order_str=''):
-    m = (mode_or_sort or 'bubble').lower()
-    if m.startswith('sel'):
-        s_code = 'SEL'
-    elif m.startswith('ins'):
-        s_code = 'INS'
-    else:
-        s_code = 'BUB'
-    if order_str:
-        o_code = 'M' if order_str.lower() == 'desc' else 'L'
-    else:
-        o_code = 'M' if 'desc' in m else 'L'
-    return s_code, o_code
-
-
-def _build_sorting_live_data(activity, room_filter='', session_no=None):
-    sess_no = int(session_no or activity.session_no or 1)
-    rf = normalize_sorting_room_filter(room_filter)
-    qs = SortingScore.objects.filter(activity=activity, session_no=sess_no).select_related('student', 'student__classroom')
-    qs = filter_sorting_qs_by_room(qs, rf)
-
-    now = timezone.now()
-    per_student = {}
-    for sc in qs.order_by('created_at', 'id'):
-        sid = sc.student_id
-        bucket = per_student.setdefault(sid, {
-            'student': sc.student,
-            'online': None,
-            'playing': None,
-            'completed': [],
-            'last_touch': sc.updated_at,
-        })
-        if sc.updated_at and (not bucket['last_touch'] or sc.updated_at > bucket['last_touch']):
-            bucket['last_touch'] = sc.updated_at
-        if sc.status == 'online':
-            bucket['online'] = sc
-        elif sc.status == 'playing':
-            bucket['playing'] = sc
-        elif sc.status == 'completed':
-            bucket['completed'].append(sc)
-
-    players = []
-    playing_legacy = []
-    lb_entries = []
-
-    for sid, b in per_student.items():
-        st = b['student']
-        comp_list = b['completed']
-        latest_comp = max(comp_list, key=lambda x: (x.play_round_no, x.id)) if comp_list else None
-        cum_score = max(float(latest_comp.cumulative_score or 0.0), float(latest_comp.score or 0.0)) if latest_comp else 0.0
-        play_round_no = latest_comp.play_round_no if latest_comp else 0
-        is_recent = bool(b['last_touch'] and (now - b['last_touch']) <= timedelta(seconds=90))
-
-        if b['playing']:
-            p = b['playing']
-            state = 'playing'
-            status_text = f'กำลังทำรอบ {p.current_round}/{p.total_rounds} (ผิด {p.attempts})'
-            cur_r, tot_r, att = p.current_round, p.total_rounds, p.attempts
-            playing_legacy.append({
-                'student_pk': st.pk,
-                'student_id': st.student_id or st.username,
-                'name': st.get_full_name(),
-                'room': st.room_display,
-                'room_code': st.room_code or '',
-                'number': st.class_number,
-                'avatar': st.avatar_url,
-                'initial': st.avatar_initial,
-                'current_round': cur_r,
-                'total_rounds': tot_r,
-                'attempts': att,
-            })
-        elif latest_comp:
-            state = 'completed'
-            status_text = f'[เสร็จแล้ว รอบที่ {play_round_no} คะแนนสะสม {cum_score:.2f}]'
-            cur_r, tot_r, att = latest_comp.right_rounds, latest_comp.total_rounds, latest_comp.attempts
-        else:
-            o = b['online']
-            state = 'online'
-            status_text = 'ออนไลน์ (พร้อมเล่น)'
-            cur_r, tot_r, att = 0, activity.unit_count, 0
-
-        players.append({
-            'student_pk': st.pk,
-            'student_id': st.student_id or st.username,
-            'name': st.get_full_name(),
-            'room': st.room_display,
-            'room_code': st.room_code or '',
-            'number': st.class_number,
-            'avatar': st.avatar_url,
-            'initial': st.avatar_initial,
-            'state': state,
-            'status_text': status_text,
-            'current_round': cur_r,
-            'total_rounds': tot_r,
-            'attempts': att,
-            'cumulative_score': round(cum_score, 2),
-            'play_round_no': play_round_no,
-            'is_recent_online': is_recent,
-        })
-
-        if latest_comp:
-            any_rewarded = any(c.is_top_rewarded for c in comp_list)
-            total_wrong = sum(c.attempts for c in comp_list)
-            total_time = round(sum(c.time_used for c in comp_list), 2)
-            lb_entries.append({
-                'student_pk': st.pk,
-                'student_id': st.student_id or st.username,
-                'name': st.get_full_name(),
-                'room': st.room_display,
-                'room_code': st.room_code or '',
-                'number': st.class_number,
-                'avatar': st.avatar_url,
-                'initial': st.avatar_initial,
-                'play_round_no': play_round_no,
-                'last_score': round(latest_comp.score, 2),
-                'cumulative_score': round(cum_score, 2),
-                'score': round(cum_score, 2),
-                'time_used': round(latest_comp.time_used, 2),
-                'total_time': total_time,
-                'attempts': latest_comp.attempts,
-                'total_attempts': total_wrong,
-                'right_rounds': latest_comp.right_rounds,
-                'algorithm_detail': latest_comp.algorithm_detail or '-',
-                'is_exam_mode': latest_comp.is_exam_mode,
-                'is_top_rewarded': any_rewarded,
-            })
-
-    players.sort(key=lambda x: (
-        int(x['room_code']) if str(x['room_code']).isdigit() else 99,
-        int(x['number'] or 0),
-        str(x['student_id']),
-    ))
-    lb_entries.sort(key=lambda x: (
-        -float(x['cumulative_score']),
-        -int(x['play_round_no']),
-        int(x['room_code']) if str(x['room_code']).isdigit() else 99,
-        int(x['number'] or 0),
-    ))
-    for idx, item in enumerate(lb_entries, start=1):
-        item['rank'] = idx
-
-    return {
-        'session_no': sess_no,
-        'room_filter': rf,
-        'room_filter_label': get_sorting_room_filter_label(rf),
-        'broadcast_seq': activity.broadcast_seq,
-        'broadcast_sort': activity.broadcast_sort,
-        'broadcast_order': activity.broadcast_order,
-        'broadcast_unit': activity.broadcast_unit,
-        'broadcast_room_code': activity.broadcast_room_code,
-        'is_exam_mode': activity.is_exam_mode,
-        'top_x_reward': activity.top_x_reward,
-        'players': players,
-        'leaderboard': lb_entries,
-        'playing': playing_legacy,
-        'completed': lb_entries,
-        'online_count': len(players),
-        'playing_count': len(playing_legacy),
-        'completed_count': len(lb_entries),
-    }
-
-
-@login_required
-def student_sorting_view(request):
-    setting = SystemSetting.get()
-    if not setting.sorting_menu_open and request.user.is_student_role:
-        messages.warning(request, 'ขณะนี้ผู้ดูแลปิดเมนูกิจกรรมเรียงลำดับชั่วคราว')
-        return redirect('core:student_dashboard')
-
-    cur_yr = (request.user.academic_year if request.user.is_student_role else '') or get_current_academic_year()
-    activities = SortingActivity.objects.filter(academic_year=cur_yr, is_active=True)
-    act_id = (request.GET.get('activity_id') or '').strip()
-    if act_id.isdigit():
-        current_activity = activities.filter(pk=int(act_id)).first()
-        if request.user.is_student_role and current_activity:
-            save_user_ui_preferences(request.user, {'sorting_activity_id': current_activity.id})
-    elif request.user.is_student_role:
-        saved_sid = get_user_ui_preferences(request.user).get('sorting_activity_id')
-        current_activity = activities.filter(pk=saved_sid).first() if saved_sid else None
-        if current_activity is None:
-            current_activity = activities.first()
-    else:
-        current_activity = activities.first()
-
-    initial_nums = []
-    expected_steps = []
-    my_session_rounds = []
-    my_cumulative_score = 0.0
-    my_next_round_no = 1
-    broadcast_state = {}
-
-    student_in_exam = False
-    if current_activity:
-        initial_nums = current_activity.get_numbers_list()
-        expected_steps = build_sorting_steps(initial_nums, current_activity.mode)
-        st_grade = request.user.classroom.grade_level if request.user.classroom_id else ''
-        student_in_exam = bool(
-            current_activity.is_exam_mode
-            and room_matches_sorting_filter(request.user.room_code, st_grade, current_activity.broadcast_room_code)
-        )
-        my_session_rounds = list(
-            SortingScore.objects.filter(
-                activity=current_activity,
-                student=request.user,
-                session_no=current_activity.session_no,
-                status='completed',
-            ).order_by('play_round_no', 'id')
-        )
-        if my_session_rounds:
-            last_r = my_session_rounds[-1]
-            my_cumulative_score = round(max(float(last_r.cumulative_score or 0.0), float(last_r.score or 0.0)), 2)
-            my_next_round_no = len(my_session_rounds) + 1
-        broadcast_state = {
-            'session_no': current_activity.session_no,
-            'broadcast_seq': current_activity.broadcast_seq,
-            'broadcast_sort': current_activity.broadcast_sort,
-            'broadcast_order': current_activity.broadcast_order,
-            'broadcast_unit': current_activity.broadcast_unit,
-            'broadcast_room_code': current_activity.broadcast_room_code,
-            'is_exam_mode': current_activity.is_exam_mode,
-            'student_in_exam': student_in_exam,
-        }
-
-    my_history = SortingScore.objects.filter(
-        student=request.user, status='completed'
-    ).select_related('activity').order_by('-created_at')[:15]
-
-    top_scores = []
-    if current_activity:
-        qs_top = SortingScore.objects.filter(
-            activity=current_activity, status='completed'
-        ).select_related('student')
-        if request.user.is_student_role:
-            qs_top = qs_top.filter(student=request.user)
-        top_scores = qs_top.order_by('-cumulative_score', '-score', 'time_used')[:6 if request.user.is_student_role else 10]
-
-    return render(request, 'games/student_sorting.html', {
-        'activities': activities,
-        'current_activity': current_activity,
-        'student_in_exam': student_in_exam,
-        'initial_nums_json': json.dumps(initial_nums),
-        'expected_steps_json': json.dumps(expected_steps),
-        'my_session_rounds': my_session_rounds,
-        'my_cumulative_score': my_cumulative_score,
-        'my_next_round_no': my_next_round_no,
-        'broadcast_state_json': json.dumps(broadcast_state),
-        'my_history': my_history,
-        'top_scores': top_scores,
-    })
-
-
-@login_required
-@require_POST
-def api_sorting_heartbeat(request, activity_id):
-    """แจ้งสถานะออนไลน์ของนักเรียนในกิจกรรม Sorting และรับคำสั่ง PLAY จากครูแบบ Real-time"""
-    activity = get_object_or_404(SortingActivity, pk=activity_id)
-    if request.user.is_student_role:
-        sess_no = activity.session_no
-        playing = SortingScore.objects.filter(
-            activity=activity, student=request.user, session_no=sess_no, status='playing'
-        ).first()
-        if playing:
-            playing.save(update_fields=['updated_at'])
-        else:
-            online_obj = SortingScore.objects.filter(
-                activity=activity, student=request.user, session_no=sess_no, status='online'
-            ).first()
-            if online_obj:
-                online_obj.save(update_fields=['updated_at'])
-            else:
-                SortingScore.objects.create(
-                    activity=activity,
-                    student=request.user,
-                    session_no=sess_no,
-                    status='online',
-                    total_rounds=activity.unit_count,
-                    current_round=0,
-                    is_exam_mode=activity.is_exam_mode,
-                )
-
-    st_grade = request.user.classroom.grade_level if request.user.classroom_id else ''
-    student_in_exam = bool(
-        activity.is_exam_mode
-        and room_matches_sorting_filter(request.user.room_code, st_grade, activity.broadcast_room_code)
-    )
-
-    return JsonResponse({
-        'ok': True,
-        'session_no': activity.session_no,
-        'broadcast_seq': activity.broadcast_seq,
-        'broadcast_sort': activity.broadcast_sort,
-        'broadcast_order': activity.broadcast_order,
-        'broadcast_unit': activity.broadcast_unit,
-        'broadcast_room_code': activity.broadcast_room_code,
-        'is_exam_mode': activity.is_exam_mode,
-        'student_in_exam': student_in_exam,
-        'student_room_code': request.user.room_code or '',
-        'student_grade_level': st_grade,
-    })
-
-
-@login_required
-@require_POST
-def api_sorting_progress(request, activity_id):
-    """รับอัปเดตสถานะความคืบหน้าสดขณะนักเรียนกำลังเรียงลำดับแต่ละรอบ (เหมือน PROGRESS ใน Form1.cs)"""
-    activity = get_object_or_404(SortingActivity, pk=activity_id)
-    cur_round = int(request.POST.get('current_round') or 1)
-    total_rounds = int(request.POST.get('total_rounds') or activity.unit_count)
-    wrong_attempts = int(request.POST.get('attempts') or 0)
-    time_used = float(request.POST.get('time_used') or 0)
-    sess_no = int(request.POST.get('session_no') or activity.session_no or 1)
-    algo_detail = (request.POST.get('algorithm_detail') or '').strip()
-
-    SortingScore.objects.filter(
-        activity=activity, student=request.user, session_no=sess_no, status='online'
-    ).delete()
-
-    prog = SortingScore.objects.filter(
-        activity=activity, student=request.user, session_no=sess_no, status='playing'
-    ).first()
-    if not prog:
-        prog = SortingScore.objects.create(
-            activity=activity,
-            student=request.user,
-            session_no=sess_no,
-            status='playing',
-            current_round=cur_round,
-            total_rounds=total_rounds,
-            attempts=wrong_attempts,
-            time_used=time_used,
-            algorithm_detail=algo_detail,
-            is_exam_mode=activity.is_exam_mode,
-        )
-    else:
-        prog.current_round = cur_round
-        prog.total_rounds = total_rounds
-        prog.attempts = wrong_attempts
-        prog.time_used = time_used
-        if algo_detail:
-            prog.algorithm_detail = algo_detail
-        prog.save(update_fields=['current_round', 'total_rounds', 'attempts', 'time_used', 'algorithm_detail', 'updated_at'])
-
-    return JsonResponse({'ok': True, 'session_no': sess_no})
-
-
-@login_required
-@require_POST
-def api_sorting_submit(request, activity_id):
-    """บันทึกคะแนนเมื่อนักเรียนเรียงลำดับจบรอบ (รองรับคะแนนสะสมและประวัติทีละรอบเหมือน Form1.cs)"""
-    activity = get_object_or_404(SortingActivity, pk=activity_id, is_active=True)
-    right_rounds = int(request.POST.get('right_rounds') or activity.unit_count)
-    wrong_attempts = int(request.POST.get('attempts') or 0)
-    time_used = float(request.POST.get('time_used') or 0.0)
-    unit_count = max(4, min(10, int(request.POST.get('unit_count') or activity.unit_count)))
-    sess_no = int(request.POST.get('session_no') or activity.session_no or 1)
-    sort_type = (request.POST.get('sort_type') or '').strip()
-    sort_order = (request.POST.get('sort_order') or '').strip()
-    passed_count = int(request.POST.get('passed_count') or unit_count)
-
-    final_score = calculate_sorting_score(right_rounds, wrong_attempts, time_used, unit_count)
-    prev_qs = SortingScore.objects.filter(
-        activity=activity, student=request.user, session_no=sess_no, status='completed'
-    )
-    play_round_no = prev_qs.count() + 1
-    prev_total = prev_qs.aggregate(s=Sum('score'))['s'] or 0.0
-    cumulative_score = round(float(prev_total) + float(final_score), 2)
-
-    s_code, o_code = _sorting_short_code(sort_type or activity.mode, sort_order)
-    algo_detail = (request.POST.get('algorithm_detail') or '').strip()
-    if not algo_detail:
-        algo_detail = (
-            f'{play_round_no} {s_code} {unit_count} ({passed_count}) {o_code} : '
-            f'ถูก {right_rounds} ผิด {wrong_attempts} เวลา {int(round(time_used))} = {final_score:g} คะแนน'
-        )
-
-    SortingScore.objects.filter(
-        activity=activity, student=request.user, session_no=sess_no, status__in=['playing', 'online']
-    ).delete()
-    sc = SortingScore.objects.create(
-        activity=activity,
-        student=request.user,
-        session_no=sess_no,
-        play_round_no=play_round_no,
-        score=final_score,
-        cumulative_score=cumulative_score,
-        time_used=round(time_used, 2),
-        attempts=wrong_attempts,
-        right_rounds=right_rounds,
-        current_round=right_rounds,
-        total_rounds=unit_count,
-        status='completed',
-        algorithm_detail=algo_detail[:100],
-        is_exam_mode=activity.is_exam_mode,
-    )
-    return JsonResponse({
-        'ok': True,
-        'score': sc.score,
-        'cumulative_score': sc.cumulative_score,
-        'play_round_no': sc.play_round_no,
-        'time_used': sc.time_used,
-        'attempts': sc.attempts,
-        'right_rounds': sc.right_rounds,
-        'algorithm_detail': sc.algorithm_detail,
-        'is_exam_mode': sc.is_exam_mode,
-        'session_no': sc.session_no,
-    })
-
-
-@teacher_required
-@require_POST
-def api_sorting_broadcast_play(request, activity_id):
-    """คำสั่ง PLAY จากผู้ดูแล -> เปิดรอบสอบใหม่ทันทีตามห้อง/ระดับชั้นที่เลือก และสร้างบันทึกสถิติรอบสอบ"""
-    activity = get_object_or_404(SortingActivity, pk=activity_id)
-    sort_type = (request.POST.get('sort_type') or 'bubble').strip().lower()
-    if sort_type not in ('bubble', 'selection', 'insertion'):
-        sort_type = 'bubble'
-    sort_order = (request.POST.get('sort_order') or 'asc').strip().lower()
-    if sort_order not in ('asc', 'desc'):
-        sort_order = 'asc'
-    unit_val = int(request.POST.get('unit_count') or 7)
-    if unit_val < 4 or unit_val > 10:
-        unit_val = 7
-    room_code = normalize_sorting_room_filter(request.POST.get('room_code'))
-
-    # ปิดบันทึกรอบสอบที่กำลังค้างอยู่เดิมก่อนเริ่มรอบใหม่
-    if activity.exam_records.filter(status=SortingExamRecord.STATUS_ACTIVE).exists():
-        finalize_sorting_exam_record(activity, room_filter=activity.broadcast_room_code or '', teacher_user=request.user, status=SortingExamRecord.STATUS_FINISHED)
-
-    activity.broadcast_sort = sort_type
-    activity.broadcast_order = sort_order
-    activity.broadcast_unit = unit_val
-    activity.broadcast_room_code = room_code
-    activity.broadcast_seq = int(activity.broadcast_seq or 0) + 1
-    activity.session_no = int(activity.session_no or 1) + 1
-    activity.mode = f'{sort_type}_{sort_order}'
-    if unit_val >= 5:
-        activity.unit_count = unit_val
-    activity.is_exam_mode = True
-    activity.exam_closed_rewarded = False
-    activity.save()
-
-    sort_label = {
-        'bubble': 'Bubble Sort (การเรียงแบบฟองสบู่)',
-        'selection': 'Selection Sort (การเรียงแบบเลือก)',
-        'insertion': 'Insertion Sort (การเรียงแบบแทรก)',
-    }[sort_type]
-    order_label = 'น้อย >> มาก' if sort_order == 'asc' else 'มาก >> น้อย'
-    unit_label = 'สุ่ม (5-9 ตัว)' if unit_val == 4 else f'{unit_val} ตัว'
-    room_label = get_sorting_room_filter_label(room_code)
-
-    exam_rec = SortingExamRecord.objects.create(
-        activity=activity,
-        session_no=activity.session_no,
-        title=f'รอบสอบ #{activity.session_no}: {sort_label} ({order_label})',
-        room_filter=room_code,
-        room_label=room_label,
-        sort_type=sort_type,
-        sort_order=sort_order,
-        unit_count=unit_val,
-        status=SortingExamRecord.STATUS_ACTIVE,
-        created_by=request.user,
-    )
-
-    return JsonResponse({
-        'ok': True,
-        'broadcast_seq': activity.broadcast_seq,
-        'session_no': activity.session_no,
-        'exam_record_id': exam_rec.id,
-        'is_exam_mode': activity.is_exam_mode,
-        'summary_text': f'ส่งคำสั่ง PLAY: {sort_label} ({order_label}, {unit_label}) ไปยัง {room_label} สำเร็จ!',
-    })
-
-
-@login_required
-def api_sorting_live_board(request, activity_id):
-    """คืนค่าข้อมูลผู้เล่นทุกคนและตารางอันดับคะแนนสะสม Real-time สำหรับหน้าจอควบคุมครู (Form2.cs)"""
-    activity = get_object_or_404(SortingActivity, pk=activity_id)
-    room_filter = request.GET.get('room', '')
-    session_no = request.GET.get('session_no')
-    data = _build_sorting_live_data(activity, room_filter=room_filter, session_no=session_no)
-    data['ok'] = True
-    return JsonResponse(data)
-
-
-@teacher_required
-def api_sorting_student_history(request, activity_id, student_id):
-    """คืนประวัติการเรียงทุกรอบของนักเรียนที่เลือกในเซสชันปัจจุบัน (listBox3 ใน Form2.cs)"""
-    activity = get_object_or_404(SortingActivity, pk=activity_id)
-    student = get_object_or_404(User, pk=student_id)
-    sess_no = int(request.GET.get('session_no') or activity.session_no or 1)
-    rounds = list(
-        SortingScore.objects.filter(
-            activity=activity, student=student, session_no=sess_no, status='completed'
-        ).order_by('play_round_no', 'id')
-    )
-    cum = round(max([max(float(r.cumulative_score or 0.0), float(r.score or 0.0)) for r in rounds], default=0.0), 2)
-    return JsonResponse({
-        'ok': True,
-        'session_no': sess_no,
-        'student': {
-            'id': student.pk,
-            'student_id': student.student_id or student.username,
-            'name': student.get_full_name(),
-            'room': student.room_display,
-            'number': student.class_number,
-            'avatar': student.avatar_url,
-            'initial': student.avatar_initial,
-        },
-        'cumulative_score': cum,
-        'rounds': [
-            {
-                'play_round_no': r.play_round_no,
-                'detail': r.algorithm_detail or f'รอบที่ {r.play_round_no}',
-                'score': round(r.score, 2),
-                'cumulative_score': round(max(float(r.cumulative_score or 0.0), float(r.score or 0.0)), 2),
-                'time_used': r.time_used,
-                'attempts': r.attempts,
-                'right_rounds': r.right_rounds,
-                'created_at': r.created_at.strftime('%H:%M:%S'),
-            }
-            for r in rounds
-        ],
-    })
-
-
-@teacher_required
-def teacher_sorting_export_csv_view(request, activity_id):
-    """Export ผลคะแนนกิจกรรมเรียงลำดับเป็น CSV (UTF-8 BOM เหมือนปุ่ม Export ใน Form2.cs)"""
-    activity = get_object_or_404(SortingActivity, pk=activity_id)
-    room_filter = normalize_sorting_room_filter(request.GET.get('room', ''))
-    data = _build_sorting_live_data(activity, room_filter=room_filter)
-    room_tag = room_filter.replace(':', '_') if room_filter else 'all'
-
-    response = HttpResponse(content_type='text/csv; charset=utf-8-sig')
-    response['Content-Disposition'] = f'attachment; filename="DSBasicSorting_Act{activity.id}_Session{data["session_no"]}_{room_tag}.csv"'
-    response.write('\ufeff')
-    writer = csv.writer(response)
-    writer.writerow(['อันดับ', 'ห้อง', 'เลขที่', 'รหัสประจำตัว', 'ชื่อ-นามสกุล', 'จำนวนรอบที่เล่น', 'รายละเอียดรอบล่าสุด', 'จำนวนที่ผิดล่าสุด', 'เวลาล่าสุด(วินาที)', 'คะแนนสะสมรวม'])
-    for item in data['leaderboard']:
-        writer.writerow([
-            item['rank'],
-            item['room'],
-            item['number'],
-            item['student_id'],
-            item['name'],
-            item['play_round_no'],
-            item['algorithm_detail'],
-            item['attempts'],
-            item['time_used'],
-            item['cumulative_score'],
-        ])
-    return response
-
-
 # =============================================================================
 # (ฝั่งนักเรียน) หน้าเกม Bingo
 # =============================================================================
-@login_required
-def student_bingo_list_view(request):
-    setting = SystemSetting.get()
-    if not setting.bingo_menu_open and request.user.is_student_role:
-        messages.warning(request, 'ขณะนี้ผู้ดูแลปิดเมนูเกม Bingo ชั่วคราว')
-        return redirect('core:student_dashboard')
-
-    cur_yr = (request.user.academic_year if request.user.is_student_role else '') or get_current_academic_year()
-    rooms = BingoRoom.objects.filter(academic_year=cur_yr).exclude(status=BingoRoom.STATUS_CLOSED).order_by('-created_at')
-    return render(request, 'games/student_bingo_list.html', {'rooms': rooms})
-
-
-@login_required
-def student_bingo_play_view(request, room_id):
-    room = get_object_or_404(BingoRoom, pk=room_id)
-    card = BingoCard.objects.filter(room=room, student=request.user).first()
-    mn, mx = room.get_min_max_range()
-    corners, centers, special_indices = room.get_corner_and_center_indices()
-
-    my_room_code = normalize_bingo_room_filter(request.user.room_code or '01')
-
-    if request.method == 'POST':
-        action = request.POST.get('action')
-        if action in ('auto_create_card', 'manual_create_card'):
-            if get_effective_drawn_qs(room, my_room_code).exists() and card:
-                messages.warning(request, 'เกมเริ่มออกเลขไปแล้ว ไม่สามารถเปลี่ยนตาราง Bingo ได้')
-                return redirect('core:student_bingo_play', room_id=room.id)
-            try:
-                if action == 'manual_create_card':
-                    raw_vals = request.POST.getlist('cell_num')
-                    custom_nums = [int(v) for v in raw_vals if str(v).strip()]
-                    grid = generate_student_bingo_grid(room, custom_numbers=custom_nums)
-                else:
-                    grid = generate_student_bingo_grid(room)
-
-                BingoCard.objects.update_or_create(
-                    room=room,
-                    student=request.user,
-                    defaults={'card_data': json.dumps(grid), 'is_locked': True}
-                )
-                messages.success(request, f'บันทึกตาราง Bingo ขนาด {room.size}×{room.size} เรียบร้อยแล้ว!')
-            except Exception as ex:
-                messages.error(request, f'ไม่สามารถสร้างตารางได้: {ex}')
-            return redirect('core:student_bingo_play', room_id=room.id)
-
-    grid_numbers = card.get_grid_list() if card else [None] * (room.size * room.size)
-    pool_numbers = list(range(mn, mx + 1))
-    drawn_list, _ = get_effective_drawn_list_and_set(room, my_room_code)
-    winners = room.winners.select_related('student').order_by('rank_order')
-    my_win = room.winners.filter(student=request.user).first()
-    my_room_winners = winners.filter(student__room_code=my_room_code).order_by('room_rank_order', 'won_at')
-
-    winners_by_room_dict = {}
-    for w in winners:
-        rc = w.room_code or w.student.room_code or '99'
-        r_label = w.student.room_display
-        winners_by_room_dict.setdefault((int(rc) if rc.isdigit() else 99, r_label), []).append(w)
-    winners_by_room = [(k[1], v) for k, v in sorted(winners_by_room_dict.items(), key=lambda x: x[0])]
-
-    is_my_pick_turn = bool(
-        card and room.allow_student_pick and room.active_picker_student_id == request.user.id
-    )
-    my_valid_pick_numbers = get_valid_student_bingo_picks(room, request.user) if is_my_pick_turn else []
-    active_picker_info = None
-    if room.active_picker_student_id and room.active_picker_student:
-        ps = room.active_picker_student
-        active_picker_info = {
-            'id': ps.id,
-            'name': ps.get_full_name(),
-            'class_number': ps.class_number,
-            'room_display': ps.room_display,
-            'room_code': ps.room_code,
-        }
-
-    return render(request, 'games/student_bingo_play.html', {
-        'room': room,
-        'card': card,
-        'my_room_code': my_room_code,
-        'grid_numbers': grid_numbers,
-        'grid_json': json.dumps(grid_numbers),
-        'pool_numbers': pool_numbers,
-        'pool_json': json.dumps(pool_numbers),
-        'drawn_json': json.dumps(drawn_list),
-        'drawn_scope_json': json.dumps(_build_bingo_drawn_scope_map(room, my_room_code)),
-        'corners_json': json.dumps(sorted(list(corners))),
-        'centers_json': json.dumps(sorted(list(centers))),
-        'min_num': mn,
-        'max_num': mx,
-        'total_cells': room.size * room.size,
-        'winners': winners,
-        'my_win': my_win,
-        'my_room_winners': my_room_winners,
-        'winners_by_room': winners_by_room,
-        'is_my_pick_turn': is_my_pick_turn,
-        'active_picker_accepted': bool(room.active_picker_accepted) if is_my_pick_turn else False,
-        'my_valid_pick_numbers_json': json.dumps(my_valid_pick_numbers),
-        'active_picker': active_picker_info,
-    })
-
-
-def _build_bingo_drawn_scope_map(room, room_filter):
-    """คืน dict {str(number): 'all' | 'room'} สำหรับแยกสีเลขที่ออกทั้งระดับ (เขียว) vs เฉพาะห้อง (เหลือง)"""
-    scope_map = {}
-    for d in get_effective_drawn_qs(room, room_filter):
-        key = str(d.number)
-        norm = normalize_bingo_room_filter(d.target_room_code)
-        if norm == 'all':
-            scope_map[key] = 'all'
-        elif key not in scope_map:
-            scope_map[key] = 'room'
-    return scope_map
-
-
-def _build_bingo_drawn_by_room(room):
-    """สรุปรายการตัวเลขที่ออกไปแล้วแยกตาม 'ทั้งระดับ (all)' และแต่ละห้องเรียน (01-14)"""
-    all_drawn = list(room.drawn_numbers.order_by('created_at', 'id').values_list('target_room_code', 'number'))
-    own_map = {}
-    for t_rc, num in all_drawn:
-        norm = normalize_bingo_room_filter(t_rc)
-        own_map.setdefault(norm, []).append(num)
-
-    cards_by_rc = {}
-    for c_rc, c_cnt in room.cards.values('student__room_code').annotate(cnt=Count('id')).values_list('student__room_code', 'cnt'):
-        cards_by_rc[normalize_bingo_room_filter(c_rc or '01')] = c_cnt
-
-    winners_by_rc = {}
-    for w_rc, w_cnt in room.winners.values('room_code').annotate(cnt=Count('id')).values_list('room_code', 'cnt'):
-        winners_by_rc[normalize_bingo_room_filter(w_rc or '01')] = w_cnt
-
-    all_nums = own_map.get('all', [])
-    all_set = set(all_nums)
-    summary = [{
-        'room_code': 'all',
-        'room_label': 'ทุกห้องพร้อมกัน',
-        'own_numbers': all_nums,
-        'effective_numbers': all_nums,
-        'effective_items': [{'number': n, 'scope': 'all'} for n in all_nums],
-        'drawn_count': len(all_nums),
-        'cards_count': room.cards.count(),
-        'winners_count': room.winners.count(),
-    }]
-    for c in Classroom.objects.all().order_by('code'):
-        rc = normalize_bingo_room_filter(c.code)
-        own = own_map.get(rc, [])
-        eff, _ = get_effective_drawn_list_and_set(room, rc)
-        summary.append({
-            'room_code': rc,
-            'room_label': c.name,
-            'own_numbers': own,
-            'effective_numbers': eff,
-            'effective_items': [{'number': n, 'scope': ('all' if n in all_set else 'room')} for n in eff],
-            'drawn_count': len(eff),
-            'own_count': len(own),
-            'cards_count': cards_by_rc.get(rc, 0),
-            'winners_count': winners_by_rc.get(rc, 0),
-        })
-    return summary
-
-
-@login_required
-def api_bingo_state(request, room_id):
-    room = get_object_or_404(BingoRoom, pk=room_id)
-    raw_rf = request.GET.get('room_filter')
-    if raw_rf:
-        rf = normalize_bingo_room_filter(raw_rf)
-    elif request.user.is_student_role:
-        rf = normalize_bingo_room_filter(request.user.room_code or '01')
-    elif room.classroom:
-        rf = normalize_bingo_room_filter(room.classroom.code)
-    else:
-        rf = 'all'
-
-    drawn_qs = get_effective_drawn_qs(room, rf).select_related('drawn_by_student')
-    drawn_nums, _ = get_effective_drawn_list_and_set(room, rf)
-    last_drawn = drawn_qs.last()
-
-    cards_count_in_scope = room.cards.count() if rf == 'all' else room.cards.filter(student__room_code=rf).count()
-    drawn_history = []
-    for idx, d in enumerate(drawn_qs, start=1):
-        elig = d.eligible_cards_count
-        hits = d.hit_count
-        pct = round((hits * 100.0 / elig), 1) if elig else 0.0
-        drawn_history.append({
-            'order': idx,
-            'number': d.number,
-            'target_room_code': d.target_room_code,
-            'target_room_label': get_bingo_room_label(d.target_room_code),
-            'mode_display': d.get_drawn_by_mode_display(),
-            'picker': d.drawn_by_student.get_full_name() if d.drawn_by_student else '',
-            'hit_count': hits,
-            'eligible_cards_count': elig,
-            'hit_percent': pct,
-            'time': d.created_at.strftime('%H:%M:%S'),
-        })
-
-    latest_hit_stats = compute_bingo_number_hits(room, last_drawn.number, rf) if last_drawn else None
-
-    winners_qs = room.winners.select_related('student', 'student__classroom').order_by('rank_order')
-    if rf != 'all':
-        winners_qs_filtered = winners_qs.filter(room_code=rf)
-    else:
-        winners_qs_filtered = winners_qs
-
-    winners = []
-    grouped = {}
-    for w in winners_qs_filtered:
-        r_label = w.student.room_display
-        rc = w.room_code or w.student.room_code or '99'
-        item = {
-            'rank': w.rank_order,
-            'room_rank': w.room_rank_order,
-            'student_id': w.student.student_id or w.student.username,
-            'name': w.student.get_full_name(),
-            'room': r_label,
-            'room_code': rc,
-            'avatar': w.student.avatar_url,
-            'initial': w.student.avatar_initial,
-            'pattern': w.win_pattern,
-            'winning_number': w.winning_number,
-            'score_awarded': w.score_awarded,
-            'won_at': w.won_at.strftime('%H:%M:%S'),
-        }
-        winners.append(item)
-        grouped.setdefault((int(rc) if rc.isdigit() else 99, r_label), []).append(item)
-
-    winners_by_room = {k[1]: v for k, v in sorted(grouped.items(), key=lambda x: x[0])}
-
-    is_my_pick_turn = bool(
-        room.allow_student_pick and room.active_picker_student_id == request.user.id
-        and BingoCard.objects.filter(room=room, student=request.user).exists()
-    )
-    my_valid_pick_numbers = get_valid_student_bingo_picks(room, request.user) if is_my_pick_turn else []
-    active_picker_payload = None
-    if room.active_picker_student_id and room.active_picker_student:
-        ps = room.active_picker_student
-        active_picker_payload = {
-            'id': ps.id,
-            'student_id': ps.student_id or ps.username,
-            'name': ps.get_full_name(),
-            'class_number': ps.class_number,
-            'room_display': ps.room_display,
-            'room_code': room.active_picker_room_code or ps.room_code,
-            'accepted': bool(room.active_picker_accepted),
-        }
-
-    return JsonResponse({
-        'ok': True,
-        'room_status': room.status,
-        'room_filter': rf,
-        'room_filter_label': get_bingo_room_label(rf),
-        'is_grade_wide': room.is_grade_wide,
-        'continuous_play': room.continuous_play,
-        'allow_student_pick': room.allow_student_pick,
-        'active_picker': active_picker_payload,
-        'is_my_pick_turn': is_my_pick_turn,
-        'active_picker_accepted': bool(room.active_picker_accepted) if is_my_pick_turn else False,
-        'my_valid_pick_numbers': my_valid_pick_numbers,
-        'last_picker_event': room.last_picker_event or '',
-        'drawn_numbers': drawn_nums,
-        'drawn_scope_map': _build_bingo_drawn_scope_map(room, rf),
-        'drawn_history': drawn_history,
-        'drawn_by_room': _build_bingo_drawn_by_room(room),
-        'last_number': last_drawn.number if last_drawn else None,
-        'last_mode': last_drawn.get_drawn_by_mode_display() if last_drawn else '',
-        'last_picker': last_drawn.drawn_by_student.get_full_name() if (last_drawn and last_drawn.drawn_by_student) else '',
-        'latest_hit_stats': latest_hit_stats,
-        'cards_count': room.cards.count(),
-        'cards_count_in_scope': cards_count_in_scope,
-        'winners': winners,
-        'winners_by_room': winners_by_room,
-    })
-
-
-@teacher_required
-@require_POST
-def api_bingo_draw(request, room_id):
-    """ครูผู้สอนกดหมุนวงล้อสุ่มเลข Bingo (รองรับเลือกออกเลขรายห้องหรือทั้งระดับ + คืนสถิติจำนวนคนที่ได้รับเลข)"""
-    room = get_object_or_404(BingoRoom, pk=room_id)
-    mode = request.POST.get('mode', BingoDrawnNumber.MODE_NORMAL)
-    manual_num = request.POST.get('number')
-    target_room_code = normalize_bingo_room_filter(
-        request.POST.get('target_room_code') or (room.classroom.code if room.classroom else 'all')
-    )
-    try:
-        drawn_obj, new_winners = draw_next_bingo_number(
-            room,
-            mode=mode,
-            chosen_number=int(manual_num) if (manual_num and manual_num.isdigit()) else None,
-            teacher=request.user,
-            target_room_code=target_room_code,
-        )
-        return JsonResponse({
-            'ok': True,
-            'number': drawn_obj.number,
-            'target_room_code': drawn_obj.target_room_code,
-            'target_room_label': get_bingo_room_label(drawn_obj.target_room_code),
-            'mode_display': drawn_obj.get_drawn_by_mode_display(),
-            'hit_stats': getattr(drawn_obj, 'hit_stats', None),
-            'new_winners': [
-                {
-                    'name': w.student.get_full_name(),
-                    'student_id': w.student.student_id,
-                    'room': w.student.room_display,
-                    'room_rank': w.room_rank_order,
-                    'pattern': w.win_pattern,
-                    'score_awarded': w.score_awarded,
-                }
-                for w in new_winners
-            ],
-        })
-    except Exception as ex:
-        return JsonResponse({'ok': False, 'error': str(ex)}, status=400)
-
-
-@teacher_required
-@require_POST
-def api_bingo_grant_picker(request, room_id):
-    """ครูผู้สอนกดให้สิทธิ์นักเรียนเลขที่ X ในห้องที่เลือกเป็นผู้ออกเลขวงล้อ Bingo (หรือยกเลิกสิทธิ์)"""
-    room = get_object_or_404(BingoRoom, pk=room_id)
-    action = (request.POST.get('action') or 'grant').strip()
-    if action == 'revoke':
-        room.active_picker_student = None
-        room.active_picker_room_code = ''
-        room.active_picker_granted_at = None
-        room.active_picker_accepted = False
-        room.last_picker_event = 'ครูผู้สอนยกเลิกสิทธิ์การออกเลขแล้ว'
-        room.save(update_fields=['active_picker_student', 'active_picker_room_code', 'active_picker_granted_at', 'active_picker_accepted', 'last_picker_event'])
-        return JsonResponse({'ok': True, 'active_picker': None, 'last_picker_event': room.last_picker_event})
-
-    student_pk = (request.POST.get('student_id') or '').strip()
-    raw_rc = (request.POST.get('room_code') or '').strip()
-    raw_no = (request.POST.get('class_number') or '').strip()
-
-    student = None
-    room_yr = (getattr(room, 'academic_year', '') or get_current_academic_year()).strip()
-    if student_pk.isdigit():
-        student = User.objects.filter(pk=int(student_pk), role=User.ROLE_STUDENT, academic_year=room_yr, is_active=True).first()
-    elif raw_no.isdigit():
-        st_qs = User.objects.filter(role=User.ROLE_STUDENT, academic_year=room_yr, is_active=True, class_number=int(raw_no))
-        if raw_rc and raw_rc.lower() != 'all':
-            norm_rc = raw_rc.zfill(2) if raw_rc.isdigit() else raw_rc
-            st_qs = st_qs.filter(room_code=norm_rc)
-        student = st_qs.filter(bingo_cards__room=room).first() or st_qs.first()
-
-    if not student:
-        return JsonResponse({'ok': False, 'error': 'ไม่พบนักเรียนตามเลขที่/ห้องที่ระบุ'}, status=404)
-
-    if not BingoCard.objects.filter(room=room, student=student).exists():
-        return JsonResponse(
-            {'ok': False, 'error': f'{student.room_display} เลขที่ {student.class_number} {student.get_full_name()} ยังไม่ได้สร้างตาราง Bingo ในรอบนี้'},
-            status=400,
-        )
-
-    st_rc = normalize_bingo_room_filter(student.room_code or '01')
-    room.active_picker_student = student
-    room.active_picker_room_code = st_rc
-    room.active_picker_granted_at = timezone.now()
-    room.active_picker_accepted = False
-    room.last_picker_event = f'ครูให้สิทธิ์ {student.room_display} เลขที่ {student.class_number} {student.get_full_name()} เป็นผู้ออกเลข'
-    if not room.allow_student_pick:
-        room.allow_student_pick = True
-    room.save(update_fields=[
-        'active_picker_student', 'active_picker_room_code', 'active_picker_granted_at',
-        'active_picker_accepted', 'last_picker_event', 'allow_student_pick',
-    ])
-    valid_nums = get_valid_student_bingo_picks(room, student)
-    return JsonResponse({
-        'ok': True,
-        'active_picker': {
-            'id': student.id,
-            'student_id': student.student_id or student.username,
-            'name': student.get_full_name(),
-            'class_number': student.class_number,
-            'room_display': student.room_display,
-            'room_code': st_rc,
-            'accepted': False,
-        },
-        'valid_pick_count': len(valid_nums),
-        'last_picker_event': room.last_picker_event,
-        'message': f'เปิดสิทธิ์ให้ {student.room_display} เลขที่ {student.class_number} ({student.get_full_name()}) ออกเลขแล้ว (เลขที่เลือกได้ {len(valid_nums)} เลข)',
-    })
-
-
-@login_required
-@require_POST
-def api_bingo_student_accept(request, room_id):
-    """นักเรียนกดรับสิทธิ์ออกเลขหลังจากครูเลือกให้สิทธิ์ เพื่อปลดล็อกปุ่มเลือกเลขบนกระดาน"""
-    room = get_object_or_404(BingoRoom, pk=room_id)
-    if room.active_picker_student_id != request.user.id:
-        return JsonResponse({'ok': False, 'error': 'ไม่พบสิทธิ์การออกเลขของคุณในรอบนี้'}, status=403)
-    room.active_picker_accepted = True
-    room.last_picker_event = f'{request.user.room_display} เลขที่ {request.user.class_number} {request.user.get_full_name()} กดรับสิทธิ์ออกเลขแล้ว'
-    room.save(update_fields=['active_picker_accepted', 'last_picker_event'])
-    valid_nums = get_valid_student_bingo_picks(room, request.user)
-    return JsonResponse({
-        'ok': True,
-        'active_picker_accepted': True,
-        'my_valid_pick_numbers': valid_nums,
-        'last_picker_event': room.last_picker_event,
-        'message': 'รับสิทธิ์ออกเลขเรียบร้อยแล้ว สามารถเลือกตัวเลขที่ต้องการได้ทันที',
-    })
-
-
-@login_required
-@require_POST
-def api_bingo_student_pick(request, room_id):
-    """
-    นักเรียนที่ได้รับสิทธิ์และกดรับสิทธิ์จากครูกดเลือกตัวเลขที่ต้องการให้ออก
-    ผ่านระบบตรวจสอบเงื่อนไข:
-    1) ต้องได้รับสิทธิ์และกดรับสิทธิ์แล้ว
-    2) เลขต้องอยู่ในตารางของตนเองและยังไม่ถูกเปิด
-    3) ต้องไม่ใช่ตำแหน่งมุมหรือตรงกลางตาราง
-    4) จำลองการออกเลข (Simulation) หากทำให้ตัวเอง Bingo ทันที ระบบจะปฏิเสธ
-    """
-    room = get_object_or_404(BingoRoom, pk=room_id)
-    if not room.allow_student_pick:
-        return JsonResponse({'ok': False, 'error': 'ผู้ดูแลปิดโหมดให้นักเรียนเลือกตัวเลขในห้องนี้'}, status=400)
-    if room.active_picker_student_id != request.user.id:
-        return JsonResponse({'ok': False, 'error': 'ยังไม่ได้รับสิทธิ์ออกเลขในรอบนี้'}, status=403)
-    if not room.active_picker_accepted:
-        return JsonResponse({'ok': False, 'error': 'กรุณากดปุ่มรับสิทธิ์ออกเลขก่อนเลือกตัวเลข'}, status=403)
-
-    chosen = request.POST.get('number')
-    if not chosen or not str(chosen).lstrip('-').isdigit():
-        return JsonResponse({'ok': False, 'error': 'กรุณาระบุตัวเลขที่ต้องการเลือก'}, status=400)
-
-    st_rc = normalize_bingo_room_filter(room.active_picker_room_code or request.user.room_code or '01')
-    try:
-        drawn_obj, new_winners = draw_next_bingo_number(
-            room,
-            mode=BingoDrawnNumber.MODE_STUDENT,
-            chosen_number=int(chosen),
-            student=request.user,
-            target_room_code=st_rc,
-        )
-        room.active_picker_student = None
-        room.active_picker_room_code = ''
-        room.active_picker_granted_at = None
-        room.active_picker_accepted = False
-        room.last_picker_event = f'{request.user.room_display} เลขที่ {request.user.class_number} {request.user.get_full_name()} ออกเลข {drawn_obj.number}'
-        room.save(update_fields=['active_picker_student', 'active_picker_room_code', 'active_picker_granted_at', 'active_picker_accepted', 'last_picker_event'])
-        return JsonResponse({
-            'ok': True,
-            'number': drawn_obj.number,
-            'hit_stats': getattr(drawn_obj, 'hit_stats', None),
-            'message': f'ออกหมายเลข {drawn_obj.number} ตามที่คุณเลือกเรียบร้อยแล้ว!',
-            'new_winners': [w.student.get_full_name() for w in new_winners],
-        })
-    except Exception as ex:
-        return JsonResponse({'ok': False, 'error': str(ex)}, status=400)
-
-
-@login_required
-@require_POST
-def api_bingo_student_forfeit(request, room_id):
-    """นักเรียนที่ได้รับสิทธิ์ออกเลขกดสละสิทธิ์เมื่อไม่มีตัวเลขที่เลือกได้ตามกติกา"""
-    room = get_object_or_404(BingoRoom, pk=room_id)
-    if room.active_picker_student_id != request.user.id:
-        return JsonResponse({'ok': False, 'error': 'คุณไม่ได้อยู่ในสถานะผู้ได้รับสิทธิ์ออกเลข'}, status=403)
-    room.active_picker_student = None
-    room.active_picker_room_code = ''
-    room.active_picker_granted_at = None
-    room.active_picker_accepted = False
-    room.last_picker_event = f'{request.user.room_display} เลขที่ {request.user.class_number} {request.user.get_full_name()} สละสิทธิ์การออกเลข'
-    room.save(update_fields=['active_picker_student', 'active_picker_room_code', 'active_picker_granted_at', 'active_picker_accepted', 'last_picker_event'])
-    return JsonResponse({
-        'ok': True,
-        'last_picker_event': room.last_picker_event,
-        'message': 'สละสิทธิ์ออกเลขในรอบนี้เรียบร้อยแล้ว',
-    })
 
 
 # =============================================================================
 # (ฝั่งนักเรียน) หน้าดูผลสุ่ม ID LOTTO
 # =============================================================================
-@login_required
-def student_lotto_view(request):
-    setting = SystemSetting.get()
-    if not setting.lotto_menu_open and request.user.is_student_role:
-        messages.warning(request, 'ขณะนี้ผู้ดูแลปิดเมนู ID LOTTO ชั่วคราว')
-        return redirect('core:student_dashboard')
-
-    cur_yr = (request.user.academic_year if request.user.is_student_role else '') or get_current_academic_year()
-    sessions = LottoSession.objects.filter(academic_year=cur_yr, is_open=True).prefetch_related('results__student')
-    current_session = sessions.first()
-    my_wins = LottoResult.objects.filter(student=request.user, session__academic_year=cur_yr, removed=False).select_related('session')
-    return render(request, 'games/student_lotto.html', {
-        'sessions': sessions,
-        'current_session': current_session,
-        'my_wins': my_wins,
-    })
 
 
 # =============================================================================
@@ -2135,13 +1931,18 @@ def student_lotto_view(request):
 @teacher_required
 def teacher_dashboard_view(request):
     cur_yr = get_current_academic_year()
+    cur_sem = get_current_semester()
     total_students = get_active_students_qs(cur_yr).count()
     total_classrooms = Classroom.objects.count()
-    active_sorting = SortingActivity.objects.filter(academic_year=cur_yr, is_active=True).count()
-    active_bingo = BingoRoom.objects.filter(academic_year=cur_yr, status__in=['open', 'playing']).count()
-    recent_score_logs = ScoreLog.objects.filter(academic_year=cur_yr).select_related('student', 'rule')[:10]
+    total_lessons_count = LessonContent.objects.filter(academic_year=cur_yr, semester=cur_sem).count()
+    total_activities_count = LearningActivity.objects.filter(academic_year=cur_yr, semester=cur_sem).count()
+    active_sorting = SortingActivity.objects.filter(academic_year=cur_yr, semester=cur_sem, is_active=True).count()
+    active_bingo = BingoRoom.objects.filter(academic_year=cur_yr, semester=cur_sem, status__in=['open', 'playing']).count()
+    recent_score_logs = ScoreLog.objects.filter(academic_year=cur_yr).filter(
+        Q(score_period__semester=cur_sem) | Q(score_period__isnull=True, semester=cur_sem)
+    ).select_related('student', 'rule')[:10]
     top_students = get_active_students_qs(cur_yr).order_by('-total_score', 'room_code', 'class_number')[:10]
-    recent_lotto = LottoResult.objects.filter(session__academic_year=cur_yr, removed=False).select_related('student', 'session')[:8]
+    recent_lotto = LottoResult.objects.filter(session__academic_year=cur_yr, session__semester=cur_sem, removed=False).select_related('student', 'session')[:8]
     online_sessions = list(
         UserSession.objects.filter(
             user__role=User.ROLE_STUDENT, user__academic_year=cur_yr, user__is_active=True, is_active=True
@@ -2153,6 +1954,8 @@ def teacher_dashboard_view(request):
     return render(request, 'teacher/dashboard.html', {
         'total_students': total_students,
         'total_classrooms': total_classrooms,
+        'total_lessons_count': total_lessons_count,
+        'total_activities_count': total_activities_count,
         'active_sorting': active_sorting,
         'active_bingo': active_bingo,
         'recent_score_logs': recent_score_logs,
@@ -2164,32 +1967,89 @@ def teacher_dashboard_view(request):
 
 
 @teacher_required
+def teacher_impersonate_student_view(request, user_id):
+    """(ฝั่งครู/แอดมิน) กดปุ่มดวงตาเพื่อเข้าดูและใช้งานระบบเสมือนเป็นนักเรียนคนนั้น"""
+    student = get_object_or_404(User, pk=user_id, role=User.ROLE_STUDENT)
+    teacher_id = request.user.id
+    raw_ref = request.META.get('HTTP_REFERER') or ''
+    if raw_ref and url_has_allowed_host_and_scheme(
+        url=raw_ref, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
+        back_url = raw_ref
+    else:
+        back_url = '/teacher/students/'
+    login(request, student, backend='django.contrib.auth.backends.ModelBackend')
+    request.session['_impersonate_teacher_id'] = teacher_id
+    request.session['_impersonate_back_url'] = back_url
+    messages.info(request, f'กำลังเข้าใช้งานในมุมมองของนักเรียน: {student.get_full_name()}')
+    return redirect('core:student_dashboard')
+
+
+@login_required
+def stop_impersonate_student_view(request):
+    """ออกจากโหมดดูมุมมองนักเรียน กลับสู่บัญชีครู/ผู้ดูแลเดิม"""
+    teacher_id = request.session.pop('_impersonate_teacher_id', None)
+    back_url = request.session.pop('_impersonate_back_url', None)
+    if teacher_id:
+        teacher = User.objects.filter(pk=teacher_id, role__in=[User.ROLE_TEACHER, User.ROLE_ADMIN]).first()
+        if teacher:
+            login(request, teacher, backend='django.contrib.auth.backends.ModelBackend')
+            messages.success(request, 'กลับสู่โหมดครู/ผู้ดูแลเรียบร้อยแล้ว')
+            if back_url and url_has_allowed_host_and_scheme(
+                url=back_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+            ):
+                return redirect(back_url)
+            return redirect('core:teacher_students')
+    return redirect('core:login')
+
+
+@teacher_required
 def teacher_students_view(request):
-    """จัดการโปรไฟล์นักเรียน: ดู ค้นหา เพิ่มนักเรียน และแก้ไขรูป/ข้อมูลนักเรียน (แยกตามปีการศึกษา)"""
+    """จัดการโปรไฟล์นักเรียน: ดู ค้นหา เพิ่ม แก้ไข ลบรายคน/หลายรายการ/ทั้งหมด แยกตามปีการศึกษา (ดูปีย้อนหลังได้)"""
     cur_yr = get_current_academic_year()
-    room_filter = request.GET.get('room', '01')
-    q = (request.GET.get('q') or '').strip()
+    all_years = sorted(
+        set(AcademicYear.objects.values_list('year', flat=True))
+        | set(User.objects.filter(role=User.ROLE_STUDENT).exclude(academic_year='').values_list('academic_year', flat=True))
+        | {cur_yr},
+        reverse=True,
+    )
+    selected_year = (request.GET.get('year') or request.POST.get('year') or cur_yr).strip() or cur_yr
+    is_past_year = (selected_year != cur_yr)
+    room_filter = request.GET.get('room') or request.POST.get('room') or '01'
+    q = (request.GET.get('q') or request.POST.get('q') or '').strip()
+
+    def _students_redir(yr=selected_year, rm=room_filter, search=q):
+        from urllib.parse import urlencode
+        params = {'year': yr, 'room': rm}
+        if search:
+            params['q'] = search
+        return redirect(f"{reverse('core:teacher_students')}?{urlencode(params)}")
+
+    if selected_year == cur_yr:
+        base_qs = get_active_students_qs(cur_yr)
+    else:
+        base_qs = User.objects.filter(role=User.ROLE_STUDENT, academic_year=selected_year)
 
     if request.method == 'POST':
-        action = request.POST.get('action')
+        action = (request.POST.get('action') or '').strip()
         if action == 'create_student':
             sid = (request.POST.get('student_id') or '').strip()
             prefix = (request.POST.get('title_prefix') or 'นาย').strip()
             fname = (request.POST.get('first_name') or '').strip()
             lname = (request.POST.get('last_name') or '').strip()
             rcode = (request.POST.get('room_code') or '01').strip()
-            cno = int(request.POST.get('class_number') or 1)
+            cno = _safe_int(request.POST.get('class_number'), 1, min_val=0)
             gname = (request.POST.get('group_name') or 'กลุ่ม A').strip()
             if not re.match(r'^\d{5}$', sid):
                 messages.error(request, 'เลขประจำตัวนักเรียนต้องเป็นตัวเลข 5 หลัก')
-            elif User.objects.filter(role=User.ROLE_STUDENT, academic_year=cur_yr, student_id=sid).exists():
-                messages.error(request, f'เลขประจำตัว {sid} มีอยู่ในระบบปีการศึกษา {cur_yr} แล้ว')
+            elif User.objects.filter(role=User.ROLE_STUDENT, academic_year=selected_year, student_id=sid).exists():
+                messages.error(request, f'เลขประจำตัว {sid} มีอยู่ในระบบปีการศึกษา {selected_year} แล้ว')
             else:
                 room_obj = Classroom.objects.filter(code=rcode).first()
                 st = User(
-                    username=generate_unique_student_username(sid, cur_yr),
+                    username=generate_unique_student_username(sid, selected_year),
                     student_id=sid,
-                    academic_year=cur_yr,
+                    academic_year=selected_year,
                     email=f's{sid}@debsirin.ac.th',
                     title_prefix=prefix,
                     first_name=fname,
@@ -2199,15 +2059,51 @@ def teacher_students_view(request):
                     class_number=cno,
                     group_name=gname,
                     role=User.ROLE_STUDENT,
-                    is_active=True,
+                    is_active=(selected_year == cur_yr),
                     total_score=0.0,
                 )
                 st.set_password(sid)
                 st.save()
-                messages.success(request, f'เพิ่มนักเรียน {sid} ({st.get_full_name()}) ปีการศึกษา {cur_yr} อีเมล {st.email} เรียบร้อยแล้ว')
-                return redirect(f'/teacher/students/?room={rcode}')
+                messages.success(request, f'เพิ่มนักเรียน {sid} ({st.get_full_name()}) ปีการศึกษา {selected_year} อีเมล {st.email} เรียบร้อยแล้ว')
+                return _students_redir(yr=selected_year, rm=rcode, search='')
 
-    qs = get_active_students_qs(cur_yr).select_related('classroom')
+        elif action in ('delete_selected_students', 'delete_all_students'):
+            confirm_pwd = request.POST.get('confirm_password') or ''
+            fresh_actor = User.objects.filter(pk=request.user.pk).first()
+            if not fresh_actor or not confirm_pwd or not fresh_actor.check_password(confirm_pwd):
+                messages.error(request, 'รหัสผ่านยืนยันไม่ถูกต้อง! ไม่สามารถลบรายชื่อนักเรียนได้')
+                return _students_redir()
+
+            if action == 'delete_selected_students':
+                raw_ids = list(request.POST.getlist('student_ids'))
+                if len(raw_ids) == 1 and ',' in str(raw_ids[0]):
+                    raw_ids = [x.strip() for x in str(raw_ids[0]).split(',') if x.strip()]
+                clean_ids = [int(x) for x in raw_ids if str(x).strip().isdigit()]
+                if not clean_ids:
+                    messages.error(request, 'กรุณาเลือกนักเรียนอย่างน้อย 1 คนก่อนกดลบ')
+                    return _students_redir()
+                del_cnt = delete_students_queryset(base_qs.filter(pk__in=clean_ids))
+                messages.success(request, f'ลบรายชื่อนักเรียนที่เลือกจำนวน {del_cnt} คน (ปีการศึกษา {selected_year}) เรียบร้อยแล้ว')
+                return _students_redir()
+
+            # delete_all_students
+            delete_scope = (request.POST.get('delete_scope') or 'filtered').strip()
+            del_qs = base_qs
+            if delete_scope == 'filtered':
+                if room_filter and room_filter != 'all':
+                    del_qs = del_qs.filter(room_code=room_filter)
+                if q:
+                    del_qs = del_qs.filter(
+                        Q(student_id__icontains=q) | Q(first_name__icontains=q) | Q(last_name__icontains=q) | Q(email__icontains=q)
+                    )
+                scope_label = f'ตามตัวกรองปัจจุบัน (ปีการศึกษา {selected_year})'
+            else:
+                scope_label = f'ทั้งหมดของปีการศึกษา {selected_year}'
+            del_cnt = delete_students_queryset(del_qs)
+            messages.success(request, f'ลบรายชื่อนักเรียน{scope_label} จำนวน {del_cnt} คนเรียบร้อยแล้ว')
+            return _students_redir()
+
+    qs = base_qs.select_related('classroom')
     if room_filter and room_filter != 'all':
         qs = qs.filter(room_code=room_filter)
     if q:
@@ -2217,16 +2113,131 @@ def teacher_students_view(request):
 
     if request.GET.get('export') == 'xlsx':
         wb = students_export_workbook(qs.order_by('room_code', 'class_number', 'student_id'))
-        return workbook_response(wb, f'รายชื่อนักเรียน_COMSC4_{room_filter}.xlsx')
+        return workbook_response(wb, f'รายชื่อนักเรียน_COMSC4_{selected_year}_{room_filter}.xlsx')
 
-    students = qs.order_by('room_code', 'class_number', 'student_id')[:200]
-    classrooms = Classroom.objects.all()
+    students = list(qs.order_by('room_code', 'class_number', 'student_id'))
+    classrooms = Classroom.objects.all().order_by('grade_level', 'code')
 
     return render(request, 'teacher/students.html', {
         'students': students,
         'classrooms': classrooms,
         'selected_room': room_filter,
         'q': q,
+        'selected_year': selected_year,
+        'cur_yr': cur_yr,
+        'is_past_year': is_past_year,
+        'all_years': all_years,
+        'total_filtered_count': len(students),
+        'year_total_count': base_qs.count(),
+    })
+
+
+@teacher_required
+def teacher_students_report_view(request):
+    """สร้างเอกสาร/รายงานในหน้าจัดการนักเรียน (เลือกหลายห้อง, เลือกเฉพาะผู้ค้างส่งงาน, จัดคอลัมน์, Preview A4, Export Excel)"""
+    cur_yr = get_current_academic_year()
+    cur_sem = get_current_semester()
+    all_years = sorted(
+        set(AcademicYear.objects.values_list('year', flat=True))
+        | set(User.objects.filter(role=User.ROLE_STUDENT).exclude(academic_year='').values_list('academic_year', flat=True))
+        | {cur_yr},
+        reverse=True,
+    )
+    selected_year = (request.GET.get('year') or cur_yr).strip() or cur_yr
+    selected_semester = (request.GET.get('semester') or cur_sem).strip() or cur_sem
+    selected_rooms = [r.strip() for r in request.GET.getlist('rooms') if r.strip() and r.strip() != 'all']
+    work_filter = (request.GET.get('work_filter') or 'all').strip()
+    if work_filter not in ('all', 'missing_any', 'missing_activity', 'submitted_all'):
+        work_filter = 'all'
+    activity_id = (request.GET.get('activity_id') or '').strip()
+
+    classrooms = list(Classroom.objects.all().order_by('grade_level', 'code'))
+    qs = User.objects.filter(role=User.ROLE_STUDENT, academic_year=selected_year)
+    if selected_rooms:
+        qs = qs.filter(room_code__in=selected_rooms)
+    students = list(qs.order_by('room_code', 'class_number', 'student_id'))
+
+    catalog = get_report_field_catalog('teacher')
+    raw_fields = (request.GET.get('fields') or '').strip()
+    if raw_fields:
+        selected_keys = [x.strip() for x in raw_fields.split(',') if x.strip()]
+    else:
+        selected_keys = ['room_name', 'class_number', 'student_id', 'full_name', 'missing_count', 'missing_titles']
+
+    default_pp = 10 if 'photo' in selected_keys else 25
+    per_page = _safe_int(request.GET.get('per_page'), default_pp, min_val=1, max_val=60)
+    orientation = 'landscape' if request.GET.get('orientation') == 'landscape' else 'portrait'
+    sort_by = (request.GET.get('sort_by') or 'class_number').strip()
+
+    room_label = (
+        ', '.join(c.name for c in classrooms if c.code in selected_rooms)
+        if selected_rooms else 'ทุกห้องเรียน'
+    )
+    work_label_map = {
+        'all': 'นักเรียนทั้งหมด',
+        'missing_any': 'เฉพาะผู้ค้างส่งงาน (≥ 1 ชิ้น)',
+        'missing_activity': 'เฉพาะผู้ยังไม่ส่งใบงานที่เลือก',
+        'submitted_all': 'เฉพาะผู้ส่งงานครบแล้ว',
+    }
+    title = (request.GET.get('title') or f'รายงานข้อมูลนักเรียน ({room_label}) ปีการศึกษา {selected_year}').strip()
+    subtitle = (request.GET.get('subtitle') or f'{work_label_map.get(work_filter, "")} · ภาคเรียนที่ {selected_semester} · หน้าละ {per_page} คน').strip()
+    action = (request.GET.get('action') or '').strip()
+
+    columns_meta, rows_data = collect_student_report_rows(
+        students,
+        selected_keys,
+        mode='teacher',
+        academic_year=selected_year,
+        semester=selected_semester,
+        work_filter=work_filter,
+        activity_id=activity_id,
+        sort_by=sort_by,
+    )
+    pages = paginate_report_rows(rows_data, per_page=per_page)
+
+    if action == 'download':
+        xlsx_bytes = build_custom_report_excel_bytes(
+            title, subtitle, columns_meta, pages, orientation=orientation
+        )
+        resp = HttpResponse(
+            xlsx_bytes,
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+        resp['Content-Disposition'] = f'attachment; filename="students_custom_report_{selected_year}_{work_filter}.xlsx"'
+        return resp
+
+    activities = list(
+        LearningActivity.objects.filter(
+            academic_year=selected_year, semester=selected_semester, is_active=True
+        ).order_by('order_no', 'id')
+    )
+
+    return render(request, 'homeroom/custom_report.html', {
+        'mode': 'teacher',
+        'back_url': reverse('core:teacher_students') + f'?year={selected_year}',
+        'back_label': 'กลับหน้าจัดการนักเรียน',
+        'page_title': f'สร้างรายงาน / เอกสารนักเรียน (Custom A4 / Excel) — ปีการศึกษา {selected_year}',
+        'catalog': catalog,
+        'selected_keys': [c['key'] for c in columns_meta],
+        'selected_keys_csv': ','.join(c['key'] for c in columns_meta),
+        'selected_order_json': json.dumps([c['key'] for c in columns_meta], ensure_ascii=False),
+        'columns_meta': columns_meta,
+        'pages': pages,
+        'total_rows': len(rows_data),
+        'per_page': per_page,
+        'orientation': orientation,
+        'sort_by': sort_by,
+        'report_title': title,
+        'report_subtitle': subtitle,
+        'show_preview': (action == 'preview' or request.GET.get('preview') == '1' or not action),
+        'all_years': all_years,
+        'selected_year': selected_year,
+        'selected_semester': selected_semester,
+        'classrooms': classrooms,
+        'selected_rooms': selected_rooms,
+        'work_filter': work_filter,
+        'activity_id': activity_id,
+        'activities': activities,
     })
 
 
@@ -2237,16 +2248,26 @@ def teacher_import_students_view(request):
     from django.conf import settings
 
     cur_yr = get_current_academic_year()
+    all_years = sorted(
+        set(AcademicYear.objects.values_list('year', flat=True))
+        | set(User.objects.filter(role=User.ROLE_STUDENT).exclude(academic_year='').values_list('academic_year', flat=True))
+        | {cur_yr},
+        reverse=True,
+    )
+    selected_year = (request.GET.get('year') or request.POST.get('year') or cur_yr).strip() or cur_yr
     result = None
     preview = None
     if request.method == 'POST':
         action = request.POST.get('action', '')
         if action == 'confirm_import' and request.session.get('comsc4_import_students_preview'):
             pdata = request.session.pop('comsc4_import_students_preview')
-            result = import_students_from_preview(pdata, academic_year=pdata.get('academic_year') or cur_yr)
+            target_imp_yr = pdata.get('academic_year') or selected_year or cur_yr
+            result = import_students_from_preview(pdata, academic_year=target_imp_yr)
+            if target_imp_yr != cur_yr:
+                User.objects.filter(role=User.ROLE_STUDENT, academic_year=target_imp_yr).update(is_active=False)
             messages.success(
                 request,
-                f'Import สำเร็จ (ปีการศึกษา {result.get("academic_year", cur_yr)}): เพิ่มใหม่ {result["created"]} คน, ทับข้อมูลเดิม {result["updated"]} คน'
+                f'Import สำเร็จ (ปีการศึกษา {result.get("academic_year", target_imp_yr)}): เพิ่มใหม่ {result["created"]} คน, ทับข้อมูลเดิม {result["updated"]} คน'
             )
         elif action == 'load_default_csv':
             csv_path = Path(settings.BASE_DIR) / 'students_data.csv'
@@ -2254,10 +2275,12 @@ def teacher_import_students_view(request):
                 csv_path = Path(settings.BASE_DIR) / 'student_data.csv'
             if csv_path.exists():
                 with open(csv_path, 'rb') as fp:
-                    result = import_students_file(fp, academic_year=cur_yr)
+                    result = import_students_file(fp, academic_year=selected_year)
+                if selected_year != cur_yr:
+                    User.objects.filter(role=User.ROLE_STUDENT, academic_year=selected_year).update(is_active=False)
                 messages.success(
                     request,
-                    f'โหลดข้อมูลเริ่มต้นจาก {csv_path.name} (ปีการศึกษา {cur_yr}) สำเร็จ: เพิ่มใหม่ {result["created"]} คน, อัปเดต {result["updated"]} คน'
+                    f'โหลดข้อมูลเริ่มต้นจาก {csv_path.name} (ปีการศึกษา {selected_year}) สำเร็จ: เพิ่มใหม่ {result["created"]} คน, อัปเดต {result["updated"]} คน'
                 )
             else:
                 messages.error(request, 'ไม่พบไฟล์ students_data.csv ในโฟลเดอร์โปรเจกต์')
@@ -2265,9 +2288,9 @@ def teacher_import_students_view(request):
             uploaded = request.FILES['file']
             if action == 'preview':
                 try:
-                    preview = preview_students(uploaded, academic_year=cur_yr)
+                    preview = preview_students(uploaded, academic_year=selected_year)
                     request.session['comsc4_import_students_preview'] = {
-                        'academic_year': cur_yr,
+                        'academic_year': selected_year,
                         'filename': uploaded.name,
                         'rows': preview['rows'],
                         'present_fields': preview.get('present_fields', []),
@@ -2276,17 +2299,22 @@ def teacher_import_students_view(request):
                     messages.error(request, str(e))
             else:
                 try:
-                    result = import_students_file(uploaded, academic_year=cur_yr)
+                    result = import_students_file(uploaded, academic_year=selected_year)
+                    if selected_year != cur_yr:
+                        User.objects.filter(role=User.ROLE_STUDENT, academic_year=selected_year).update(is_active=False)
                     messages.success(
                         request,
-                        f'Import สำเร็จ (ปีการศึกษา {cur_yr}): เพิ่มใหม่ {result["created"]} คน, ทับข้อมูลเดิม {result["updated"]} คน'
+                        f'Import สำเร็จ (ปีการศึกษา {selected_year}): เพิ่มใหม่ {result["created"]} คน, ทับข้อมูลเดิม {result["updated"]} คน'
                     )
                 except ValueError as e:
                     messages.error(request, str(e))
 
     return render(request, 'teacher/import_students.html', {
-        'title': f'Import ข้อมูลนักเรียน (CSV / Excel) · ปีการศึกษา {cur_yr}',
-        'current_academic_year': cur_yr,
+        'title': f'Import ข้อมูลนักเรียน (CSV / Excel) · ปีการศึกษา {selected_year}',
+        'current_academic_year': selected_year,
+        'selected_year': selected_year,
+        'cur_yr': cur_yr,
+        'all_years': all_years,
         'result': result,
         'preview': preview,
         'columns': STUDENT_COLUMNS_TH,
@@ -2297,22 +2325,366 @@ def teacher_import_students_view(request):
 @teacher_required
 def teacher_students_template_view(request):
     lang = 'en' if request.GET.get('lang') == 'en' else 'th'
+    fmt = (request.GET.get('fmt') or 'xlsx').strip().lower()
+    if fmt == 'csv':
+        headers, rows = students_template_data(lang=lang)
+        fname = 'template_students_en.csv' if lang == 'en' else 'ตัวอย่างไฟล์นำเข้านักเรียน_COMSC4.csv'
+        return csv_template_response(headers, rows, fname)
     wb = students_template_workbook(lang=lang)
     fname = 'template_students_en.xlsx' if lang == 'en' else 'ตัวอย่างไฟล์นำเข้านักเรียน_COMSC4.xlsx'
     return workbook_response(wb, fname)
+
+
+def _require_teacher_json(request):
+    """ตรวจสอบสิทธิ์ JSON API ฝั่ง Server-to-Server (เฉพาะครู/Admin เท่านั้น)"""
+    if not request.user.is_authenticated:
+        return JsonResponse({'ok': False, 'error': 'กรุณาเข้าสู่ระบบก่อนใช้งาน'}, status=401)
+    if not request.user.is_teacher_role:
+        return JsonResponse({'ok': False, 'error': 'สิทธิ์ไม่เพียงพอ (เฉพาะครูผู้สอนหรือผู้ดูแลระบบ)'}, status=403)
+    return None
+
+
+def _build_comsc4_room_counts(academic_year):
+    rows = (
+        User.objects.filter(role=User.ROLE_STUDENT, academic_year=academic_year)
+        .values('room_code')
+        .annotate(cnt=Count('id'))
+    )
+    return {str(r['room_code'] or '').strip(): int(r['cnt'] or 0) for r in rows}
+
+
+def _enrich_eduprint_rooms(rooms_payload, academic_year):
+    room_counts = _build_comsc4_room_counts(academic_year)
+    for entry in rooms_payload.get('items') or []:
+        _, rcode, _ = resolve_classroom_code(entry.get('level') or '4', entry.get('room') or '1')
+        entry['comsc4_room_code'] = rcode
+        entry['imported_count'] = room_counts.get(rcode, 0)
+    return rooms_payload
+
+
+@teacher_required
+def teacher_eduprint_import_view(request):
+    """หน้าเชื่อม API ระบบกลาง EDUPRINT: เลือกชั้น/ห้องที่ต้องการนำเข้า + ค้นหา/ดึงรายคน (Server-to-Server + Offline Fallback)"""
+    cur_yr = get_current_academic_year()
+    all_years = sorted(
+        set(AcademicYear.objects.values_list('year', flat=True))
+        | set(User.objects.filter(role=User.ROLE_STUDENT).exclude(academic_year='').values_list('academic_year', flat=True))
+        | {cur_yr},
+        reverse=True,
+    )
+    selected_year = (request.GET.get('year') or request.POST.get('year') or cur_yr).strip() or cur_yr
+    client = get_eduprint_client()
+    preview = None
+    result = None
+    roster_diff = None
+    selected_rooms_set = set()
+
+    if request.method == 'POST':
+        action = (request.POST.get('action') or '').strip()
+        if action in ('update_roster', 'sync_now'):
+            # ช่องทางเดียวในหน้านี้ที่ติดต่อไปยัง EDUPRINT Server
+            sync_res = client.sync(force=True)
+            if not sync_res.get('ok'):
+                messages.error(request, sync_res.get('error') or 'อัปเดตรายชื่อจาก EDUPRINT ไม่สำเร็จ')
+            else:
+                all_ep_students = client.get_all_cached_students()
+                roster_diff = compute_eduprint_roster_diff(all_ep_students, academic_year=selected_year)
+                request.session['comsc4_eduprint_diff_pending'] = {
+                    'academic_year': selected_year,
+                    'rows_by_sid': roster_diff['actionable_rows_by_sid'],
+                }
+                if sync_res.get('is_offline_fallback'):
+                    messages.warning(
+                        request,
+                        f'เชื่อมต่อ EDUPRINT ไม่ได้ ({sync_res.get("warning") or "โหมดออฟไลน์"}) — '
+                        f'ตรวจสอบจากแคชสำรองในเครื่อง พบการเปลี่ยนแปลง {roster_diff["total_changes"]} รายการ',
+                    )
+                elif sync_res.get('not_modified'):
+                    messages.info(
+                        request,
+                        f'ข้อมูล EDUPRINT เป็นเวอร์ชันล่าสุดแล้ว (304 Not Modified · data_version: {sync_res.get("data_version") or "-"}) — '
+                        f'พบความแตกต่างกับรายชื่อในระบบ {roster_diff["total_changes"]} รายการ',
+                    )
+                else:
+                    messages.success(
+                        request,
+                        f'Update รายชื่อจาก EDUPRINT สำเร็จ: นักเรียน {sync_res.get("student_count", 0)} คน, '
+                        f'ห้อง {sync_res.get("room_count", 0)} ห้อง · พบความเปลี่ยนแปลง {roster_diff["total_changes"]} รายการ',
+                    )
+
+        elif action == 'apply_diff':
+            pending = request.session.pop('comsc4_eduprint_diff_pending', None) or {}
+            target_imp_yr = (pending.get('academic_year') or selected_year or cur_yr).strip()
+            rows_by_sid = pending.get('rows_by_sid') or {}
+            update_sids = [s.strip() for s in request.POST.getlist('apply_update_sids') if s.strip()]
+            deactivate_sids = [s.strip() for s in request.POST.getlist('deactivate_missing_sids') if s.strip()]
+
+            selected_rows = [rows_by_sid[s] for s in update_sids if s in rows_by_sid]
+            created_cnt, updated_cnt, err_list = 0, 0, []
+            if selected_rows:
+                imp_res = import_students_from_preview(
+                    {'academic_year': target_imp_yr, 'rows': selected_rows},
+                    academic_year=target_imp_yr,
+                    preserve_existing_group=True,
+                )
+                created_cnt = imp_res['created']
+                updated_cnt = imp_res['updated']
+                err_list = imp_res['errors']
+                if target_imp_yr != cur_yr:
+                    User.objects.filter(role=User.ROLE_STUDENT, academic_year=target_imp_yr).update(is_active=False)
+
+            deactivated_cnt = 0
+            if deactivate_sids:
+                deactivated_cnt = User.objects.filter(
+                    role=User.ROLE_STUDENT,
+                    academic_year=target_imp_yr,
+                    student_id__in=deactivate_sids,
+                    is_active=True,
+                ).update(is_active=False)
+
+            if not selected_rows and not deactivate_sids:
+                messages.info(request, 'ไม่ได้เลือกรายการเปลี่ยนแปลงใดๆ')
+            else:
+                result = {
+                    'created': created_cnt,
+                    'updated': updated_cnt,
+                    'deactivated': deactivated_cnt,
+                    'errors': err_list,
+                    'total': len(selected_rows) + deactivated_cnt,
+                    'academic_year': target_imp_yr,
+                }
+                messages.success(
+                    request,
+                    f'อัปเดตการเปลี่ยนแปลงเรียบร้อยแล้ว (ปีการศึกษา {target_imp_yr}): '
+                    f'เพิ่มใหม่ {created_cnt} คน, อัปเดต {updated_cnt} คน, ปิดใช้งาน {deactivated_cnt} คน',
+                )
+
+        elif action == 'preview_rooms':
+            selected_rooms = [r.strip() for r in request.POST.getlist('selected_rooms') if r.strip()]
+            selected_rooms_set = set(selected_rooms)
+            if not selected_rooms:
+                messages.error(request, 'กรุณาเลือกอย่างน้อย 1 ห้องเรียนก่อนกดตรวจสอบรายชื่อ (Preview)')
+            else:
+                fetched = client.get_students_for_selected_rooms(selected_rooms, cache_only=True)
+                items = fetched.get('items') or []
+                if not fetched.get('ok') and not items:
+                    messages.error(request, (fetched.get('status') or {}).get('error') or 'ยังไม่มีข้อมูลแคชในเครื่อง กรุณากดปุ่ม "Update รายชื่อจาก EDUPRINT"')
+                elif not items:
+                    messages.warning(request, 'ไม่พบรายชื่อนักเรียนในห้องที่เลือกจากแคชในเครื่อง')
+                else:
+                    preview = preview_students_from_eduprint(items, academic_year=selected_year)
+                    request.session['comsc4_eduprint_import_preview'] = {
+                        'academic_year': selected_year,
+                        'selected_rooms': selected_rooms,
+                        'rows': preview['rows'],
+                    }
+
+        elif action == 'confirm_import':
+            pdata = request.session.pop('comsc4_eduprint_import_preview', None)
+            if not pdata:
+                messages.error(request, 'ไม่พบข้อมูล Preview กรุณาเลือกห้องและกดตรวจสอบรายชื่อใหม่อีกครั้ง')
+            else:
+                target_imp_yr = (pdata.get('academic_year') or selected_year or cur_yr).strip()
+                result = import_students_from_preview(
+                    pdata,
+                    academic_year=target_imp_yr,
+                    preserve_existing_group=True,
+                )
+                if target_imp_yr != cur_yr:
+                    User.objects.filter(role=User.ROLE_STUDENT, academic_year=target_imp_yr).update(is_active=False)
+                messages.success(
+                    request,
+                    f'นำเข้าจาก EDUPRINT สำเร็จ (ปีการศึกษา {result.get("academic_year", target_imp_yr)}): '
+                    f'เพิ่มใหม่ {result["created"]} คน, อัปเดต {result["updated"]} คน',
+                )
+
+        elif action == 'import_rooms':
+            selected_rooms = [r.strip() for r in request.POST.getlist('selected_rooms') if r.strip()]
+            selected_rooms_set = set(selected_rooms)
+            if not selected_rooms:
+                messages.error(request, 'กรุณาเลือกอย่างน้อย 1 ห้องเรียนก่อนนำเข้า')
+            else:
+                fetched = client.get_students_for_selected_rooms(selected_rooms, cache_only=True)
+                items = fetched.get('items') or []
+                if not fetched.get('ok') and not items:
+                    messages.error(request, (fetched.get('status') or {}).get('error') or 'ยังไม่มีข้อมูลแคชในเครื่อง กรุณากดปุ่ม "Update รายชื่อจาก EDUPRINT"')
+                elif not items:
+                    messages.warning(request, 'ไม่พบรายชื่อนักเรียนในห้องที่เลือกจากแคชในเครื่อง')
+                else:
+                    pdata = preview_students_from_eduprint(items, academic_year=selected_year)
+                    result = import_students_from_preview(
+                        pdata,
+                        academic_year=selected_year,
+                        preserve_existing_group=True,
+                    )
+                    if selected_year != cur_yr:
+                        User.objects.filter(role=User.ROLE_STUDENT, academic_year=selected_year).update(is_active=False)
+                    messages.success(
+                        request,
+                        f'นำเข้าจาก EDUPRINT สำเร็จ (ปีการศึกษา {selected_year}): '
+                        f'เพิ่มใหม่ {result["created"]} คน, อัปเดต {result["updated"]} คน',
+                    )
+
+        elif action == 'import_single':
+            sid = (request.POST.get('student_id') or '').strip()
+            if not sid:
+                messages.error(request, 'กรุณาระบุเลขประจำตัวนักเรียนที่ต้องการนำเข้า')
+            else:
+                fetched = client.get_student_by_id(sid, cache_only=True)
+                if not fetched.get('ok') or not fetched.get('item'):
+                    messages.error(request, fetched.get('error') or f'ไม่พบนักเรียนรหัส {sid} ในแคชในเครื่อง')
+                else:
+                    pdata = preview_students_from_eduprint([fetched['item']], academic_year=selected_year)
+                    result = import_students_from_preview(
+                        pdata,
+                        academic_year=selected_year,
+                        preserve_existing_group=True,
+                    )
+                    if selected_year != cur_yr:
+                        User.objects.filter(role=User.ROLE_STUDENT, academic_year=selected_year).update(is_active=False)
+                    if result['errors']:
+                        messages.error(request, f'ไม่สามารถนำเข้า {sid} ได้: {result["errors"][0][1]}')
+                    else:
+                        messages.success(
+                            request,
+                            f'นำเข้านักเรียน {sid} ({fetched["item"].get("full_name", "")}) เข้าปีการศึกษา {selected_year} สำเร็จ '
+                            f'(เพิ่มใหม่ {result["created"]}, อัปเดต {result["updated"]})',
+                        )
+
+    # อ่านข้อมูลห้องจากแคชในเครื่องเท่านั้น (จะไม่ติดต่อ EDUPRINT จนกว่าจะกดปุ่ม Update รายชื่อ)
+    rooms_payload = _enrich_eduprint_rooms(client.get_rooms(cache_only=True), selected_year)
+    ep_status = rooms_payload.get('status') or client.get_status()
+    levels = rooms_payload.get('levels') or []
+    levels_rooms_map = {
+        lv['level']: [
+            {
+                'room': r['room'],
+                'key': r['key'],
+                'label': r['label'],
+                'short_label': r.get('short_label') or '',
+                'student_count': r.get('student_count') or 0,
+            }
+            for r in lv['rooms']
+        ]
+        for lv in levels
+    }
+
+    return render(request, 'teacher/eduprint_import.html', {
+        'selected_year': selected_year,
+        'cur_yr': cur_yr,
+        'all_years': all_years,
+        'ep_status': ep_status,
+        'levels': levels,
+        'levels_rooms_json': json.dumps(levels_rooms_map, ensure_ascii=False),
+        'total_ep_rooms': rooms_payload.get('count') or 0,
+        'selected_rooms_set': selected_rooms_set,
+        'preview': preview,
+        'result': result,
+        'roster_diff': roster_diff,
+    })
+
+
+def api_eduprint_status(request):
+    """Server-to-Server Proxy: ตรวจสถานะการเชื่อมต่อและ data_version ของ EDUPRINT (TTL 5-10 นาที)"""
+    err = _require_teacher_json(request)
+    if err is not None:
+        return err
+    client = get_eduprint_client()
+    status = client.ensure_fresh_snapshot(force=False)
+    return JsonResponse({'ok': bool(status.get('ok')), 'status': status})
+
+
+@require_POST
+def api_eduprint_sync(request):
+    """Server-to-Server Proxy: สั่งซิงก์ข้อมูลจาก EDUPRINT ทันที"""
+    err = _require_teacher_json(request)
+    if err is not None:
+        return err
+    client = get_eduprint_client()
+    status = client.sync(force=True)
+    return JsonResponse({'ok': bool(status.get('ok')), 'status': status})
+
+
+def api_eduprint_rooms(request):
+    """Server-to-Server Proxy: ดึงข้อมูลห้องเรียน แผนการเรียน และครูที่ปรึกษาจาก EDUPRINT (รองรับ cache_only=1)"""
+    err = _require_teacher_json(request)
+    if err is not None:
+        return err
+    level = (request.GET.get('level') or '').strip()
+    room = (request.GET.get('room') or '').strip()
+    cache_only = (request.GET.get('cache_only') == '1')
+    selected_year = (request.GET.get('year') or get_current_academic_year()).strip() or get_current_academic_year()
+    client = get_eduprint_client()
+    data = _enrich_eduprint_rooms(client.get_rooms(level=level, room=room, cache_only=cache_only), selected_year)
+    return JsonResponse(data)
+
+
+def api_eduprint_students(request):
+    """Server-to-Server Proxy: ค้นหารายชื่อนักเรียนจาก EDUPRINT (รองรับ cache_only=1 และ Offline Cache)"""
+    err = _require_teacher_json(request)
+    if err is not None:
+        return err
+    level = (request.GET.get('level') or '').strip()
+    room = (request.GET.get('room') or '').strip()
+    q = (request.GET.get('q') or '').strip()
+    cache_only = (request.GET.get('cache_only') == '1')
+    limit = _safe_int(request.GET.get('limit'), 50, min_val=1, max_val=500)
+    offset = _safe_int(request.GET.get('offset'), 0, min_val=0)
+    selected_year = (request.GET.get('year') or get_current_academic_year()).strip() or get_current_academic_year()
+
+    client = get_eduprint_client()
+    data = client.search_students(level=level, room=room, q=q, limit=limit, offset=offset, cache_only=cache_only)
+    items = data.get('items') or []
+    if items:
+        sids = [str(it.get('student_id') or '').strip() for it in items if it.get('student_id')]
+        existing_ids = set(
+            User.objects.filter(
+                role=User.ROLE_STUDENT,
+                academic_year=selected_year,
+                student_id__in=sids,
+            ).values_list('student_id', flat=True)
+        )
+        for it in items:
+            _, rcode, _ = resolve_classroom_code(it.get('level') or '4', it.get('room') or '1')
+            it['already_in_comsc4'] = str(it.get('student_id') or '').strip() in existing_ids
+            it['suggested_room_code'] = rcode
+    return JsonResponse(data)
+
+
+def api_eduprint_student_detail(request, student_id):
+    """Server-to-Server Proxy: ดึงข้อมูลนักเรียนรายคนจาก EDUPRINT (รองรับ cache_only=1, ETag 304 และ Offline Fallback)"""
+    err = _require_teacher_json(request)
+    if err is not None:
+        return err
+    cache_only = (request.GET.get('cache_only') == '1')
+    selected_year = (request.GET.get('year') or get_current_academic_year()).strip() or get_current_academic_year()
+    client = get_eduprint_client()
+    res = client.get_student_by_id(student_id, cache_only=cache_only)
+    if not res.get('ok'):
+        http_status = 404 if res.get('not_found') else 503
+        return JsonResponse(res, status=http_status)
+    item = res.get('item') or {}
+    sid = str(item.get('student_id') or '').strip()
+    _, rcode, _ = resolve_classroom_code(item.get('level') or '4', item.get('room') or '1')
+    res['suggested_room_code'] = rcode
+    res['already_in_comsc4'] = bool(
+        sid and User.objects.filter(role=User.ROLE_STUDENT, academic_year=selected_year, student_id=sid).exists()
+    )
+    return JsonResponse(res)
 
 
 @teacher_required
 def teacher_student_edit_view(request, user_id):
     student = get_object_or_404(User, pk=user_id, role=User.ROLE_STUDENT)
     classrooms = Classroom.objects.all()
+    student_year = student.academic_year or get_current_academic_year()
 
     if request.method == 'POST':
         action = request.POST.get('action', 'save_profile')
         if action == 'upload_photo':
             cropped_b64 = request.POST.get('cropped_image_data', '')
             uploaded_file = request.FILES.get('avatar_file')
-            rotate_deg = int(request.POST.get('rotate_deg') or 0)
+            rotate_deg = _safe_int(request.POST.get('rotate_deg'), 0)
             try:
                 process_cropped_or_rotated_avatar(student, uploaded_file=uploaded_file, cropped_base64=cropped_b64, rotate_deg=rotate_deg)
                 messages.success(request, f'อัปเดตรูปประจำตัวของ {student.get_full_name()} เรียบร้อยแล้ว')
@@ -2325,51 +2697,185 @@ def teacher_student_edit_view(request, user_id):
             rcode = (request.POST.get('room_code') or student.room_code).strip()
             student.room_code = rcode
             student.classroom = Classroom.objects.filter(code=rcode).first()
-            student.class_number = int(request.POST.get('class_number') or student.class_number)
+            student.class_number = _safe_int(request.POST.get('class_number'), student.class_number, min_val=0)
             student.group_name = (request.POST.get('group_name') or 'กลุ่ม A').strip()
             student.email = f's{student.student_id}@debsirin.ac.th'
             student.save()
             messages.success(request, 'บันทึกข้อมูลนักเรียนเรียบร้อยแล้ว')
-            return redirect(f'/teacher/students/?room={student.room_code}')
+            return redirect(f'/teacher/students/?year={student_year}&room={student.room_code}')
 
     return render(request, 'teacher/student_edit.html', {
         'student': student,
+        'student_year': student_year,
         'classrooms': classrooms,
     })
 
 
+def _get_previous_years_for_copy(cur_yr, requested_year=''):
+    """คืนรายการปีการศึกษาก่อนหน้า (สำหรับเลือกคัดลอกบทเรียน/กิจกรรม) และปีต้นทางที่เลือก"""
+    title_map = dict(AcademicYear.objects.values_list('year', 'title'))
+    seen = set()
+    year_codes = []
+    for y in AcademicYear.objects.exclude(year=cur_yr).order_by('-year').values_list('year', flat=True):
+        if y and y != cur_yr and y not in seen:
+            seen.add(y)
+            year_codes.append(y)
+    for model in (LessonContent, LearningActivity):
+        for y in model.objects.exclude(academic_year=cur_yr).values_list('academic_year', flat=True).distinct():
+            if y and y != cur_yr and y not in seen:
+                seen.add(y)
+                year_codes.append(y)
+    year_codes.sort(reverse=True)
+    req = (requested_year or '').strip()
+    copy_source_year = req if req in year_codes else (year_codes[0] if year_codes else '')
+    prev_years = [{'year_code': y, 'title': title_map.get(y) or f'ปีการศึกษา {y}'} for y in year_codes]
+    return prev_years, copy_source_year
+
+
 @teacher_required
 def teacher_lessons_quizzes_view(request):
-    """(ฝั่งครู) สร้างเนื้อหาบทเรียน และสั่ง AI สร้างแบบทดสอบอัตโนมัติ (แยกตามปีการศึกษา)"""
+    """(ฝั่งครู/Admin) จัดการบทเรียนแบบ Word + PDF + Auto-Save + วิดีโอ YouTube + แบบทดสอบ"""
     cur_yr = get_current_academic_year()
+    cur_sem = get_current_semester()
+    ensure_default_algorithm_lessons(academic_year=cur_yr, created_by=request.user, semester=cur_sem)
+    valid_modules = {k for k, _ in LessonContent.INTERACTIVE_MODULE_CHOICES}
+
+    def _lesson_redir(edit_id=None, create_mode=False, edit_quiz_id=None):
+        params = []
+        if create_mode:
+            params.append('create=1')
+        elif edit_id:
+            params.append(f'edit={edit_id}')
+        if edit_quiz_id:
+            params.append(f'edit_quiz={edit_quiz_id}')
+        qs = ('?' + '&'.join(params)) if params else ''
+        return redirect(reverse('core:teacher_lessons_quizzes') + qs)
+
     if request.method == 'POST':
         action = request.POST.get('action')
-        if action == 'create_lesson':
-            LessonContent.objects.create(
-                academic_year=cur_yr,
-                unit_number=int(request.POST.get('unit_number') or 1),
-                title=(request.POST.get('title') or '').strip(),
-                summary=(request.POST.get('summary') or '').strip(),
-                content_html=(request.POST.get('content_html') or '').strip(),
+        if action == 'copy_lessons_from_year':
+            src_y = (request.POST.get('source_year') or '').strip()
+            lesson_ids = [int(x) for x in request.POST.getlist('lesson_ids') if str(x).isdigit()]
+            open_after = (request.POST.get('open_after') == '1')
+            if not src_y or src_y == cur_yr:
+                messages.warning(request, 'กรุณาเลือกปีการศึกษาต้นทางที่แตกต่างจากปีปัจจุบัน')
+                return _lesson_redir(create_mode=open_after)
+            if not lesson_ids:
+                messages.warning(request, 'กรุณาเลือกบทเรียนที่ต้องการคัดลอกอย่างน้อย 1 บทเรียน')
+                return _lesson_redir(create_mode=open_after)
+            res = copy_lessons_and_activities_to_academic_year(
+                src_y, cur_yr,
+                lesson_ids=lesson_ids,
+                activity_ids=[],
+                allow_duplicate=open_after,
                 created_by=request.user,
             )
-            messages.success(request, 'สร้างเนื้อหาบทเรียนใหม่เรียบร้อยแล้ว')
+            messages.success(
+                request,
+                f'คัดลอกบทเรียนจากปีการศึกษา {src_y} เรียบร้อยแล้ว ({res["lessons_copied"]} บทเรียน, ข้ามซ้ำ {res["lessons_skipped"]} รายการ)',
+            )
+            if open_after and res['created_lesson_ids']:
+                return _lesson_redir(edit_id=res['created_lesson_ids'][0])
+            return _lesson_redir()
+        if action == 'create_lesson':
+            title = (request.POST.get('title') or '').strip()
+            if title:
+                raw_unit = (request.POST.get('unit_number') or '').strip()
+                if raw_unit.isdigit() and int(raw_unit) > 0:
+                    unit_no = int(raw_unit)
+                else:
+                    max_u = LessonContent.objects.filter(academic_year=cur_yr, semester=cur_sem).aggregate(m=Max('unit_number'))['m'] or 0
+                    unit_no = max_u + 1
+                imod = (request.POST.get('interactive_module') or '').strip()
+                if imod not in valid_modules:
+                    imod = ''
+                pdf_mode = (request.POST.get('pdf_display_mode') or LessonContent.PDF_EMBED).strip()
+                if pdf_mode not in (LessonContent.PDF_EMBED, LessonContent.PDF_DOWNLOAD):
+                    pdf_mode = LessonContent.PDF_EMBED
+                lesson = LessonContent.objects.create(
+                    academic_year=cur_yr,
+                    semester=cur_sem,
+                    unit_number=unit_no,
+                    title=title[:200],
+                    summary=(request.POST.get('summary') or '').strip(),
+                    content_html=(request.POST.get('content_html') or '').strip(),
+                    interactive_module=imod,
+                    document_pdf=request.FILES.get('document_pdf'),
+                    pdf_display_mode=pdf_mode,
+                    video_url=(request.POST.get('video_url') or '').strip()[:200],
+                    attachment=request.FILES.get('attachment'),
+                    is_published=(request.POST.get('is_published', '1') != '0'),
+                    created_by=request.user,
+                )
+                messages.success(request, 'สร้างเนื้อหาบทเรียนใหม่เรียบร้อยแล้ว')
+                if request.POST.get('stay_editor') == '1':
+                    return _lesson_redir(edit_id=lesson.id)
+        elif action == 'update_lesson':
+            lesson = get_object_or_404(LessonContent, pk=_safe_int(request.POST.get('lesson_id'), 0), academic_year=cur_yr)
+            lesson.unit_number = _safe_int(request.POST.get('unit_number'), lesson.unit_number, min_val=1)
+            new_title = (request.POST.get('title') or '').strip()
+            if new_title:
+                lesson.title = new_title[:200]
+            lesson.summary = (request.POST.get('summary') or '').strip()
+            lesson.content_html = (request.POST.get('content_html') or '').strip()
+            imod = (request.POST.get('interactive_module') or '').strip()
+            if imod in valid_modules:
+                lesson.interactive_module = imod
+            pdf_mode = (request.POST.get('pdf_display_mode') or lesson.pdf_display_mode or LessonContent.PDF_EMBED).strip()
+            if pdf_mode in (LessonContent.PDF_EMBED, LessonContent.PDF_DOWNLOAD):
+                lesson.pdf_display_mode = pdf_mode
+            lesson.video_url = (request.POST.get('video_url') or '').strip()[:200]
+            lesson.is_published = (request.POST.get('is_published') == '1')
+            if request.POST.get('clear_document_pdf') == '1' and lesson.document_pdf:
+                lesson.document_pdf.delete(save=False)
+                lesson.document_pdf = None
+            if request.FILES.get('document_pdf'):
+                lesson.document_pdf = request.FILES['document_pdf']
+            if request.POST.get('clear_attachment') == '1' and lesson.attachment:
+                lesson.attachment.delete(save=False)
+                lesson.attachment = None
+            if request.FILES.get('attachment'):
+                lesson.attachment = request.FILES['attachment']
+            lesson.save()
+            messages.success(request, f'แก้ไขบทเรียน "{lesson.title}" เรียบร้อยแล้ว')
+            if request.POST.get('stay_editor') == '1':
+                return _lesson_redir(edit_id=lesson.id)
+        elif action == 'move_lesson':
+            lesson = get_object_or_404(LessonContent, pk=_safe_int(request.POST.get('lesson_id'), 0), academic_year=cur_yr)
+            move_lesson_order(lesson, request.POST.get('direction'))
+            messages.success(request, f'ปรับลำดับ "{lesson.title}" เรียบร้อยแล้ว')
+        elif action == 'toggle_lesson_publish':
+            lesson = get_object_or_404(LessonContent, pk=_safe_int(request.POST.get('lesson_id'), 0), academic_year=cur_yr)
+            lesson.is_published = not lesson.is_published
+            lesson.save(update_fields=['is_published'])
+            messages.info(request, f'{"เผยแพร่" if lesson.is_published else "ซ่อน"}บทเรียน "{lesson.title}" แล้ว')
+        elif action == 'delete_lesson':
+            lesson = get_object_or_404(LessonContent, pk=_safe_int(request.POST.get('lesson_id'), 0), academic_year=cur_yr)
+            l_title = lesson.title
+            if lesson.attachment:
+                lesson.attachment.delete(save=False)
+            if lesson.document_pdf:
+                lesson.document_pdf.delete(save=False)
+            lesson.delete()
+            renumber_lessons_units(cur_yr, semester=cur_sem)
+            messages.info(request, f'ลบบทเรียน "{l_title}" เรียบร้อยแล้ว')
         elif action == 'generate_ai_quiz':
             title = (request.POST.get('title') or '').strip()
             topic = (request.POST.get('topic_prompt') or title).strip()
-            q_count = int(request.POST.get('question_count') or 5)
-            pts = float(request.POST.get('points_per_question') or 1.0)
+            q_count = _safe_int(request.POST.get('question_count'), 5, min_val=1, max_val=20)
+            pts = _safe_float(request.POST.get('points_per_question'), 1.0, min_val=0.5)
             raw_lid = (request.POST.get('lesson_id') or '').strip()
             linked_lesson = (
-                LessonContent.objects.filter(pk=int(raw_lid), academic_year=cur_yr).first()
+                LessonContent.objects.filter(pk=int(raw_lid), academic_year=cur_yr, semester=cur_sem).first()
                 if raw_lid.isdigit()
-                else LessonContent.objects.filter(academic_year=cur_yr).order_by('unit_number', 'id').first()
+                else LessonContent.objects.filter(academic_year=cur_yr, semester=cur_sem).order_by('unit_number', 'id').first()
             )
             q_items, engine_name = generate_ai_quiz_questions(topic, count=q_count)
             quiz = AIQuiz.objects.create(
                 lesson=linked_lesson,
                 academic_year=cur_yr,
-                title=title or f'แบบทดสอบ AI: {topic}',
+                semester=cur_sem,
+                title=title or f'แบบทดสอบ: {topic}',
                 topic_prompt=topic,
                 ai_engine_used=engine_name,
                 points_per_question=pts,
@@ -2390,27 +2896,368 @@ def teacher_lessons_quizzes_view(request):
                     explanation=item.get('exp', ''),
                 )
             messages.success(request, f'AI ({engine_name}) สร้างข้อสอบ "{quiz.title}" จำนวน {len(q_items)} ข้อสำเร็จ!')
-        return redirect('core:teacher_lessons_quizzes')
+            if raw_lid.isdigit() and request.POST.get('stay_editor') == '1':
+                return _lesson_redir(edit_id=raw_lid, edit_quiz_id=quiz.id)
+        elif action == 'create_manual_quiz':
+            raw_lid = (request.POST.get('lesson_id') or '').strip()
+            linked_lesson = LessonContent.objects.filter(pk=int(raw_lid), academic_year=cur_yr, semester=cur_sem).first() if raw_lid.isdigit() else None
+            q_title = (request.POST.get('title') or '').strip() or (f'แบบทดสอบ: {linked_lesson.title}' if linked_lesson else 'แบบทดสอบใหม่')
+            pts = _safe_float(request.POST.get('points_per_question'), 1.0, min_val=0.0)
+            quiz = AIQuiz.objects.create(
+                lesson=linked_lesson,
+                academic_year=cur_yr,
+                semester=cur_sem,
+                title=q_title[:200],
+                topic_prompt='สร้างเองโดยผู้สอน',
+                ai_engine_used='Manual Editor',
+                points_per_question=pts,
+                sync_to_total_score=True,
+                is_active=True,
+                created_by=request.user,
+            )
+            AIQuizQuestion.objects.create(
+                quiz=quiz,
+                order_no=1,
+                question_text='คำถามข้อที่ 1',
+                choice_a='ตัวเลือก ก',
+                choice_b='ตัวเลือก ข',
+                choice_c='ตัวเลือก ค',
+                choice_d='ตัวเลือก ง',
+                correct_choice='A',
+                explanation='',
+            )
+            messages.success(request, f'สร้างแบบทดสอบ "{quiz.title}" เรียบร้อยแล้ว')
+            return _lesson_redir(edit_id=linked_lesson.id if linked_lesson else None, edit_quiz_id=quiz.id)
+        elif action == 'save_quiz_questions':
+            quiz = get_object_or_404(AIQuiz, pk=_safe_int(request.POST.get('quiz_id'), 0), academic_year=cur_yr)
+            new_q_title = (request.POST.get('title') or '').strip()
+            if new_q_title:
+                quiz.title = new_q_title[:200]
+            quiz.points_per_question = _safe_float(request.POST.get('points_per_question'), quiz.points_per_question, min_val=0.0)
+            quiz.time_limit_minutes = _safe_int(request.POST.get('time_limit_minutes'), quiz.time_limit_minutes or 15, min_val=1, max_val=180)
+            quiz.is_active = (request.POST.get('is_active') == '1')
+            quiz.save()
 
-    lessons = LessonContent.objects.filter(academic_year=cur_yr)
-    quizzes = AIQuiz.objects.filter(academic_year=cur_yr).prefetch_related('questions', 'attempts__student')
-    attempts = AIQuizAttempt.objects.filter(quiz__academic_year=cur_yr).select_related('student', 'quiz').order_by('-created_at')[:30]
+            existing_qs = {q.id: q for q in quiz.questions.all()}
+            kept_ids = []
+            slots = request.POST.getlist('q_slot')
+            for idx, slot in enumerate(slots, start=1):
+                q_text = (request.POST.get(f'q_text_{slot}') or '').strip()
+                if not q_text:
+                    continue
+                raw_qid = (request.POST.get(f'q_id_{slot}') or '').strip()
+                q_obj = existing_qs.get(int(raw_qid)) if raw_qid.isdigit() else None
+                if not q_obj:
+                    q_obj = AIQuizQuestion(quiz=quiz)
+                q_obj.order_no = idx
+                q_obj.question_text = q_text
+                q_obj.choice_a = (request.POST.get(f'q_a_{slot}') or 'ก').strip()[:300]
+                q_obj.choice_b = (request.POST.get(f'q_b_{slot}') or 'ข').strip()[:300]
+                q_obj.choice_c = (request.POST.get(f'q_c_{slot}') or 'ค').strip()[:300]
+                q_obj.choice_d = (request.POST.get(f'q_d_{slot}') or 'ง').strip()[:300]
+                ans_c = (request.POST.get(f'q_ans_{slot}') or 'A').strip().upper()
+                q_obj.correct_choice = ans_c if ans_c in ('A', 'B', 'C', 'D') else 'A'
+                q_obj.explanation = (request.POST.get(f'q_exp_{slot}') or '').strip()
+                q_obj.save()
+                kept_ids.append(q_obj.id)
+            quiz.questions.exclude(id__in=kept_ids).delete()
+            messages.success(request, f'บันทึกแบบทดสอบ "{quiz.title}" ({len(kept_ids)} ข้อ) เรียบร้อยแล้ว')
+            return _lesson_redir(edit_id=quiz.lesson_id, edit_quiz_id=quiz.id)
+        elif action == 'update_quiz':
+            quiz = get_object_or_404(AIQuiz, pk=_safe_int(request.POST.get('quiz_id'), 0), academic_year=cur_yr)
+            new_q_title = (request.POST.get('title') or '').strip()
+            if new_q_title:
+                quiz.title = new_q_title[:200]
+            raw_lid = (request.POST.get('lesson_id') or '').strip()
+            quiz.lesson = LessonContent.objects.filter(pk=int(raw_lid), academic_year=cur_yr, semester=cur_sem).first() if raw_lid.isdigit() else None
+            quiz.points_per_question = _safe_float(request.POST.get('points_per_question'), quiz.points_per_question, min_val=0.0)
+            quiz.is_active = (request.POST.get('is_active') == '1')
+            quiz.save()
+            messages.success(request, f'แก้ไขแบบทดสอบ "{quiz.title}" เรียบร้อยแล้ว')
+        elif action == 'toggle_quiz_active':
+            quiz = get_object_or_404(AIQuiz, pk=_safe_int(request.POST.get('quiz_id'), 0), academic_year=cur_yr)
+            quiz.is_active = not quiz.is_active
+            quiz.save(update_fields=['is_active'])
+            messages.info(request, f'{"เปิดใช้งาน" if quiz.is_active else "ปิดใช้งาน"}แบบทดสอบ "{quiz.title}" แล้ว')
+        elif action == 'delete_quiz':
+            quiz = get_object_or_404(AIQuiz, pk=_safe_int(request.POST.get('quiz_id'), 0), academic_year=cur_yr)
+            q_title = quiz.title
+            lid = quiz.lesson_id
+            quiz.delete()
+            messages.info(request, f'ลบแบบทดสอบ "{q_title}" เรียบร้อยแล้ว')
+            if request.POST.get('stay_editor') == '1' and lid:
+                return _lesson_redir(edit_id=lid)
+        return _lesson_redir(edit_id=request.POST.get('return_lesson_id') or None)
+
+    lessons = list(LessonContent.objects.filter(academic_year=cur_yr, semester=cur_sem).prefetch_related('quizzes', 'quizzes__questions').order_by('unit_number', 'id'))
+    quizzes = list(AIQuiz.objects.filter(academic_year=cur_yr, semester=cur_sem).select_related('lesson').prefetch_related('questions', 'attempts__student'))
+    attempts = AIQuizAttempt.objects.filter(quiz__academic_year=cur_yr, quiz__semester=cur_sem).select_related('student', 'quiz').order_by('-created_at')[:30]
+
+    edit_raw = (request.GET.get('edit') or '').strip()
+    create_mode = (request.GET.get('create') == '1')
+    editing_lesson = None
+    if edit_raw.isdigit():
+        editing_lesson = next((l for l in lessons if l.id == int(edit_raw)), None)
+    if create_mode or editing_lesson:
+        next_unit_no = (max((l.unit_number for l in lessons), default=0) + 1)
+    else:
+        next_unit_no = 1
+
+    edit_quiz_raw = (request.GET.get('edit_quiz') or '').strip()
+    editing_quiz = None
+    if edit_quiz_raw.isdigit():
+        editing_quiz = AIQuiz.objects.filter(pk=int(edit_quiz_raw), academic_year=cur_yr, semester=cur_sem).prefetch_related('questions').first()
+
+    prev_years, copy_source_year = _get_previous_years_for_copy(cur_yr, request.GET.get('copy_year'))
+    prev_year_lessons = []
+    if copy_source_year:
+        existing_lesson_titles = {l.title for l in lessons}
+        prev_year_lessons = list(
+            LessonContent.objects.filter(academic_year=copy_source_year, semester=cur_sem).order_by('unit_number', 'id')
+        )
+        for pl in prev_year_lessons:
+            pl.already_copied = (pl.title in existing_lesson_titles)
+
     return render(request, 'teacher/lessons_quizzes.html', {
         'lessons': lessons,
         'quizzes': quizzes,
         'attempts': attempts,
+        'create_mode': create_mode,
+        'editing_lesson': editing_lesson,
+        'editing_quiz': editing_quiz,
+        'next_unit_no': next_unit_no,
+        'interactive_choices': LessonContent.INTERACTIVE_MODULE_CHOICES,
+        'pdf_display_choices': LessonContent.PDF_DISPLAY_CHOICES,
+        'prev_years': prev_years,
+        'copy_source_year': copy_source_year,
+        'prev_year_lessons': prev_year_lessons,
     })
+
+
+@teacher_required
+def teacher_lesson_access_view(request):
+    """ตรวจสอบการเข้าใช้งานบทเรียนของนักเรียน: เปิดบทเรียน / ทดลองชุดจำลองในแต่ละหน่วยหรือไม่"""
+    cur_yr = get_current_academic_year()
+    cur_sem = get_current_semester()
+    lessons = list(LessonContent.objects.filter(academic_year=cur_yr, semester=cur_sem).order_by('unit_number', 'id'))
+    classrooms = list(Classroom.objects.filter(is_active=True).order_by('code'))
+
+    room_code = (request.GET.get('room') or '').strip()
+    if not room_code and classrooms:
+        room_code = classrooms[0].code
+    status_filter = (request.GET.get('status') or 'all').strip()
+    lesson_filter = _safe_int(request.GET.get('lesson'), 0)
+
+    students_qs = get_active_students_qs(cur_yr)
+    if room_code and room_code != 'all':
+        students_qs = students_qs.filter(Q(classroom__code=room_code) | Q(classroom__isnull=True, room_code=room_code))
+    students = list(students_qs.select_related('classroom').order_by('room_code', 'class_number', 'student_id'))
+
+    logs = LessonAccessLog.objects.filter(student__in=students, lesson__in=lessons)
+    log_map = {(lg.student_id, lg.lesson_id): lg for lg in logs}
+
+    shown_lessons = [l for l in lessons if l.id == lesson_filter] if lesson_filter else lessons
+    rows = []
+    for st in students:
+        cells = []
+        viewed_cnt = 0
+        lab_cnt = 0
+        for l in shown_lessons:
+            lg = log_map.get((st.id, l.id))
+            viewed = bool(lg and lg.view_count)
+            lab = bool(lg and lg.has_lab_activity)
+            viewed_cnt += int(viewed)
+            lab_cnt += int(lab)
+            cells.append({'lesson': l, 'log': lg, 'viewed': viewed, 'lab': lab})
+        row = {'student': st, 'cells': cells, 'viewed_cnt': viewed_cnt, 'lab_cnt': lab_cnt}
+        if status_filter == 'not_viewed' and viewed_cnt == len(shown_lessons):
+            continue
+        if status_filter == 'not_lab' and lab_cnt >= sum(1 for l in shown_lessons if l.interactive_module):
+            continue
+        if status_filter == 'none' and (viewed_cnt or lab_cnt):
+            continue
+        rows.append(row)
+
+    lesson_stats = []
+    total_students = len(students) or 1
+    for l in shown_lessons:
+        v = sum(1 for st in students if (log_map.get((st.id, l.id)) and log_map[(st.id, l.id)].view_count))
+        lb = sum(1 for st in students if (log_map.get((st.id, l.id)) and log_map[(st.id, l.id)].has_lab_activity))
+        lesson_stats.append({
+            'lesson': l,
+            'viewed': v,
+            'lab': lb,
+            'viewed_pct': round(v * 100 / total_students),
+            'lab_pct': round(lb * 100 / total_students),
+        })
+
+    return render(request, 'teacher/lesson_access.html', {
+        'lessons': lessons,
+        'shown_lessons': shown_lessons,
+        'classrooms': classrooms,
+        'room_code': room_code,
+        'status_filter': status_filter,
+        'lesson_filter': lesson_filter,
+        'rows': rows,
+        'students_total': len(students),
+        'lesson_stats': lesson_stats,
+    })
+
+
+@teacher_required
+@require_POST
+def api_lesson_autosave(request):
+    """บันทึกบทเรียนอัตโนมัติ (สร้างใหม่หรือแก้ไขเดิม โดยไม่ใช้หน้าต่างลอย)"""
+    cur_yr = get_current_academic_year()
+    cur_sem = get_current_semester()
+    valid_modules = {k for k, _ in LessonContent.INTERACTIVE_MODULE_CHOICES}
+    raw_id = (request.POST.get('lesson_id') or '').strip()
+    lesson = LessonContent.objects.filter(pk=int(raw_id), academic_year=cur_yr, semester=cur_sem).first() if raw_id.isdigit() else None
+
+    title = (request.POST.get('title') or '').strip()
+    summary = (request.POST.get('summary') or '').strip()
+    content_html = (request.POST.get('content_html') or '').strip()
+    imod = (request.POST.get('interactive_module') or '').strip()
+    if imod not in valid_modules:
+        imod = ''
+    pdf_mode = (request.POST.get('pdf_display_mode') or LessonContent.PDF_EMBED).strip()
+    if pdf_mode not in (LessonContent.PDF_EMBED, LessonContent.PDF_DOWNLOAD):
+        pdf_mode = LessonContent.PDF_EMBED
+    video_url = (request.POST.get('video_url') or '').strip()[:200]
+    has_files = bool(request.FILES.get('document_pdf') or request.FILES.get('attachment'))
+
+    if lesson is None and not title and not strip_tags(content_html).strip() and not summary and not imod and not has_files:
+        return JsonResponse({'ok': True, 'skipped': True})
+
+    if lesson is None:
+        raw_unit = (request.POST.get('unit_number') or '').strip()
+        if raw_unit.isdigit() and int(raw_unit) > 0:
+            unit_no = int(raw_unit)
+        else:
+            max_u = LessonContent.objects.filter(academic_year=cur_yr, semester=cur_sem).aggregate(m=Max('unit_number'))['m'] or 0
+            unit_no = max_u + 1
+        lesson = LessonContent(
+            academic_year=cur_yr,
+            semester=cur_sem,
+            unit_number=unit_no,
+            created_by=request.user,
+        )
+
+    lesson.title = (title or lesson.title or 'บทเรียนใหม่ (ร่าง)')[:200]
+    if 'unit_number' in request.POST and str(request.POST.get('unit_number') or '').strip().isdigit():
+        lesson.unit_number = _safe_int(request.POST.get('unit_number'), lesson.unit_number, min_val=1)
+    lesson.summary = summary
+    lesson.content_html = content_html
+    lesson.interactive_module = imod
+    lesson.pdf_display_mode = pdf_mode
+    lesson.video_url = video_url
+    if 'is_published' in request.POST:
+        lesson.is_published = (request.POST.get('is_published') == '1')
+    if request.POST.get('clear_document_pdf') == '1' and lesson.document_pdf:
+        lesson.document_pdf.delete(save=False)
+        lesson.document_pdf = None
+    if request.FILES.get('document_pdf'):
+        lesson.document_pdf = request.FILES['document_pdf']
+    if request.POST.get('clear_attachment') == '1' and lesson.attachment:
+        lesson.attachment.delete(save=False)
+        lesson.attachment = None
+    if request.FILES.get('attachment'):
+        lesson.attachment = request.FILES['attachment']
+    lesson.save()
+
+    return JsonResponse({
+        'ok': True,
+        'lesson_id': lesson.id,
+        'unit_number': lesson.unit_number,
+        'title': lesson.title,
+        'saved_at': timezone.localtime().strftime('%H:%M:%S'),
+        'document_pdf_url': lesson.document_pdf.url if lesson.document_pdf else '',
+        'attachment_url': lesson.attachment.url if lesson.attachment else '',
+    })
+
+
+@teacher_required
+@require_POST
+def api_lesson_reorder(request):
+    """เลื่อนลำดับบทเรียนขึ้น-ลง และปรับหน่วยที่ X อัตโนมัติ"""
+    cur_yr = get_current_academic_year()
+    payload = {}
+    if request.body and (request.content_type or '').startswith('application/json'):
+        try:
+            payload = json.loads(request.body.decode('utf-8'))
+        except Exception:
+            payload = {}
+    else:
+        payload = request.POST
+    lid = _safe_int(payload.get('lesson_id'), 0, min_val=0)
+    direction = (payload.get('direction') or '').strip()
+    lesson = get_object_or_404(LessonContent, pk=lid, academic_year=cur_yr)
+    items = move_lesson_order(lesson, direction)
+    return JsonResponse({'ok': True, 'items': items})
+
+
+@teacher_required
+@require_POST
+def api_activity_reorder(request):
+    """เลื่อนลำดับใบงานขึ้น-ลง และปรับหน่วยที่ X อัตโนมัติ"""
+    cur_yr = get_current_academic_year()
+    payload = {}
+    if request.body and (request.content_type or '').startswith('application/json'):
+        try:
+            payload = json.loads(request.body.decode('utf-8'))
+        except Exception:
+            payload = {}
+    else:
+        payload = request.POST
+    aid = _safe_int(payload.get('activity_id'), 0, min_val=0)
+    direction = (payload.get('direction') or '').strip()
+    act = get_object_or_404(LearningActivity, pk=aid, academic_year=cur_yr)
+    items = move_activity_order(act, direction)
+    return JsonResponse({'ok': True, 'items': items})
 
 
 @teacher_required
 def teacher_activities_view(request):
     """(ฝั่งครู) จัดการโครงสร้างใบงาน/กิจกรรม และโครงสร้างคะแนนแต่ละช่วง (รวมตรงไม่หาร vs เฉลี่ยสัดส่วน) โดยไม่ปนรายชื่อนักเรียน"""
     cur_yr = get_current_academic_year()
-    if not ScorePeriod.objects.filter(academic_year=cur_yr).exists():
-        get_active_score_period(cur_yr)
+    cur_sem = get_current_semester()
+    if not ScorePeriod.objects.filter(academic_year=cur_yr, semester=cur_sem).exists():
+        get_active_score_period(cur_yr, semester=cur_sem)
 
     if request.method == 'POST':
         action = request.POST.get('action')
+        if action == 'copy_activities_from_year':
+            src_y = (request.POST.get('source_year') or '').strip()
+            act_ids = [int(x) for x in request.POST.getlist('activity_ids') if str(x).isdigit()]
+            target_pid_raw = (request.POST.get('target_period_id') or '').strip()
+            target_pid = int(target_pid_raw) if target_pid_raw.isdigit() else None
+            if not src_y or src_y == cur_yr:
+                messages.warning(request, 'กรุณาเลือกปีการศึกษาต้นทางที่แตกต่างจากปีปัจจุบัน')
+                return redirect('core:teacher_activities')
+            if not act_ids:
+                messages.warning(request, 'กรุณาเลือกกิจกรรม / ใบงานที่ต้องการคัดลอกอย่างน้อย 1 รายการ')
+                return redirect('core:teacher_activities')
+            if target_pid:
+                tgt_p = ScorePeriod.objects.filter(pk=target_pid, academic_year=cur_yr, semester=cur_sem).first()
+                if not tgt_p:
+                    messages.error(request, 'ไม่พบช่วงคะแนนปลายทางที่เลือก')
+                    return redirect('core:teacher_activities')
+                if tgt_p.is_finalized:
+                    messages.error(request, f'ช่วงคะแนน "{tgt_p.name}" สรุปและล็อกไว้แล้ว ไม่สามารถคัดลอกกิจกรรมลงในช่วงนี้ได้')
+                    return redirect('core:teacher_activities')
+            res = copy_lessons_and_activities_to_academic_year(
+                src_y, cur_yr,
+                lesson_ids=[],
+                activity_ids=act_ids,
+                target_period_id=target_pid,
+                created_by=request.user,
+            )
+            messages.success(
+                request,
+                f'คัดลอกกิจกรรมจากปีการศึกษา {src_y} เรียบร้อยแล้ว ({res["activities_copied"]} รายการ, ข้ามซ้ำ {res["activities_skipped"]} รายการ)',
+            )
+            return redirect('core:teacher_activities')
+
         if action == 'seed_room01_samples':
             res = seed_sample_activities_room01(teacher_user=request.user, force_refresh_samples=True)
             messages.success(
@@ -2420,16 +3267,45 @@ def teacher_activities_view(request):
             )
             return redirect('core:teacher_activities')
 
+        elif action == 'generate_video_worksheets':
+            res = ensure_video_worksheets_from_lessons(
+                academic_year=cur_yr, semester=cur_sem, created_by=request.user
+            )
+            created_cnt = len(res['created'])
+            if created_cnt:
+                messages.success(
+                    request,
+                    f'สร้างใบงานศึกษาจากวิดีโอครบทุกบทเรียนแล้ว {created_cnt} รายการ (ข้ามที่มีอยู่แล้ว {res["skipped"]} รายการ)',
+                )
+            else:
+                messages.info(
+                    request,
+                    f'มีใบงานศึกษาจากวิดีโอครบทั้ง {res["total_lessons"]} บทเรียนอยู่แล้ว (ข้ามซ้ำ {res["skipped"]} รายการ)',
+                )
+            return redirect('core:teacher_activities')
+
+        elif action == 'generate_ai_answer_keys_all':
+            res = ensure_ai_answer_keys_for_all_activities(
+                academic_year=cur_yr, semester=cur_sem
+            )
+            messages.success(
+                request,
+                f'สร้างเฉลย AI ครบทุกบทเรียนแล้ว ({res["activities_processed"]} ใบงาน · '
+                f'เพิ่มใหม่ {res["items_created"]} ข้อ · อัปเดต {res["items_updated"]} ข้อ)',
+            )
+            return redirect('core:teacher_activities')
+
         elif action == 'create_period':
-            max_ord = ScorePeriod.objects.filter(academic_year=cur_yr).aggregate(m=Max('order_no'))['m'] or 0
+            max_ord = ScorePeriod.objects.filter(academic_year=cur_yr, semester=cur_sem).aggregate(m=Max('order_no'))['m'] or 0
             calc_mode = (request.POST.get('score_calc_mode') or ScorePeriod.CALC_DIRECT).strip()
             if calc_mode not in (ScorePeriod.CALC_DIRECT, ScorePeriod.CALC_PROPORTIONAL):
                 calc_mode = ScorePeriod.CALC_DIRECT
             new_p = ScorePeriod.objects.create(
                 name=(request.POST.get('name') or f'ช่วงคะแนนที่ {max_ord + 1}').strip(),
                 academic_year=cur_yr,
-                order_no=max(1, int(request.POST.get('order_no') or (max_ord + 1))),
-                max_score=max(1.0, float(request.POST.get('max_score') or 20.0)),
+                semester=cur_sem,
+                order_no=_safe_int(request.POST.get('order_no'), max_ord + 1, min_val=1),
+                max_score=_safe_float(request.POST.get('max_score'), 20.0, min_val=1.0),
                 score_calc_mode=calc_mode,
                 note=(request.POST.get('note') or '').strip(),
                 is_finalized=False,
@@ -2446,8 +3322,8 @@ def teacher_activities_view(request):
             if calc_mode not in (ScorePeriod.CALC_DIRECT, ScorePeriod.CALC_PROPORTIONAL):
                 calc_mode = ScorePeriod.CALC_DIRECT
             period.name = (request.POST.get('name') or period.name).strip()
-            period.order_no = max(1, int(request.POST.get('order_no') or period.order_no))
-            period.max_score = max(1.0, float(request.POST.get('max_score') or period.max_score))
+            period.order_no = _safe_int(request.POST.get('order_no'), period.order_no, min_val=1)
+            period.max_score = _safe_float(request.POST.get('max_score'), period.max_score, min_val=1.0)
             period.score_calc_mode = calc_mode
             if 'note' in request.POST:
                 period.note = (request.POST.get('note') or '').strip()
@@ -2459,22 +3335,31 @@ def teacher_activities_view(request):
 
         elif action == 'create_activity':
             p_id = request.POST.get('score_period_id')
-            period = ScorePeriod.objects.filter(pk=p_id).first() if p_id else get_active_score_period()
+            period = (
+                ScorePeriod.objects.filter(pk=p_id, academic_year=cur_yr, semester=cur_sem).first()
+                if p_id else get_active_score_period(cur_yr, semester=cur_sem)
+            )
             if period and period.is_finalized:
                 messages.error(request, f'ช่วงคะแนน "{period.name}" สรุปคะแนนแล้ว ไม่สามารถสร้างกิจกรรมลงในช่วงนี้ได้')
                 return redirect('core:teacher_activities')
             raw_ms = (request.POST.get('max_score') or '').strip()
-            ms_val = max(1.0, float(raw_ms)) if raw_ms else get_default_activity_max_score()
+            ms_val = _safe_float(raw_ms, get_default_activity_max_score(), min_val=1.0) if raw_ms else get_default_activity_max_score()
+            act_yr = getattr(period, 'academic_year', '') or cur_yr
+            next_ord = (
+                LearningActivity.objects.filter(academic_year=act_yr, score_period=period).aggregate(m=Max('order_no'))['m'] or 0
+            ) + 1
             new_act = LearningActivity.objects.create(
                 title=(request.POST.get('title') or '').strip(),
+                order_no=next_ord,
                 description=(request.POST.get('description') or '').strip(),
                 activity_type=request.POST.get('activity_type', LearningActivity.TYPE_GENERAL),
                 academic_year=getattr(period, 'academic_year', '') or cur_yr,
+                semester=getattr(period, 'semester', '') or cur_sem,
                 score_period=period,
                 max_score=ms_val,
                 is_active=True,
                 is_group_activity=(request.POST.get('is_group_activity') == '1'),
-                max_group_size=max(2, min(30, int(request.POST.get('max_group_size') or 4))),
+                max_group_size=_safe_int(request.POST.get('max_group_size'), 4, min_val=2, max_val=30),
                 group_selection_open=(request.POST.get('group_selection_open', '1') == '1'),
                 created_by=request.user,
             )
@@ -2497,7 +3382,10 @@ def teacher_activities_view(request):
             act = get_object_or_404(LearningActivity, pk=request.POST.get('target_activity_id'))
             old_period = act.score_period
             p_id = request.POST.get('score_period_id')
-            new_period = ScorePeriod.objects.filter(pk=p_id).first() if p_id else old_period
+            new_period = (
+                ScorePeriod.objects.filter(pk=p_id, academic_year=act.academic_year, semester=act.semester).first()
+                if p_id else old_period
+            )
             if (old_period and old_period.is_finalized) or (new_period and new_period.is_finalized):
                 messages.error(request, 'ไม่สามารถแก้ไขหรือย้ายกิจกรรมที่อยู่ในช่วงคะแนนที่สรุปและล็อกแล้วได้')
                 return redirect('core:teacher_activities')
@@ -2506,10 +3394,12 @@ def teacher_activities_view(request):
             atype = (request.POST.get('activity_type') or act.activity_type).strip()
             if atype in (LearningActivity.TYPE_QA, LearningActivity.TYPE_IMAGE, LearningActivity.TYPE_GENERAL):
                 act.activity_type = atype
-            act.max_score = max(1.0, float(request.POST.get('max_score') or act.max_score or 10))
+            act.max_score = _safe_float(request.POST.get('max_score'), act.max_score or 10.0, min_val=1.0)
             act.score_period = new_period
             act.is_active = (request.POST.get('is_active', '1') == '1')
             act.save()
+            if new_period != old_period:
+                sync_activities_score_period([act], new_period)
             if old_period:
                 recalculate_period_students_scores(old_period)
             if new_period and new_period != old_period:
@@ -2528,8 +3418,10 @@ def teacher_activities_view(request):
             if request.POST.get('title'):
                 act.title = request.POST.get('title').strip()
             if request.POST.get('max_score'):
-                act.max_score = max(1.0, float(request.POST.get('max_score')))
+                act.max_score = _safe_float(request.POST.get('max_score'), act.max_score or 10.0, min_val=1.0)
             act.save()
+            if new_p != old_period:
+                sync_activities_score_period([act], new_p)
             if old_period:
                 recalculate_period_students_scores(old_period)
             recalculate_period_students_scores(new_p)
@@ -2542,28 +3434,60 @@ def teacher_activities_view(request):
             act.save(update_fields=['is_active'])
             return redirect('core:teacher_activities')
 
+        elif action == 'move_activity':
+            act = get_object_or_404(LearningActivity, pk=request.POST.get('target_activity_id'))
+            move_activity_order(act, request.POST.get('direction'))
+            messages.success(request, f'ปรับลำดับใบงาน "{act.title}" เรียบร้อยแล้ว')
+            return redirect('core:teacher_activities')
+
         elif action == 'delete_activity':
             act = get_object_or_404(LearningActivity, pk=request.POST.get('target_activity_id'))
             old_period = act.score_period
+            act_yr = act.academic_year or cur_yr
             if old_period and old_period.is_finalized:
                 messages.error(request, 'ไม่สามารถลบกิจกรรมที่อยู่ในช่วงคะแนนที่สรุปและล็อกแล้วได้')
                 return redirect('core:teacher_activities')
             t_name = act.title
+            affected_sids = set(
+                ScoreLog.objects.filter(Q(activity=act) | Q(activity_submission__activity=act))
+                .values_list('student_id', flat=True)
+            )
+            affected_sids.update(
+                ActivitySubmission.objects.filter(activity=act, score_awarded__isnull=False)
+                .values_list('student_id', flat=True)
+            )
             act.delete()
+            renumber_activities_order(act_yr, old_period.id if old_period else None)
+            for st in User.objects.filter(pk__in=affected_sids):
+                st.recalculate_total_score()
             if old_period:
                 recalculate_period_students_scores(old_period)
             messages.info(request, f'ลบกิจกรรม "{t_name}" เรียบร้อยแล้ว')
             return redirect('core:teacher_activities')
 
-    periods_all = list(ScorePeriod.objects.filter(academic_year=cur_yr).order_by('order_no', 'id'))
+    periods_all = list(ScorePeriod.objects.filter(academic_year=cur_yr, semester=cur_sem).order_by('order_no', 'id'))
     period_structures = [compute_period_structure(p) for p in periods_all]
     unassigned_activities = list(
-        LearningActivity.objects.filter(academic_year=cur_yr, score_period__isnull=True)
+        LearningActivity.objects.filter(academic_year=cur_yr, semester=cur_sem, score_period__isnull=True)
         .annotate(submission_count=Count('submissions'))
-        .order_by('id')
+        .order_by('order_no', 'id')
     )
     total_course_max_score = round(sum(ps['target_max_score'] for ps in period_structures), 2)
-    total_activities_count = LearningActivity.objects.filter(academic_year=cur_yr).count()
+    total_activities_count = LearningActivity.objects.filter(academic_year=cur_yr, semester=cur_sem).count()
+
+    prev_years, copy_source_year = _get_previous_years_for_copy(cur_yr, request.GET.get('copy_year'))
+    prev_year_activities = []
+    if copy_source_year:
+        existing_act_titles = set(
+            LearningActivity.objects.filter(academic_year=cur_yr, semester=cur_sem).values_list('title', flat=True)
+        )
+        prev_year_activities = list(
+            LearningActivity.objects.filter(academic_year=copy_source_year, semester=cur_sem)
+            .select_related('score_period')
+            .order_by('score_period__order_no', 'order_no', 'id')
+        )
+        for pa in prev_year_activities:
+            pa.already_copied = (pa.title in existing_act_titles)
 
     return render(request, 'teacher/activities.html', {
         'period_structures': period_structures,
@@ -2571,11 +3495,14 @@ def teacher_activities_view(request):
         'total_course_max_score': total_course_max_score,
         'total_activities_count': total_activities_count,
         'all_periods': periods_all,
-        'open_periods': ScorePeriod.objects.filter(academic_year=cur_yr, is_finalized=False).order_by('order_no', 'id'),
+        'open_periods': ScorePeriod.objects.filter(academic_year=cur_yr, semester=cur_sem, is_finalized=False).order_by('order_no', 'id'),
         'activity_types': LearningActivity.TYPE_CHOICES,
         'calc_mode_choices': ScorePeriod.CALC_MODE_CHOICES,
-        'active_period': get_active_score_period(cur_yr),
+        'active_period': get_active_score_period(cur_yr, semester=cur_sem),
         'default_activity_max_score': get_default_activity_max_score(),
+        'prev_years': prev_years,
+        'copy_source_year': copy_source_year,
+        'prev_year_activities': prev_year_activities,
     })
 
 
@@ -2644,6 +3571,24 @@ def api_activity_toggle_answer_item(request, activity_id):
     })
 
 
+@teacher_required
+@require_POST
+def api_activity_ai_generate_answer(request, activity_id):
+    """AJAX: ให้ AI สร้างเฉลยคำตอบรายข้อ (ครูนำไปแก้ไขต่อได้ก่อนบันทึก)"""
+    act = get_object_or_404(LearningActivity, pk=activity_id)
+    order_no = _safe_int(request.POST.get('order_no'), 1, min_val=1)
+    q_text = (request.POST.get('question_text') or '').strip()
+    gen = generate_ai_answer_for_question(act, question_text=q_text, order_no=order_no)
+    if request.POST.get('save_item') == '1':
+        ak, _ = ActivityAnswerKeyItem.objects.update_or_create(
+            activity=act,
+            order_no=order_no,
+            defaults={'title': gen['title'], 'content_html': gen['content_html']},
+        )
+        gen['item_id'] = ak.id
+    return JsonResponse(gen)
+
+
 def _parse_datetime_local(raw_val):
     s = (raw_val or '').strip()
     if not s:
@@ -2671,6 +3616,11 @@ def api_activity_ai_check(request, activity_id):
         or bool(request.FILES.get('work_file'))
         or ActivitySubmission.objects.filter(activity=act, student=request.user).exclude(work_file='').exists()
     )
+    qa_questions = act.get_qa_questions_list()
+    if qa_questions and (any(f'qa_answer_{q["no"]}' in request.POST for q in qa_questions) or not work_text):
+        qa_map = {q['no']: (request.POST.get(f'qa_answer_{q["no"]}') or '').strip() for q in qa_questions}
+        res = evaluate_qa_itemized_answers(act, request.user, qa_map, has_file=has_file)
+        return JsonResponse(res)
     res = evaluate_student_submission_with_ai(
         act, request.user, work_title=work_title, work_text=work_text, has_file=has_file
     )
@@ -2695,9 +3645,43 @@ def teacher_activity_editor_view(request, activity_id=None):
         active_tab = 'worksheet'
 
     if request.method == 'POST':
+        if request.POST.get('action') == 'copy_single_activity_from_year' and not activity:
+            cur_yr = get_current_academic_year()
+            cur_sem = get_current_semester()
+            src_y = (request.POST.get('source_year') or '').strip()
+            src_act_raw = (request.POST.get('source_activity_id') or '').strip()
+            target_pid_raw = (request.POST.get('target_period_id') or '').strip()
+            target_pid = int(target_pid_raw) if target_pid_raw.isdigit() else None
+            if not src_y or src_y == cur_yr or not src_act_raw.isdigit():
+                messages.warning(request, 'กรุณาเลือกปีการศึกษาและกิจกรรมต้นทางให้ถูกต้อง')
+                return redirect('core:teacher_activity_create')
+            if target_pid:
+                tgt_p = ScorePeriod.objects.filter(pk=target_pid, academic_year=cur_yr, semester=cur_sem).first()
+                if not tgt_p or tgt_p.is_finalized:
+                    messages.error(request, 'ช่วงคะแนนปลายทางไม่ถูกต้องหรือถูกล็อกแล้ว')
+                    return redirect('core:teacher_activity_create')
+            res = copy_lessons_and_activities_to_academic_year(
+                src_y, cur_yr,
+                lesson_ids=[],
+                activity_ids=[int(src_act_raw)],
+                target_period_id=target_pid,
+                allow_duplicate=True,
+                created_by=request.user,
+            )
+            if res['created_activity_ids']:
+                messages.success(request, f'คัดลอกใบงานจากปีการศึกษา {src_y} เรียบร้อยแล้ว สามารถปรับแก้ต่อได้ทันที')
+                return redirect('core:teacher_activity_edit', activity_id=res['created_activity_ids'][0])
+            messages.warning(request, 'ไม่พบกิจกรรมต้นทางที่เลือก')
+            return redirect('core:teacher_activity_create')
+
+        cur_yr_edit = activity.academic_year if activity else get_current_academic_year()
+        cur_sem_edit = activity.semester if activity else get_current_semester()
         old_period = activity.score_period if activity else None
         p_id = request.POST.get('score_period_id')
-        new_period = ScorePeriod.objects.filter(pk=p_id).first() if p_id else (old_period or get_active_score_period())
+        new_period = (
+            ScorePeriod.objects.filter(pk=p_id, academic_year=cur_yr_edit, semester=cur_sem_edit).first()
+            if p_id else (old_period or get_active_score_period(cur_yr_edit, semester=cur_sem_edit))
+        )
         if (old_period and old_period.is_finalized) or (new_period and new_period.is_finalized):
             messages.error(request, 'ช่วงคะแนนที่เกี่ยวข้องถูกสรุปและล็อกไว้แล้ว ไม่สามารถบันทึกการเปลี่ยนแปลงได้')
             if activity:
@@ -2723,6 +3707,11 @@ def teacher_activity_editor_view(request, activity_id=None):
         ):
             atype = LearningActivity.TYPE_GENERAL
 
+        valid_ws_types = {k for k, _ in LearningActivity.INTERACTIVE_WORKSHEET_CHOICES}
+        ws_type = (request.POST.get('interactive_worksheet') or '').strip()
+        if ws_type not in valid_ws_types:
+            ws_type = activity.interactive_worksheet if activity else ''
+
         academic_year = (
             request.POST.get('academic_year')
             or (activity.academic_year if activity else '')
@@ -2739,13 +3728,13 @@ def teacher_activity_editor_view(request, activity_id=None):
             pdf_mode = LearningActivity.PDF_EMBED
 
         raw_max_sc = (request.POST.get('max_score') or '').strip()
-        max_score_val = max(1.0, float(raw_max_sc)) if raw_max_sc else get_default_activity_max_score()
+        max_score_val = _safe_float(raw_max_sc, get_default_activity_max_score(), min_val=1.0) if raw_max_sc else get_default_activity_max_score()
         due_dt = _parse_datetime_local(request.POST.get('due_date'))
         is_active = (request.POST.get('is_active') == '1')
         is_group_act = (request.POST.get('is_group_activity') == '1')
         grp_count_raw = (request.POST.get('group_count') or '').strip()
         grp_count = max(2, min(30, int(grp_count_raw))) if (is_group_act and grp_count_raw.isdigit()) else (10 if is_group_act else 0)
-        max_grp_size = max(2, min(30, int(request.POST.get('max_group_size') or 4)))
+        max_grp_size = _safe_int(request.POST.get('max_group_size'), 4, min_val=2, max_val=30)
         grp_sel_open = (request.POST.get('group_selection_open') == '1')
 
         target_rooms_json_val = activity.target_rooms_json if activity else '[]'
@@ -2766,13 +3755,43 @@ def teacher_activity_editor_view(request, activity_id=None):
                     target_rooms_json_val = json.dumps(chosen_set)
 
         if not activity:
-            activity = LearningActivity(created_by=request.user)
+            target_yr = academic_year or get_current_academic_year()
+            target_sem = getattr(new_period, 'semester', '') or get_current_semester()
+            next_ord = (
+                LearningActivity.objects.filter(academic_year=target_yr, semester=target_sem, score_period=new_period).aggregate(m=Max('order_no'))['m'] or 0
+            ) + 1
+            activity = LearningActivity(created_by=request.user, order_no=next_ord, semester=target_sem)
 
         activity.title = title[:200]
         activity.description = desc
-        activity.content_html = content_html
+        activity.content_html = fix_youtube_iframes_html(content_html)
+        if request.POST.get('qa_questions_form_present') == '1':
+            q_texts = request.POST.getlist('qa_q_text')
+            q_models = request.POST.getlist('qa_q_model')
+            q_points = request.POST.getlist('qa_q_points')
+            built_qs = []
+            for idx_q, qt in enumerate(q_texts):
+                qt_s = (qt or '').strip()
+                if not qt_s:
+                    continue
+                qm_s = (q_models[idx_q] if idx_q < len(q_models) else '').strip()
+                qp_raw = (q_points[idx_q] if idx_q < len(q_points) else '').strip()
+                try:
+                    qp_val = max(0.0, float(qp_raw)) if qp_raw else 0.0
+                except ValueError:
+                    qp_val = 0.0
+                built_qs.append({
+                    'no': len(built_qs) + 1,
+                    'question': qt_s,
+                    'model_answer': qm_s,
+                    'max_points': qp_val,
+                })
+            activity.qa_questions_json = json.dumps(built_qs, ensure_ascii=False)
         activity.activity_type = atype
+        activity.interactive_worksheet = ws_type
         activity.academic_year = academic_year or get_current_academic_year()
+        if new_period and new_period.semester:
+            activity.semester = new_period.semester
         activity.allowed_file_extensions = allowed_file_extensions
         activity.score_period = new_period
         activity.max_score = max_score_val
@@ -2817,6 +3836,16 @@ def teacher_activity_editor_view(request, activity_id=None):
         if request.FILES.get('worksheet_pdf'):
             activity.worksheet_pdf = request.FILES['worksheet_pdf']
         activity.save()
+        if activity.activity_type == LearningActivity.TYPE_QA and not (activity.interactive_worksheet or '').strip():
+            try:
+                cur_qa = json.loads(activity.qa_questions_json or '[]')
+            except Exception:
+                cur_qa = []
+            if not cur_qa:
+                auto_qs = activity.get_qa_questions_list()
+                if auto_qs:
+                    activity.qa_questions_json = json.dumps(auto_qs, ensure_ascii=False)
+                    activity.save(update_fields=['qa_questions_json'])
 
         # Tab 2: เฉลยใบงานแต่ละข้อ
         existing_ans_map = {a.id: a for a in activity.answer_key_items.all()}
@@ -2892,6 +3921,8 @@ def teacher_activity_editor_view(request, activity_id=None):
             ensure_activity_default_grading_tiers(activity)
         remember_activity_max_score(activity.max_score)
 
+        if new_period != old_period:
+            sync_activities_score_period([activity], new_period)
         if old_period:
             recalculate_period_students_scores(old_period)
         if new_period and new_period != old_period:
@@ -2916,20 +3947,33 @@ def teacher_activity_editor_view(request, activity_id=None):
     classrooms_by_grade = sorted(grade_groups_dict.items(), key=lambda x: (int(x[0]) if x[0].isdigit() else 99, x[0]))
 
     act_year = (activity.academic_year if activity else '') or get_current_academic_year()
+    act_sem = (activity.semester if activity else '') or get_current_semester()
+    prev_years, copy_source_year = ([], '')
+    prev_year_activities = []
+    if not activity:
+        prev_years, copy_source_year = _get_previous_years_for_copy(act_year, request.GET.get('copy_year'))
+        if copy_source_year:
+            prev_year_activities = list(
+                LearningActivity.objects.filter(academic_year=copy_source_year, semester=act_sem)
+                .select_related('score_period')
+                .order_by('score_period__order_no', 'order_no', 'id')
+            )
 
     return render(request, 'teacher/activity_editor.html', {
         'activity': activity,
         'active_tab': active_tab,
         'answer_items': answer_items,
+        'qa_questions_list': activity.get_qa_questions_list() if activity else [],
         'grading_tiers': grading_tiers,
         'tiers_are_auto_preview': tiers_are_auto_preview,
         'default_max_score': default_max_score,
         'classrooms_by_grade': classrooms_by_grade,
         'selected_target_rooms': selected_target_rooms,
         'target_all_rooms': (not selected_target_rooms),
-        'open_periods': ScorePeriod.objects.filter(academic_year=act_year, is_finalized=False).order_by('order_no', 'id'),
-        'all_periods': ScorePeriod.objects.filter(academic_year=act_year).order_by('order_no', 'id'),
+        'open_periods': ScorePeriod.objects.filter(academic_year=act_year, semester=act_sem, is_finalized=False).order_by('order_no', 'id'),
+        'all_periods': ScorePeriod.objects.filter(academic_year=act_year, semester=act_sem).order_by('order_no', 'id'),
         'activity_types': LearningActivity.TYPE_CHOICES,
+        'interactive_worksheet_choices': LearningActivity.INTERACTIVE_WORKSHEET_CHOICES,
         'storage_choices': LearningActivity.STORAGE_CHOICES,
         'default_academic_year': get_current_academic_year(),
         'default_gdrive_url': SystemSetting.get().gdrive_default_folder_url,
@@ -2938,6 +3982,9 @@ def teacher_activity_editor_view(request, activity_id=None):
             timezone.localtime(activity.due_date).strftime('%Y-%m-%dT%H:%M')
             if activity and activity.due_date else ''
         ),
+        'prev_years': prev_years,
+        'copy_source_year': copy_source_year,
+        'prev_year_activities': prev_year_activities,
     })
 
 
@@ -2945,9 +3992,13 @@ def teacher_activity_editor_view(request, activity_id=None):
 def teacher_presentations_view(request):
     """เมนูใหม่: นำเสนอใบงาน (เลือกห้อง/กิจกรรม, สุ่มระบุจำนวนคน, สุ่มต่อ/เริ่มใหม่, เวทีใหญ่ zoom ได้, ให้คะแนนทั้งหมด -1)"""
     classrooms = Classroom.objects.all()
-    room_code = (request.GET.get('room') or request.POST.get('room') or '01').strip()
+    pres_prefs = get_user_ui_preferences(request.user)
+    room_code = (request.GET.get('room') or request.POST.get('room') or pres_prefs.get('pres_room') or '01').strip()
     if room_code != 'all' and room_code.isdigit():
         room_code = room_code.zfill(2)
+    pres_view = (request.GET.get('view') or pres_prefs.get('pres_view') or 'stage').strip()
+    if pres_view not in ('stage', 'consider'):
+        pres_view = 'stage'
 
     draw_date = _parse_check_date(request.GET.get('draw_date') or request.POST.get('draw_date'))
     draw_date_str = draw_date.isoformat()
@@ -2957,33 +4008,173 @@ def teacher_presentations_view(request):
     registered_student_ids = get_registered_student_ids(room_code=room_code, target_date=draw_date)
 
     cur_yr = get_current_academic_year()
-    activities_all = list(LearningActivity.objects.filter(academic_year=cur_yr).select_related('score_period').order_by('id'))
-    act_id_param = request.GET.get('activity_id') or request.POST.get('activity_id')
+    cur_sem = get_current_semester()
+    periods = list(
+        ScorePeriod.objects.filter(academic_year=cur_yr, semester=cur_sem).order_by('order_no', 'id')
+    )
+    period_id_set = {p.id for p in periods}
+    has_explicit_period = ('period_id' in request.GET) or ('period_id' in request.POST)
+    if has_explicit_period:
+        raw_period_id = (request.GET.get('period_id') or request.POST.get('period_id') or '').strip()
+    elif request.GET.get('activity_id') or request.POST.get('activity_id'):
+        raw_period_id = ''
+    else:
+        saved_pid = pres_prefs.get('pres_period_id')
+        raw_period_id = str(saved_pid) if saved_pid else ''
+    selected_period_id = int(raw_period_id) if (raw_period_id.isdigit() and int(raw_period_id) in period_id_set) else None
+
+    activities_sem_all = list(
+        LearningActivity.objects.filter(academic_year=cur_yr, semester=cur_sem)
+        .select_related('score_period')
+        .order_by('score_period__order_no', 'order_no', 'id')
+    )
+    if selected_period_id is not None:
+        activities_all = [a for a in activities_sem_all if a.score_period_id == selected_period_id]
+    else:
+        activities_all = activities_sem_all
+
+    act_id_param = request.GET.get('activity_id') or request.POST.get('activity_id') or pres_prefs.get('pres_activity_id')
     selected_activity = (
         next((a for a in activities_all if str(a.id) == str(act_id_param)), None)
         if act_id_param
-        else (activities_all[0] if activities_all else None)
-    )
+        else None
+    ) or (activities_all[0] if activities_all else None)
 
-    draws_day_qs = ActivityPresentationDraw.objects.filter(draw_date=draw_date, activity__academic_year=cur_yr)
+    if request.method == 'GET':
+        pref_updates = {}
+        if request.GET.get('room') and pres_prefs.get('pres_room') != room_code:
+            pref_updates['pres_room'] = room_code
+        if 'period_id' in request.GET and pres_prefs.get('pres_period_id') != (selected_period_id or 0):
+            pref_updates['pres_period_id'] = selected_period_id or 0
+        if selected_activity and request.GET.get('activity_id') and pres_prefs.get('pres_activity_id') != selected_activity.id:
+            pref_updates['pres_activity_id'] = selected_activity.id
+        if request.GET.get('view') and pres_prefs.get('pres_view') != pres_view:
+            pref_updates['pres_view'] = pres_view
+        if pref_updates:
+            save_user_ui_preferences(request.user, pref_updates)
+
+    draws_day_qs = ActivityPresentationDraw.objects.filter(
+        draw_date=draw_date,
+        activity__academic_year=cur_yr,
+        activity__semester=cur_sem,
+    )
+    if selected_period_id is not None:
+        draws_day_qs = draws_day_qs.filter(activity__score_period_id=selected_period_id)
     if room_code != 'all':
         draws_day_qs = draws_day_qs.filter(student__room_code=room_code)
     max_db_round = draws_day_qs.aggregate(m=Max('round_no'))['m'] or 1
     sess_round_key = f'pres_active_round_{room_code}_{draw_date_str}'
     active_round = max(max_db_round, int(request.session.get(sess_round_key) or 1))
 
-    def _pres_redirect(aid=None, sel_draw=None):
+    def _pres_redirect(aid=None, sel_draw=None, view=None):
         target_aid = aid if aid is not None else (selected_activity.id if selected_activity else '')
-        qs = f'room={room_code}&activity_id={target_aid}&draw_date={draw_date_str}'
+        qs = f'room={room_code}&period_id={selected_period_id or ""}&activity_id={target_aid}&draw_date={draw_date_str}'
         if only_registered:
             qs += '&only_registered=1'
         if sel_draw:
             qs += f'&selected_draw_id={sel_draw}'
+        if view:
+            qs += f'&view={view}'
         return redirect(f'/teacher/presentations/?{qs}')
 
     if request.method == 'POST':
         action = request.POST.get('action')
-        if action == 'reset_presentation_round':
+        if action == 'consider_score':
+            if not selected_activity:
+                messages.error(request, 'ไม่พบกิจกรรมที่เลือก')
+                return _pres_redirect(view='consider')
+            if room_code == 'all':
+                messages.error(request, 'กรุณาเลือกห้องเรียนก่อนพิจารณาคะแนน')
+                return _pres_redirect(view='consider')
+            parsed_ids = []
+            for raw_val in request.POST.getlist('student_ids'):
+                for part in str(raw_val).split(','):
+                    if part.strip().isdigit():
+                        parsed_ids.append(int(part.strip()))
+            targets = list(
+                User.objects.filter(role=User.ROLE_STUDENT, room_code=room_code, pk__in=parsed_ids)
+                .order_by('class_number', 'student_id')
+            )
+            pts = _safe_float(request.POST.get('points'), 0.0, -100.0, 100.0)
+            if not targets:
+                messages.error(request, 'ไม่พบนักเรียนที่เลือก')
+                return _pres_redirect(view='consider')
+            if pts == 0:
+                messages.error(request, 'กรุณาระบุคะแนนที่ไม่เป็น 0 (กด + หรือ -)')
+                return _pres_redirect(view='consider')
+            target_period = selected_activity.score_period or get_active_score_period()
+            if target_period and target_period.is_finalized:
+                messages.error(request, f'ช่วงคะแนน "{target_period.name}" สรุปคะแนนและล็อกไว้แล้ว ไม่สามารถให้คะแนนเพิ่มได้')
+                return _pres_redirect(view='consider')
+            grp = None
+            raw_gid = (request.POST.get('group_id') or '').strip()
+            if raw_gid.isdigit():
+                grp = ActivityGroup.objects.filter(pk=int(raw_gid), activity=selected_activity).first()
+            note = (request.POST.get('reason') or '').strip()[:120]
+            label = f'พิจารณาคะแนน "{selected_activity.title[:60]}"'
+            if grp:
+                label += f' ({grp.name})'
+            if note:
+                label += f' - {note}'
+            created_logs = []
+            try:
+                for st in targets:
+                    created_logs.append(ScoreLog.objects.create(
+                        student=st,
+                        score_period=target_period,
+                        academic_year=(getattr(target_period, 'academic_year', '') or selected_activity.academic_year or cur_yr),
+                        points=pts,
+                        reason=f'{label} [CONSIDER:{selected_activity.id}]',
+                        source_module='manual',
+                        awarded_by=request.user,
+                    ))
+            except ValueError as ex:
+                for log in created_logs:
+                    try:
+                        log.delete()
+                    except Exception:
+                        pass
+                messages.error(request, str(ex))
+                return _pres_redirect(view='consider')
+            save_user_ui_preferences(request.user, {'pres_consider_points': abs(pts)})
+            who = grp.name if grp else ', '.join(f'#{s.class_number} {s.first_name}' for s in targets)
+            messages.success(request, f'พิจารณาคะแนน {pts:+g} ให้ {who} ({len(targets)} คน) เรียบร้อยแล้ว')
+            return _pres_redirect(view='consider')
+
+        elif action == 'set_group_no':
+            if not selected_activity:
+                messages.error(request, 'ไม่พบกิจกรรมที่เลือก')
+                return _pres_redirect(view='consider')
+            grp = get_object_or_404(ActivityGroup, pk=_safe_int(request.POST.get('group_id'), 0), activity=selected_activity)
+            new_no = _safe_int(request.POST.get('group_no'), 0)
+            if new_no < 1 or new_no > 99:
+                messages.error(request, 'เลขกลุ่มต้องอยู่ระหว่าง 1 - 99')
+                return _pres_redirect(view='consider')
+            old_no = grp.group_no
+            if new_no != old_no:
+                with transaction.atomic():
+                    other = (
+                        ActivityGroup.objects.filter(activity=selected_activity, room_code=grp.room_code, group_no=new_no)
+                        .exclude(pk=grp.pk)
+                        .first()
+                    )
+                    if other:
+                        other.group_no = 30000 + other.id % 1000
+                        other.save(update_fields=['group_no'])
+                    grp.group_no = new_no
+                    if (grp.name or '').strip() in ('', f'กลุ่มที่ {old_no}'):
+                        grp.name = f'กลุ่มที่ {new_no}'
+                    grp.save(update_fields=['group_no', 'name'])
+                    if other:
+                        other.group_no = old_no
+                        if (other.name or '').strip() in ('', f'กลุ่มที่ {new_no}'):
+                            other.name = f'กลุ่มที่ {old_no}'
+                        other.save(update_fields=['group_no', 'name'])
+                swap_txt = f' (สลับกับกลุ่มเดิมที่ใช้เลข {new_no})' if other else ''
+                messages.success(request, f'กำหนดเป็นกลุ่มที่ {new_no} เรียบร้อยแล้ว{swap_txt}')
+            return _pres_redirect(view='consider')
+
+        elif action == 'reset_presentation_round':
             if draws_day_qs.filter(round_no=active_round).exists():
                 active_round = max_db_round + 1
             request.session[sess_round_key] = active_round
@@ -3090,7 +4281,7 @@ def teacher_presentations_view(request):
             if target_period.is_finalized:
                 messages.error(request, f'ช่วงคะแนน "{target_period.name}" สรุปคะแนนและล็อกไว้แล้ว ไม่สามารถให้คะแนนเพิ่มได้')
                 return _pres_redirect(draw_obj.activity_id, draw_obj.id)
-            score_val = float(request.POST.get('score_awarded') or draw_obj.activity.max_score or 5)
+            score_val = _safe_float(request.POST.get('score_awarded'), draw_obj.activity.max_score or 5.0)
             feedback = (request.POST.get('feedback') or '').strip()
             draw_obj.is_graded = True
             draw_obj.score_awarded = score_val
@@ -3101,14 +4292,12 @@ def teacher_presentations_view(request):
                 draw_obj.submission.feedback = feedback[:300]
                 draw_obj.submission.is_presented = True
                 draw_obj.submission.save(update_fields=['score_awarded', 'feedback', 'is_presented'])
-            ScoreLog.objects.create(
-                student=draw_obj.student,
-                score_period=target_period,
-                academic_year=(getattr(target_period, 'academic_year', '') or draw_obj.activity.academic_year or get_current_academic_year()),
-                points=score_val,
+            sync_presentation_draw_score_log(
+                draw_obj,
+                score_val,
                 reason=f'คะแนนนำเสนอใบงาน "{draw_obj.activity.title}"' + (f' ({feedback})' if feedback else ''),
-                source_module='activity',
-                awarded_by=request.user,
+                teacher_user=request.user,
+                target_period=target_period,
             )
             messages.success(request, f'ให้คะแนน {draw_obj.student.get_full_name()} (+{score_val:g} คะแนน) เรียบร้อยแล้ว')
             return _pres_redirect(draw_obj.activity_id, draw_obj.id)
@@ -3158,6 +4347,45 @@ def teacher_presentations_view(request):
     if room_code != 'all':
         students_in_room_qs = students_in_room_qs.filter(room_code=room_code)
     total_room_students = students_in_room_qs.count()
+
+    consider_mode = 'group' if (selected_activity and selected_activity.is_group_activity) else 'single'
+    consider_students = []
+    consider_groups = []
+    consider_ungrouped = []
+    if selected_activity and room_code != 'all':
+        cons_map = {
+            row['student_id']: float(row['s'] or 0.0)
+            for row in ScoreLog.objects.filter(
+                reason__contains=f'[CONSIDER:{selected_activity.id}]', student__room_code=room_code
+            ).values('student_id').annotate(s=Sum('points'))
+        }
+        submitted_ids_room = set(
+            ActivitySubmission.objects.filter(activity=selected_activity, student__room_code=room_code)
+            .values_list('student_id', flat=True)
+        )
+        room_students = list(students_in_room_qs.order_by('class_number', 'student_id'))
+        for st in room_students:
+            consider_students.append({
+                'id': st.id,
+                'class_number': st.class_number,
+                'student_id': st.student_id or st.username,
+                'first_name': st.first_name or st.username,
+                'last_name': st.last_name or '',
+                'submitted': st.id in submitted_ids_room,
+                'consider_total': round(cons_map.get(st.id, 0.0), 2),
+            })
+        if consider_mode == 'group':
+            grouped_ids = set()
+            for g in serialize_activity_groups_for_room(selected_activity, room_code):
+                if not g['members']:
+                    continue
+                for m in g['members']:
+                    grouped_ids.add(m['user_id'])
+                    m['submitted'] = m['user_id'] in submitted_ids_room
+                    m['consider_total'] = round(cons_map.get(m['user_id'], 0.0), 2)
+                g['member_ids_csv'] = ','.join(str(m['user_id']) for m in g['members'])
+                consider_groups.append(g)
+            consider_ungrouped = [s for s in consider_students if s['id'] not in grouped_ids]
 
     activity_cards = []
     for act in activities_all:
@@ -3289,7 +4517,15 @@ def teacher_presentations_view(request):
     ]
 
     return render(request, 'teacher/presentations.html', {
+        'pres_view': pres_view,
+        'consider_mode': consider_mode,
+        'consider_students': consider_students,
+        'consider_groups': consider_groups,
+        'consider_ungrouped': consider_ungrouped,
+        'consider_default_points': abs(_safe_float(pres_prefs.get('pres_consider_points'), 1.0)) or 1.0,
         'classrooms': classrooms,
+        'periods': periods,
+        'selected_period_id': selected_period_id,
         'selected_room': room_code,
         'selected_room_label': selected_room_label,
         'draw_date_str': draw_date_str,
@@ -3331,6 +4567,7 @@ def _build_filtered_submissions_data(request):
         room_filter = normalize_sorting_room_filter(raw_room)
 
     cur_yr = get_current_academic_year()
+    cur_sem = get_current_semester()
     period_id = (params.get('period_id') or 'all').strip()
     activity_id = (params.get('activity_id') or 'all').strip()
     status_filter = (params.get('status') or 'all').strip()
@@ -3348,12 +4585,28 @@ def _build_filtered_submissions_data(request):
         students_qs = students_qs.filter(q_filter)
     students = list(students_qs.order_by('room_code', 'class_number', 'student_id'))
 
-    acts_qs = LearningActivity.objects.filter(academic_year=cur_yr).select_related('score_period').order_by('id')
-    if period_id != 'all' and period_id.isdigit():
+    valid_period_ids = set(
+        ScorePeriod.objects.filter(academic_year=cur_yr, semester=cur_sem).values_list('id', flat=True)
+    )
+    if period_id != 'all' and not (period_id.isdigit() and int(period_id) in valid_period_ids):
+        period_id = 'all'
+
+    acts_qs = (
+        LearningActivity.objects.filter(academic_year=cur_yr, semester=cur_sem)
+        .select_related('score_period')
+        .order_by('score_period__order_no', 'order_no', 'id')
+    )
+    if period_id != 'all':
         acts_qs = acts_qs.filter(score_period_id=int(period_id))
-    if activity_id != 'all' and activity_id.isdigit():
-        acts_qs = acts_qs.filter(id=int(activity_id))
-    filtered_activities = list(acts_qs)
+    period_activities = list(acts_qs)
+    if activity_id != 'all':
+        if activity_id.isdigit() and any(a.id == int(activity_id) for a in period_activities):
+            filtered_activities = [a for a in period_activities if a.id == int(activity_id)]
+        else:
+            activity_id = 'all'
+            filtered_activities = period_activities
+    else:
+        filtered_activities = period_activities
 
     subs_map = {}
     if students and filtered_activities:
@@ -3469,17 +4722,22 @@ def _build_filtered_submissions_data(request):
                 'activity_graded_rounds': r_info['graded_rounds_count'],
                 'activity_next_round': r_info['batch_no'],
                 'activity_next_score': r_info['next_score'],
+                'prelim_score': sub.prelim_score if sub else None,
+                'prelim_details': sub.get_prelim_details_list() if sub else [],
             })
 
+    prelim_ready_count = sum(1 for s in ungraded_subs if s.prelim_score is not None)
     return {
         'room_filter': room_filter or 'all',
         'room_filter_label': get_sorting_room_filter_label(room_filter),
         'period_id': period_id,
         'activity_id': activity_id,
+        'period_activities': period_activities,
         'status_filter': status_filter,
         'search_q': search_q,
         'rows': rows,
         'ungraded_subs': ungraded_subs,
+        'prelim_ready_count': prelim_ready_count,
         'activity_round_summaries': activity_round_summaries,
         'summary': {
             'total_rows': total_applicable_rows,
@@ -3520,6 +4778,28 @@ def teacher_submissions_view(request):
             messages.info(request, f'ปฏิเสธคำร้องของ {ext_req.student.get_full_name()} แล้ว')
             return redirect(redir_url)
 
+        elif action == 'reanalyze_submission':
+            sub = get_object_or_404(ActivitySubmission, pk=request.POST.get('submission_id'))
+            qa_qs = sub.activity.get_qa_questions_list()
+            if qa_qs:
+                ans_map = sub.get_qa_answers_map()
+                if not ans_map and sub.work_text:
+                    ans_map = {q['no']: sub.work_text for q in qa_qs}
+                res = evaluate_qa_itemized_answers(
+                    sub.activity, sub.student, ans_map, has_file=bool(sub.work_file)
+                )
+                sub.prelim_score = res.get('prelim_score')
+                sub.prelim_detail_json = json.dumps(res.get('items') or [], ensure_ascii=False)
+                sub.prelim_checked_at = timezone.now()
+                sub.ai_review_status = res.get('status', '')
+                sub.ai_review_feedback = res.get('ai_feedback', '')
+                sub.save(update_fields=[
+                    'prelim_score', 'prelim_detail_json', 'prelim_checked_at',
+                    'ai_review_status', 'ai_review_feedback',
+                ])
+                messages.success(request, f'วิเคราะห์คำตอบรายข้อของ {sub.student.get_full_name()} เรียบร้อยแล้ว')
+            return redirect(redir_url)
+
         elif action == 'grade_single_submission':
             sub = get_object_or_404(ActivitySubmission, pk=request.POST.get('submission_id'))
             target_period = sub.activity.score_period or get_active_score_period()
@@ -3528,23 +4808,62 @@ def teacher_submissions_view(request):
                 return redirect(redir_url)
             r_info = get_next_activity_bulk_grade_info(sub.activity, sub.student.room_code or 'all')
             raw_sc = (request.POST.get('score_awarded') or '').strip()
-            score_val = float(raw_sc) if raw_sc else float(r_info['next_score'])
+            if raw_sc:
+                score_val = float(raw_sc)
+            elif sub.prelim_score is not None:
+                score_val = float(sub.prelim_score)
+            else:
+                score_val = float(r_info['next_score'])
             feedback = (request.POST.get('feedback') or '').strip()
             sub.score_awarded = score_val
             if not sub.graded_round_no:
                 sub.graded_round_no = r_info['batch_no']
             sub.feedback = feedback[:300]
             sub.save(update_fields=['score_awarded', 'graded_round_no', 'feedback'])
-            ScoreLog.objects.create(
-                student=sub.student,
-                score_period=target_period,
-                academic_year=(getattr(target_period, 'academic_year', '') or sub.activity.academic_year or get_current_academic_year()),
-                points=score_val,
+            sync_submission_score_log(
+                sub,
+                score_val,
                 reason=f'ให้คะแนนผลงาน "{sub.activity.title}"' + (f' ({feedback})' if feedback else ''),
-                source_module='activity',
-                awarded_by=request.user,
+                teacher_user=request.user,
+                target_period=target_period,
             )
             messages.success(request, f'ให้คะแนน {sub.student.get_full_name()} (+{score_val:g} คะแนน) เรียบร้อยแล้ว')
+            return redirect(redir_url)
+
+        elif action == 'confirm_all_prelim_scores':
+            fdata = _build_filtered_submissions_data(request)
+            candidates = [s for s in fdata['ungraded_subs'] if s.prelim_score is not None]
+            if not candidates:
+                messages.warning(request, 'ยังไม่มีรายการที่มีผลตรวจประเมินเบื้องต้นรอการยืนยัน')
+                return redirect(redir_url)
+            confirmed_cnt = 0
+            locked_cnt = 0
+            for sub in candidates:
+                target_period = sub.activity.score_period or get_active_score_period()
+                if target_period and target_period.is_finalized:
+                    locked_cnt += 1
+                    continue
+                r_info = get_next_activity_bulk_grade_info(sub.activity, sub.student.room_code or 'all')
+                sc_val = float(sub.prelim_score)
+                sub.score_awarded = sc_val
+                if not sub.graded_round_no:
+                    sub.graded_round_no = r_info['batch_no']
+                if not sub.feedback:
+                    sub.feedback = 'ตรวจเบื้องต้นและยืนยันคะแนนโดยครูผู้สอน'
+                sub.save(update_fields=['score_awarded', 'graded_round_no', 'feedback'])
+                sync_submission_score_log(
+                    sub,
+                    sc_val,
+                    reason=f'ยืนยันคะแนนประเมินเบื้องต้น "{sub.activity.title}"',
+                    teacher_user=request.user,
+                    target_period=target_period,
+                )
+                confirmed_cnt += 1
+            if confirmed_cnt:
+                extra_l = f' (ข้ามช่วงคะแนนถูกล็อก {locked_cnt} รายการ)' if locked_cnt else ''
+                messages.success(request, f'ยืนยันคะแนนประเมินเบื้องต้นให้คะแนนจริงแล้ว {confirmed_cnt} รายการ{extra_l}')
+            else:
+                messages.warning(request, 'ไม่สามารถยืนยันคะแนนได้เนื่องจากช่วงคะแนนถูกล็อกไว้แล้ว')
             return redirect(redir_url)
 
         elif action == 'grade_all_ungraded':
@@ -3554,7 +4873,7 @@ def teacher_submissions_view(request):
                 messages.warning(request, 'ไม่มีรายการส่งงานที่รอการตรวจในตัวกรองปัจจุบัน')
                 return redirect(redir_url)
             grade_mode = (request.POST.get('grade_mode') or 'tier_auto').strip()
-            pct_val = float(request.POST.get('percent_value') or 80.0)
+            pct_val = _safe_float(request.POST.get('percent_value'), 80.0, min_val=0.0)
             override_sc = None
             if request.POST.get('use_override_score') == '1':
                 raw_ov = (request.POST.get('override_score') or '').strip()
@@ -3600,17 +4919,19 @@ def teacher_submissions_view(request):
             return redirect(redir_url)
 
     cur_yr = get_current_academic_year()
+    cur_sem = get_current_semester()
     fdata = _build_filtered_submissions_data(request)
     pending_reqs = list(
         ActivityExtensionRequest.objects.filter(
             status=ActivityExtensionRequest.STATUS_PENDING,
             activity__academic_year=cur_yr,
+            activity__semester=cur_sem,
         )
         .select_related('activity', 'student', 'student__classroom')
         .order_by('-created_at')
     )
     recent_exts = list(
-        ActivityExtensionRequest.objects.filter(activity__academic_year=cur_yr)
+        ActivityExtensionRequest.objects.filter(activity__academic_year=cur_yr, activity__semester=cur_sem)
         .exclude(status=ActivityExtensionRequest.STATUS_PENDING)
         .select_related('activity', 'student', 'reviewed_by')
         .order_by('-reviewed_at')[:15]
@@ -3626,7 +4947,9 @@ def teacher_submissions_view(request):
 
     selected_activity_obj = None
     if fdata['activity_id'].isdigit():
-        selected_activity_obj = LearningActivity.objects.filter(pk=int(fdata['activity_id'])).first()
+        selected_activity_obj = LearningActivity.objects.filter(
+            pk=int(fdata['activity_id']), academic_year=cur_yr, semester=cur_sem
+        ).first()
     if selected_activity_obj:
         selected_full_score = int(round(selected_activity_obj.max_score or 5))
         matched_summary = next((s for s in fdata['activity_round_summaries'] if s['activity'].id == selected_activity_obj.id), None)
@@ -3642,11 +4965,12 @@ def teacher_submissions_view(request):
     return render(request, 'teacher/submissions.html', {
         'classrooms': Classroom.objects.all(),
         'grade_levels': grade_levels,
-        'periods': ScorePeriod.objects.filter(academic_year=cur_yr).order_by('order_no', 'id'),
-        'all_activities': LearningActivity.objects.filter(academic_year=cur_yr).select_related('score_period').order_by('id'),
+        'periods': ScorePeriod.objects.filter(academic_year=cur_yr, semester=cur_sem).order_by('order_no', 'id'),
+        'all_activities': fdata['period_activities'],
         'pending_requests': pending_reqs,
         'recent_extensions': recent_exts,
         'rows': fdata['rows'],
+        'prelim_ready_count': fdata['prelim_ready_count'],
         'activity_round_summaries': fdata['activity_round_summaries'],
         'summary': fdata['summary'],
         'has_existing_groups': has_existing_groups,
@@ -3725,15 +5049,6 @@ def teacher_submissions_export_view(request):
     return workbook_response(wb, f'COMSC4_Submissions_{room_tag}.xlsx')
 
 
-def _parse_check_date(raw_date):
-    if raw_date:
-        try:
-            return datetime.strptime(str(raw_date).strip(), '%Y-%m-%d').date()
-        except ValueError:
-            pass
-    return timezone.localdate()
-
-
 def _serialize_student_seat_card(st, online_map, material_map, att_rec=None):
     m = material_map.get(st.id)
     sess_obj = online_map.get(st.id)
@@ -3763,7 +5078,7 @@ def _serialize_student_seat_card(st, online_map, material_map, att_rec=None):
     }
 
 
-ATTENDANCE_REOPEN_WINDOW_MINUTES = 40
+ATTENDANCE_REOPEN_WINDOW_MINUTES = 50
 
 
 def _fmt_local_time(dt):
@@ -3780,44 +5095,88 @@ def _fmt_thai_be_date_time(dt):
     return f'{local_dt.day:02d}/{local_dt.month:02d}/{be_year}', local_dt.strftime('%H:%M:%S')
 
 
-def _get_classroom_day_sessions_qs(classroom, check_date=None, cur_yr=None):
+def _get_classroom_day_sessions_qs(classroom, check_date=None, cur_yr=None, cur_sem=None):
     yr = cur_yr or get_current_academic_year()
+    sem = cur_sem or get_current_semester()
     cdate = check_date or timezone.localdate()
     tz = timezone.get_current_timezone()
     day_start = timezone.make_aware(datetime.combine(cdate, datetime.min.time()), tz)
     day_end = day_start + timedelta(days=1)
     return (
-        AttendanceSession.objects.filter(academic_year=yr, classroom=classroom)
+        AttendanceSession.objects.filter(academic_year=yr, semester=sem, classroom=classroom)
         .filter(
             Q(summarized_at__gte=day_start, summarized_at__lt=day_end)
             | Q(opened_at__gte=day_start, opened_at__lt=day_end)
             | Q(created_at__gte=day_start, created_at__lt=day_end)
         )
-        .order_by('-summarized_at', '-opened_at', '-created_at', '-id')
+        .annotate(eff_open_dt=Coalesce('opened_at', 'created_at', 'summarized_at'))
+        .order_by('-eff_open_dt', '-id')
     )
 
 
-def _find_recent_reopenable_session(classroom, check_date=None, now=None, cur_yr=None):
+def _find_recent_reopenable_session(classroom, check_date=None, now=None, cur_yr=None, cur_sem=None):
     """
-    ตรวจว่าห้องเรียนนี้มีการสรุปเช็คชื่อในวันเดียวกันไปเมื่อไม่เกิน 40 นาทีหรือไม่
-    หากไม่เกิน 40 นาที ให้คืนรอบประวัติเดิมเพื่อเปิดแก้ไข/ปรับปรุงแทนการบันทึกข้อมูลใหม่
+    ตรวจว่าห้องเรียนนี้มีการเปิดเช็คชื่อในวันเดียวกันไปเมื่อไม่ถึง 50 นาทีหรือไม่
+    หากระยะเวลาห่างกันไม่ถึง 50 นาที ให้คืนรอบเดิมในวันนั้นมาเปิดใช้งานต่อแทนการสร้างใหม่
     """
     cdate = check_date or timezone.localdate()
     now_dt = now or timezone.now()
     latest = (
-        _get_classroom_day_sessions_qs(classroom, check_date=cdate, cur_yr=cur_yr)
-        .filter(is_summarized=True)
+        _get_classroom_day_sessions_qs(classroom, check_date=cdate, cur_yr=cur_yr, cur_sem=cur_sem)
+        .filter(Q(opened_at__isnull=False) | Q(is_summarized=True))
         .first()
     )
     if not latest:
         return None
-    ref_dt = latest.summarized_at or latest.opened_at or latest.created_at
+    ref_dt = latest.opened_at or latest.created_at or latest.summarized_at
     if not ref_dt:
         return None
     diff_sec = (now_dt - ref_dt).total_seconds()
-    if diff_sec <= ATTENDANCE_REOPEN_WINDOW_MINUTES * 60:
+    if diff_sec < ATTENDANCE_REOPEN_WINDOW_MINUTES * 60:
         return latest
     return None
+
+
+def _attach_unlinked_attendance_items_to_session(classroom, sess, check_date=None):
+    """ผูกรายการเช็คหนังสือ/สมุดและคะแนนเช็คชื่อในวันเดียวกันที่ยังไม่ผูก session เข้ากับรอบนี้"""
+    if not sess or not classroom:
+        return
+    cur_yr = sess.academic_year or get_current_academic_year()
+    cdate = check_date or timezone.localdate()
+    unlinked_mats = list(
+        StudentMaterialCheck.objects.filter(
+            academic_year=cur_yr,
+            classroom=classroom,
+            check_date=cdate,
+            session__isnull=True,
+            is_summarized=False,
+        )
+    )
+    if unlinked_mats:
+        mat_log_ids = []
+        for m in unlinked_mats:
+            if m.book_score_log_id:
+                mat_log_ids.append(m.book_score_log_id)
+            if m.notebook_score_log_id:
+                mat_log_ids.append(m.notebook_score_log_id)
+        if mat_log_ids:
+            ScoreLog.objects.filter(pk__in=mat_log_ids, attendance_session__isnull=True).update(
+                attendance_session=sess
+            )
+        StudentMaterialCheck.objects.filter(pk__in=[m.id for m in unlinked_mats]).update(session=sess)
+
+    batch_prefix = f'ATT{classroom.code}_{cdate.strftime("%Y%m%d")}_'
+    ScoreLog.objects.filter(
+        academic_year=cur_yr,
+        attendance_session__isnull=True,
+    ).filter(
+        Q(source_module='attendance', reason__contains=f'[BATCH:{batch_prefix}')
+        | Q(
+            source_module='manual',
+            student__room_code=classroom.code,
+            reason__contains=f'(ให้จากแผนผังที่นั่ง {classroom.name} วันที่ {cdate.strftime("%d/%m/%Y")})',
+        )
+    ).update(attendance_session=sess)
 
 
 def _sync_and_summarize_attendance_session(classroom, sess, check_date=None, user=None, finalize=True):
@@ -3828,14 +5187,7 @@ def _sync_and_summarize_attendance_session(classroom, sess, check_date=None, use
         get_active_students_qs(cur_yr, room_code=classroom.code).order_by('class_number', 'student_id')
     )
 
-    # ผูกรายการเช็คหนังสือ/สมุดที่ยังไม่ได้สรุปเข้ากับรอบเช็คชื่อนี้
-    StudentMaterialCheck.objects.filter(
-        academic_year=cur_yr,
-        classroom=classroom,
-        check_date=cdate,
-        session__isnull=True,
-        is_summarized=False,
-    ).update(session=sess)
+    _attach_unlinked_attendance_items_to_session(classroom, sess, check_date=cdate)
 
     if finalize:
         StudentMaterialCheck.objects.filter(session=sess).update(is_summarized=True)
@@ -3886,13 +5238,12 @@ def _sync_and_summarize_attendance_session(classroom, sess, check_date=None, use
     if finalize:
         sess.is_open = False
         sess.is_summarized = True
-        if not sess.summarized_at:
-            sess.summarized_at = timezone.now()
+        sess.summarized_at = timezone.now()
     sess.save()
     return sess
 
 
-def _build_classroom_seating_snapshot(classroom, current_session=None, check_date=None):
+def _build_classroom_seating_snapshot(classroom, current_session=None, check_date=None, override_lab_room=None):
     """สร้างข้อมูลแผนผังที่นั่ง สถานะ Login สด รายชื่อขาด/ไม่ลงทะเบียน และคะแนนย้อนหลังประจำวันของห้องเรียน"""
     cur_yr = get_current_academic_year()
     cdate = check_date or timezone.localdate()
@@ -3921,7 +5272,7 @@ def _build_classroom_seating_snapshot(classroom, current_session=None, check_dat
 
     if not is_reset_screen:
         show_live_online = True
-        if active_sess is not None and active_sess.is_summarized and not active_sess.is_open:
+        if active_sess is not None and not active_sess.is_open:
             show_live_online = False
 
         if show_live_online:
@@ -3952,11 +5303,43 @@ def _build_classroom_seating_snapshot(classroom, current_session=None, check_dat
                 material_map[m.student_id] = m
 
     valid_class_nos = {int(st.class_number) for st in students if st.class_number}
-    disabled_seats = classroom.get_disabled_seats_set()
-    custom_labels = classroom.get_custom_labels_dict()
+    if override_lab_room is not None:
+        disabled_seats = override_lab_room.get_disabled_seats_set()
+        custom_labels = override_lab_room.get_machine_labels_dict()
+        seat_rows = int(override_lab_room.seat_rows or classroom.get_effective_rows())
+        seat_cols = int(override_lab_room.seat_cols or classroom.get_effective_cols())
+    else:
+        disabled_seats = classroom.get_disabled_seats_set()
+        custom_labels = classroom.get_custom_labels_dict()
+        seat_rows = classroom.get_effective_rows()
+        seat_cols = classroom.get_effective_cols()
     seat_numbers = classroom.get_seat_numbers_dict(valid_class_numbers=valid_class_nos)
-    seat_rows = classroom.get_effective_rows()
-    seat_cols = classroom.get_effective_cols()
+
+    is_self_seat = bool(active_sess.self_seat_mode if active_sess else classroom.self_seat_mode)
+    conflict_by_label = {}
+    conflict_by_seat = {}
+    if active_sess is not None and not is_reset_screen:
+        label_groups = {}
+        for r in active_sess.records.select_related('student'):
+            if r.status == AttendanceRecord.STATUS_ABSENT:
+                continue
+            lbl = (r.self_seat_label or '').strip()
+            if lbl:
+                label_groups.setdefault(lbl, []).append(r)
+        for lbl, recs in label_groups.items():
+            if len(recs) > 1:
+                items = [
+                    {
+                        'id': rec.student_id,
+                        'class_number': rec.student.class_number,
+                        'name': rec.student.get_full_name(),
+                        'checked_at': _fmt_local_time(rec.checked_at),
+                    }
+                    for rec in sorted(recs, key=lambda x: x.checked_at)
+                ]
+                conflict_by_label[lbl] = items
+                for rec in recs:
+                    conflict_by_seat[f'{rec.seat_row}_{rec.seat_col}'] = items
 
     seats_data = {}
     for r in range(1, seat_rows + 1):
@@ -3964,7 +5347,10 @@ def _build_classroom_seating_snapshot(classroom, current_session=None, check_dat
             key = f'{r}_{c}'
             assigned_no = seat_numbers.get(key)
             att_rec = att_by_seat.get(key)
-            st = att_rec.student if att_rec else (students_by_no.get(assigned_no) if assigned_no else None)
+            if is_self_seat or active_sess is None:
+                st = att_rec.student if att_rec else None
+            else:
+                st = att_rec.student if att_rec else (students_by_no.get(assigned_no) if assigned_no else None)
             seats_data[key] = {
                 'seat_key': key,
                 'row': r,
@@ -3974,6 +5360,7 @@ def _build_classroom_seating_snapshot(classroom, current_session=None, check_dat
                 'custom_label': custom_labels.get(key, ''),
                 'assigned_number': assigned_no,
                 'attendance_record_id': att_rec.id if att_rec else None,
+                'conflict_students': conflict_by_seat.get(key, []),
                 'student': _serialize_student_seat_card(st, online_map, material_map, att_rec=att_rec) if st else None,
             }
 
@@ -4008,6 +5395,8 @@ def _build_classroom_seating_snapshot(classroom, current_session=None, check_dat
                 'registered_at': _fmt_local_time(reg_dt),
                 'registered_ts': reg_dt.timestamp(),
                 'reg_source': reg_source,
+                'has_book': bool(mat_obj and mat_obj.has_book),
+                'has_notebook': bool(mat_obj and mat_obj.has_notebook),
             })
         else:
             absent_students.append({
@@ -4060,7 +5449,11 @@ def _build_classroom_seating_snapshot(classroom, current_session=None, check_dat
             b_entry['students'].append({
                 'id': s.id,
                 'class_number': s.class_number,
+                'student_id': s.student_id or s.username,
                 'first_name': s.first_name or s.username,
+                'last_name': s.last_name or '',
+                'name': s.get_full_name(),
+                'points': round(float(log.points), 2),
             })
             b_entry['student_count'] += 1
 
@@ -4068,6 +5461,7 @@ def _build_classroom_seating_snapshot(classroom, current_session=None, check_dat
     for bid in batch_order:
         b = batches_map[bid]
         b.pop('_seen_ids', None)
+        b['students'].sort(key=lambda x: (int(x.get('class_number') or 9999), x['id']))
         recent_score_batches.append(b)
 
     book_count = sum(1 for st in students if material_map.get(st.id) and material_map[st.id].has_book)
@@ -4080,7 +5474,14 @@ def _build_classroom_seating_snapshot(classroom, current_session=None, check_dat
         'lab_room_id': classroom.lab_room_id,
         'lab_room_name': classroom.lab_room.name if classroom.lab_room_id else '',
         'check_date': cdate.isoformat(),
-        'board_position': classroom.get_effective_board_position(),
+        'board_position': (override_lab_room.board_position if override_lab_room is not None else classroom.get_effective_board_position()),
+        'session_is_open': bool(active_sess and active_sess.is_open),
+        'session_elapsed_seconds': active_sess.elapsed_seconds if (active_sess and active_sess.is_open) else 0,
+        'self_seat_mode': is_self_seat,
+        'seat_conflicts': [
+            {'seat_label': lbl, 'students': items}
+            for lbl, items in sorted(conflict_by_label.items())
+        ],
         'seats': seats_data,
         'online_students': online_students,
         'absent_students': absent_students,
@@ -4131,54 +5532,155 @@ def teacher_attendance_view(request):
         if action == 'create_session':
             room = get_object_or_404(Classroom, pk=request.POST.get('classroom_id'))
             cur_yr_post = get_current_academic_year()
-            recent_sess = _find_recent_reopenable_session(room, check_date=check_date, cur_yr=cur_yr_post)
+            cur_sem_post = get_current_semester()
+            now_dt = timezone.now()
+            today_date = timezone.localdate(now_dt)
+            recent_sess = _find_recent_reopenable_session(room, check_date=today_date, now=now_dt, cur_yr=cur_yr_post, cur_sem=cur_sem_post)
+            allow_multi = bool(SystemSetting.get().allow_multi_room_attendance)
             if recent_sess is not None:
-                AttendanceSession.objects.filter(classroom=room, is_open=True).exclude(pk=recent_sess.pk).update(is_open=False)
+                if allow_multi:
+                    AttendanceSession.objects.filter(classroom=room, semester=cur_sem_post, is_open=True).exclude(pk=recent_sess.pk).update(is_open=False)
+                else:
+                    AttendanceSession.objects.filter(academic_year=cur_yr_post, semester=cur_sem_post, is_open=True).exclude(pk=recent_sess.pk).update(is_open=False)
                 recent_sess.is_open = True
-                recent_sess.opened_at = timezone.now()
-                recent_sess.auto_close_minutes = int(recent_sess.auto_close_minutes or 25)
+                recent_sess.opened_at = now_dt
+                recent_sess.auto_close_minutes = 0
                 recent_sess.save(update_fields=['is_open', 'opened_at', 'auto_close_minutes'])
+                _attach_unlinked_attendance_items_to_session(room, recent_sess, check_date=today_date)
                 d_str, t_str = _fmt_thai_be_date_time(
                     recent_sess.summarized_at or recent_sess.opened_at or recent_sess.created_at
                 )
                 messages.info(
                     request,
-                    f'ห้อง {room.name} มีประวัติการเช็คชื่อเมื่อ {d_str} {t_str} (ห่างกันไม่เกิน 40 นาที) '
-                    f'ระบบจึงเปิดประวัติเดิมขึ้นมาแก้ไข/ปรับปรุง'
+                    f'ห้อง {room.name} มีประวัติการเช็คชื่อเมื่อ {d_str} {t_str}น. '
+                    f'ระบบจึงนำประวัติเดิมในวันนั้นมาเปิดใช้งานต่อ'
                 )
-                return redirect(f'/teacher/attendance/?session_id={recent_sess.id}&check_date={check_date_str}')
+                return redirect(f'/teacher/attendance/?session_id={recent_sess.id}&classroom_id={room.id}&check_date={today_date.isoformat()}')
 
             code = (request.POST.get('check_in_code') or f'DS{random.randint(1000, 9999)}').strip().upper()
-            AttendanceSession.objects.filter(classroom=room, is_open=True).update(is_open=False)
+            if allow_multi:
+                AttendanceSession.objects.filter(classroom=room, semester=cur_sem_post, is_open=True).update(is_open=False)
+            else:
+                AttendanceSession.objects.filter(academic_year=cur_yr_post, semester=cur_sem_post, is_open=True).update(is_open=False)
+            use_ip = (request.POST.get('use_ip_restriction') or '1').strip() != '0'
+            allowed_ip_val = (request.POST.get('allowed_ip_prefix') or '').strip() if use_ip else ''
             sess = AttendanceSession.objects.create(
                 classroom=room,
                 title=(request.POST.get('title') or f'คาบเรียน {room.name}').strip(),
                 academic_year=cur_yr_post,
+                semester=cur_sem_post,
                 check_in_code=code,
-                allowed_ip_prefix=(request.POST.get('allowed_ip_prefix') or '').strip(),
-                attendance_points=float(request.POST.get('attendance_points') or 1.0),
+                allowed_ip_prefix=allowed_ip_val,
+                attendance_points=_safe_float(request.POST.get('attendance_points'), 1.0, min_val=0.0),
                 is_open=True,
-                opened_at=timezone.now(),
-                auto_close_minutes=25,
+                self_seat_mode=room.self_seat_mode,
+                opened_at=now_dt,
+                auto_close_minutes=0,
                 created_by=request.user,
             )
-            messages.success(request, f'เปิดเช็คชื่อห้อง {room.name} (ปิดอัตโนมัติใน 25 นาที) เรียบร้อยแล้ว')
-            return redirect(f'/teacher/attendance/?session_id={sess.id}')
+            _attach_unlinked_attendance_items_to_session(room, sess, check_date=today_date)
+            messages.success(request, f'เปิดเช็คชื่อห้อง {room.name} เรียบร้อยแล้ว')
+            return redirect(f'/teacher/attendance/?session_id={sess.id}&classroom_id={room.id}&check_date={today_date.isoformat()}')
+        elif action == 'toggle_self_seat_mode':
+            room = get_object_or_404(Classroom, pk=request.POST.get('classroom_id'))
+            room.self_seat_mode = not room.self_seat_mode
+            room.save(update_fields=['self_seat_mode'])
+            raw_sess_id = (request.POST.get('session_id') or '').strip()
+            if raw_sess_id.isdigit():
+                AttendanceSession.objects.filter(pk=int(raw_sess_id), classroom=room).update(self_seat_mode=room.self_seat_mode)
+            else:
+                AttendanceSession.objects.filter(classroom=room, is_open=True).update(self_seat_mode=room.self_seat_mode)
+            redir_parts = [f'classroom_id={room.id}']
+            if raw_sess_id.isdigit():
+                redir_parts.append(f'session_id={raw_sess_id}')
+            if check_date_str:
+                redir_parts.append(f'check_date={check_date_str}')
+            return redirect('/teacher/attendance/?' + '&'.join(redir_parts))
         elif action == 'toggle_session':
-            sess = get_object_or_404(AttendanceSession, pk=request.POST.get('session_id'))
+            sess = get_object_or_404(AttendanceSession.objects.select_related('classroom'), pk=request.POST.get('session_id'))
             sess.is_open = not sess.is_open
             if sess.is_open:
-                AttendanceSession.objects.filter(classroom=sess.classroom, is_open=True).exclude(pk=sess.pk).update(is_open=False)
+                if SystemSetting.get().allow_multi_room_attendance:
+                    AttendanceSession.objects.filter(classroom=sess.classroom, semester=sess.semester, is_open=True).exclude(pk=sess.pk).update(is_open=False)
+                else:
+                    AttendanceSession.objects.filter(academic_year=sess.academic_year, semester=sess.semester, is_open=True).exclude(pk=sess.pk).update(is_open=False)
                 sess.opened_at = timezone.now()
-                sess.auto_close_minutes = int(sess.auto_close_minutes or 25)
+                sess.auto_close_minutes = 0
                 sess.save(update_fields=['is_open', 'opened_at', 'auto_close_minutes'])
-                messages.success(request, f'เปิดเช็คชื่อห้อง {sess.classroom.name} (ปิดอัตโนมัติใน 25 นาที) แล้ว')
+                messages.success(request, f'เปิดเช็คชื่อห้อง {sess.classroom.name} เรียบร้อยแล้ว')
             else:
                 sess.save(update_fields=['is_open'])
                 messages.info(request, f'ปิดเช็คชื่อห้อง {sess.classroom.name} เรียบร้อยแล้ว')
-            return redirect(f'/teacher/attendance/?session_id={sess.id}')
+            side_q = f'&side_tab={request.POST.get("side_tab")}' if request.POST.get('side_tab') else ''
+            if sess.is_open:
+                return redirect(f'/teacher/attendance/?session_id={sess.id}&classroom_id={sess.classroom_id}&check_date={check_date_str}{side_q}')
+            return redirect(f'/teacher/attendance/?classroom_id={sess.classroom_id}&check_date={check_date_str}{side_q}')
+        elif action == 'rename_session':
+            sess = get_object_or_404(AttendanceSession.objects.select_related('classroom'), pk=request.POST.get('session_id'))
+            new_title = (request.POST.get('title') or '').strip()[:150]
+            if new_title:
+                sess.title = new_title
+                sess.save(update_fields=['title'])
+                messages.success(request, f'แก้ไขหัวข้อคาบเรียนเป็น "{new_title}" เรียบร้อยแล้ว')
+            redir_parts = [f'classroom_id={sess.classroom_id}']
+            if check_date_str:
+                redir_parts.append(f'check_date={check_date_str}')
+            redir_parts.append('side_tab=history')
+            return redirect('/teacher/attendance/?' + '&'.join(redir_parts))
+        elif action == 'summarize_all_sessions':
+            cur_yr_post = get_current_academic_year()
+            cur_sem_post = get_current_semester()
+            unsummarized_qs = AttendanceSession.objects.filter(
+                academic_year=cur_yr_post, semester=cur_sem_post, is_summarized=False
+            ).select_related('classroom')
+            open_qs = AttendanceSession.objects.filter(
+                academic_year=cur_yr_post, semester=cur_sem_post, is_open=True
+            ).select_related('classroom')
+            target_sessions = {s.id: s for s in unsummarized_qs}
+            for s in open_qs:
+                target_sessions[s.id] = s
+            saved_cnt = 0
+            for s in target_sessions.values():
+                loc_dt = timezone.localtime(s.opened_at or s.created_at) if timezone.is_aware(s.opened_at or s.created_at) else (s.opened_at or s.created_at)
+                _sync_and_summarize_attendance_session(
+                    s.classroom, s, check_date=loc_dt.date(), user=request.user, finalize=True
+                )
+                saved_cnt += 1
+            messages.success(request, f'บันทึกประวัติทั้งหมด {saved_cnt} คาบเรียนเรียบร้อยแล้ว')
+            redir_parts = []
+            if cid:
+                redir_parts.append(f'classroom_id={cid}')
+            if check_date_str:
+                redir_parts.append(f'check_date={check_date_str}')
+            redir_parts.append('side_tab=history')
+            return redirect('/teacher/attendance/?' + '&'.join(redir_parts))
+        elif action == 'delete_session':
+            sess = get_object_or_404(AttendanceSession.objects.select_related('classroom'), pk=request.POST.get('session_id'))
+            room_name = sess.classroom.name
+            target_cid = cid or str(sess.classroom_id)
+            ref_dt = sess.summarized_at or sess.opened_at or sess.created_at
+            d_str, t_str = _fmt_thai_be_date_time(ref_dt)
+            try:
+                deleted_logs_cnt, _ = delete_attendance_session_and_recalculate(sess)
+                score_note = f' และลบคะแนนที่เกี่ยวข้อง {deleted_logs_cnt} รายการ' if deleted_logs_cnt else ''
+                messages.success(
+                    request,
+                    f'ลบประวัติการเช็คชื่อ {d_str} {t_str}น. {room_name}{score_note} เรียบร้อยแล้ว'
+                )
+            except ValueError as ex:
+                messages.error(request, str(ex))
+            redir_parts = []
+            if target_cid:
+                redir_parts.append(f'classroom_id={target_cid}')
+            if check_date_str:
+                redir_parts.append(f'check_date={check_date_str}')
+            side_tab_val = (request.POST.get('side_tab') or 'history').strip()
+            if side_tab_val:
+                redir_parts.append(f'side_tab={side_tab_val}')
+            return redirect('/teacher/attendance/' + (('?' + '&'.join(redir_parts)) if redir_parts else ''))
         elif action == 'summarize_session':
             cur_yr_post = get_current_academic_year()
+            cur_sem_post = get_current_semester()
             raw_sess_id = (request.POST.get('session_id') or '').strip()
             sess = (
                 AttendanceSession.objects.select_related('classroom').filter(pk=int(raw_sess_id)).first()
@@ -4187,7 +5689,7 @@ def teacher_attendance_view(request):
             room = sess.classroom if sess else get_object_or_404(Classroom, pk=request.POST.get('classroom_id'))
             if sess is None:
                 sess = (
-                    AttendanceSession.objects.filter(academic_year=cur_yr_post, classroom=room, is_open=True)
+                    AttendanceSession.objects.filter(academic_year=cur_yr_post, semester=cur_sem_post, classroom=room, is_open=True)
                     .order_by('-opened_at', '-created_at', '-id')
                     .first()
                 )
@@ -4204,16 +5706,17 @@ def teacher_attendance_view(request):
                         )
                         messages.info(
                             request,
-                            f'ห้อง {room.name} เช็คชื่อไปแล้วเมื่อ {d_str} {t_str} (ยังไม่เกิน 40 นาที) '
+                            f'ห้อง {room.name} เช็คชื่อไปแล้วเมื่อ {d_str} {t_str}น. '
                             f'ระบบจึงเปิดประวัติเดิมขึ้นมาแก้ไข/ปรับปรุง'
                         )
-                        return redirect(f'/teacher/attendance/?session_id={recent_sess.id}&check_date={check_date_str}')
+                        return redirect(f'/teacher/attendance/?session_id={recent_sess.id}&classroom_id={room.id}&check_date={check_date_str}')
                     sess = recent_sess
                 else:
                     sess = AttendanceSession.objects.create(
                         classroom=room,
                         title=f'คาบเรียน {room.name}',
                         academic_year=cur_yr_post,
+                        semester=cur_sem_post,
                         check_in_code=f'DS{random.randint(1000, 9999)}',
                         attendance_points=1.0,
                         is_open=False,
@@ -4221,10 +5724,70 @@ def teacher_attendance_view(request):
                     )
 
             _sync_and_summarize_attendance_session(room, sess, check_date=check_date, user=request.user, finalize=True)
+            raw_pending_groups = (request.POST.get('pending_score_groups_json') or '').strip()
+            if raw_pending_groups:
+                try:
+                    pending_groups = json.loads(raw_pending_groups)
+                except Exception:
+                    pending_groups = []
+                if isinstance(pending_groups, list):
+                    for grp_item in pending_groups:
+                        if not isinstance(grp_item, dict):
+                            continue
+                        raw_ids = grp_item.get('student_ids') or []
+                        parsed_ids = [int(x) for x in raw_ids if str(x).isdigit()]
+                        if not parsed_ids:
+                            continue
+                        targets = list(
+                            User.objects.filter(role=User.ROLE_STUDENT, room_code=room.code, pk__in=parsed_ids)
+                            .order_by('class_number', 'student_id')
+                        )
+                        if not targets:
+                            continue
+                        rule_id = str(grp_item.get('rule_id') or '').strip()
+                        rule = ScoreRule.objects.filter(pk=int(rule_id), is_active=True).first() if rule_id.isdigit() else None
+                        custom_reason = str(grp_item.get('reason') or grp_item.get('title') or '').strip()
+                        if rule is not None:
+                            pts = rule.signed_points
+                            label = custom_reason or rule.name
+                        else:
+                            try:
+                                pts = float(grp_item.get('points', -1.0))
+                            except (TypeError, ValueError):
+                                pts = -1.0
+                            if pts == 0:
+                                continue
+                            label = custom_reason or f'พิจารณาคะแนน ({len(targets)} คน)'
+                        batch_id = f'ATT{room.code}_{check_date.strftime("%Y%m%d")}_{uuid.uuid4().hex[:6].upper()}'
+                        apply_to_group = bool(grp_item.get('apply_to_group'))
+                        group_act_id = str(grp_item.get('group_activity_id') or '').strip() or None
+                        entries, _, _, _ = _build_attendance_batch_entries(
+                            room, targets, pts, label, apply_to_group, group_act_id, check_date, batch_id,
+                        )
+                        if pts < 0:
+                            AttendanceRecord.objects.filter(session=sess, student__in=targets).update(
+                                status=AttendanceRecord.STATUS_LATE
+                            )
+                        for ent in entries:
+                            ScoreLog.objects.create(
+                                student=ent['student'],
+                                rule=rule,
+                                attendance_session=sess,
+                                academic_year=cur_yr_post,
+                                points=pts,
+                                reason=ent['reason'],
+                                source_module='attendance',
+                                awarded_by=request.user,
+                            )
+            save_user_ui_preferences(request.user, {
+                'att_include_material_fail': False,
+                'att_include_last_x': False,
+                'att_include_absent': False,
+            })
             d_str, t_str = _fmt_thai_be_date_time(sess.summarized_at or sess.created_at)
             messages.success(
                 request,
-                f'สรุปการเช็คชื่อ {room.name} ({d_str} {t_str}) '
+                f'บันทึกคาบสอน {room.name} ({d_str} {t_str}) '
                 f'[{sess.registered_count_snapshot}] [{sess.absent_count_snapshot}] [{sess.total_students_snapshot}] '
                 f'และรีเซ็ตหน้าจอกลับเป็นค่าเริ่มต้นเรียบร้อยแล้ว'
             )
@@ -4279,8 +5842,8 @@ def teacher_attendance_view(request):
             if existing:
                 messages.error(request, f'มีแผนผังชื่อ "{lab_name}" อยู่ในระบบแล้ว')
                 return redirect(f'/teacher/attendance/?classroom_id={cid}&tab=lab&lab_room_id={existing.id}')
-            rows = max(1, min(15, int(request.POST.get('seat_rows') or 6)))
-            cols = max(1, min(15, int(request.POST.get('seat_cols') or 7)))
+            rows = _safe_int(request.POST.get('seat_rows'), 6, min_val=1, max_val=15)
+            cols = _safe_int(request.POST.get('seat_cols'), 7, min_val=1, max_val=15)
             bpos = request.POST.get('board_position') or LabRoomLayout.BOARD_BOTTOM
             if bpos not in (LabRoomLayout.BOARD_BOTTOM, LabRoomLayout.BOARD_TOP):
                 bpos = LabRoomLayout.BOARD_BOTTOM
@@ -4311,8 +5874,8 @@ def teacher_attendance_view(request):
                     messages.error(request, f'มีแผนผังชื่อ "{new_name}" อยู่ในระบบแล้ว')
                     return redirect(f'/teacher/attendance/?classroom_id={cid}&tab=lab&lab_room_id={lab.id}')
                 lab.name = new_name[:100]
-            new_rows = max(1, min(15, int(request.POST.get('seat_rows') or lab.seat_rows or 6)))
-            new_cols = max(1, min(15, int(request.POST.get('seat_cols') or lab.seat_cols or 7)))
+            new_rows = _safe_int(request.POST.get('seat_rows'), lab.seat_rows or 6, min_val=1, max_val=15)
+            new_cols = _safe_int(request.POST.get('seat_cols'), lab.seat_cols or 7, min_val=1, max_val=15)
             bpos = request.POST.get('board_position') or lab.board_position or LabRoomLayout.BOARD_BOTTOM
             if bpos not in (LabRoomLayout.BOARD_BOTTOM, LabRoomLayout.BOARD_TOP):
                 bpos = LabRoomLayout.BOARD_BOTTOM
@@ -4412,8 +5975,8 @@ def teacher_attendance_view(request):
             return redirect(f'/teacher/attendance/{redir_qs}')
         elif action == 'update_classroom_layout':
             room = get_object_or_404(Classroom, pk=request.POST.get('classroom_id'))
-            new_rows = max(1, min(15, int(request.POST.get('seat_rows') or room.get_effective_rows() or 6)))
-            new_cols = max(1, min(15, int(request.POST.get('seat_cols') or room.get_effective_cols() or 7)))
+            new_rows = _safe_int(request.POST.get('seat_rows'), room.get_effective_rows() or 6, min_val=1, max_val=15)
+            new_cols = _safe_int(request.POST.get('seat_cols'), room.get_effective_cols() or 7, min_val=1, max_val=15)
             new_bpos = request.POST.get('board_position', Classroom.BOARD_BOTTOM)
             row_order = request.POST.get('row_order') or (
                 'bottom_to_top' if new_bpos == Classroom.BOARD_BOTTOM else 'top_to_bottom'
@@ -4578,20 +6141,6 @@ def teacher_attendance_view(request):
             else:
                 messages.warning(request, 'กรุณาเลือกห้องปลายทางอย่างน้อย 1 ห้อง')
             return redirect(f'/teacher/attendance/{redir_qs}')
-        elif action == 'clear_seat_numbers':
-            room = get_object_or_404(Classroom, pk=request.POST.get('classroom_id'))
-            layout_dict = room.get_layout_dict()
-            if room.lab_room_id:
-                overrides = layout_dict.get('seat_overrides_by_lab')
-                if not isinstance(overrides, dict):
-                    overrides = {}
-                overrides[str(room.lab_room_id)] = {}
-                layout_dict['seat_overrides_by_lab'] = overrides
-            layout_dict['seat_numbers'] = {}
-            room.layout_config = json.dumps(layout_dict)
-            room.save(update_fields=['layout_config'])
-            messages.info(request, f'ล้างการระบุเลขที่ผู้นั่งทั้งหมดของห้อง {room.name} แล้ว (ทุกเครื่องเป็นแบบไม่ระบุเลขที่)')
-            return redirect(f'/teacher/attendance/{redir_qs}')
         elif action == 'quick_toggle_board':
             room = get_object_or_404(Classroom, pk=request.POST.get('classroom_id'))
             if room.lab_room_id:
@@ -4672,8 +6221,8 @@ def teacher_attendance_view(request):
         elif action == 'move_student_seat':
             sess = get_object_or_404(AttendanceSession, pk=request.POST.get('session_id'))
             rec = get_object_or_404(AttendanceRecord, pk=request.POST.get('record_id'), session=sess)
-            new_r = max(1, min(sess.classroom.get_effective_rows(), int(request.POST.get('new_row') or rec.seat_row)))
-            new_c = max(1, min(sess.classroom.get_effective_cols(), int(request.POST.get('new_col') or rec.seat_col)))
+            new_r = _safe_int(request.POST.get('new_row'), rec.seat_row, min_val=1, max_val=sess.classroom.get_effective_rows())
+            new_c = _safe_int(request.POST.get('new_col'), rec.seat_col, min_val=1, max_val=sess.classroom.get_effective_cols())
             if f'{new_r}_{new_c}' in sess.classroom.get_disabled_seats_set():
                 messages.error(request, f'ตำแหน่งแถว {new_r} คอลัมน์ {new_c} ถูกตั้งเป็นทางเดิน/ปิดที่นั่งไว้')
                 return redirect(f'/teacher/attendance/?session_id={sess.id}')
@@ -4693,11 +6242,15 @@ def teacher_attendance_view(request):
             return redirect(f'/teacher/attendance/?session_id={sess.id}')
 
     cur_yr = get_current_academic_year()
+    cur_sem = get_current_semester()
     sessions = (
-        AttendanceSession.objects.filter(academic_year=cur_yr)
+        AttendanceSession.objects.filter(academic_year=cur_yr, semester=cur_sem)
         .select_related('classroom')
-        .annotate(present_count=Count('records', filter=~Q(records__status=AttendanceRecord.STATUS_ABSENT)))
-        .order_by('-summarized_at', '-created_at', '-id')
+        .annotate(
+            present_count=Count('records', filter=~Q(records__status=AttendanceRecord.STATUS_ABSENT)),
+            sort_dt=Coalesce('summarized_at', 'opened_at', 'created_at'),
+        )
+        .order_by('-sort_dt', '-id')
     )
     open_sessions = sessions.filter(is_open=True)
     sel_id = request.GET.get('session_id')
@@ -4720,9 +6273,23 @@ def teacher_attendance_view(request):
         if c_no and int(c_no) > 0:
             all_student_nos_by_room.setdefault(r_code, set()).add(int(c_no))
 
+    sessions_ordered = sorted(
+        list(sessions),
+        key=lambda item: (
+            max([dt for dt in (item.summarized_at, item.opened_at, item.created_at) if dt]),
+            item.id,
+        ),
+        reverse=True,
+    )
+    scored_session_ids = set(
+        ScoreLog.objects.filter(
+            attendance_session_id__in=[s.id for s in sessions_ordered]
+        ).values_list('attendance_session_id', flat=True)
+    ) if sessions_ordered else set()
     history_rows = []
-    for s in sessions:
-        ref_dt = s.summarized_at or s.opened_at or s.created_at
+    for s in sessions_ordered:
+        ts_list = [dt for dt in (s.summarized_at, s.opened_at, s.created_at) if dt]
+        ref_dt = max(ts_list) if ts_list else None
         d_be, t_hms = _fmt_thai_be_date_time(ref_dt)
         loc_ref = timezone.localtime(ref_dt) if (ref_dt and timezone.is_aware(ref_dt)) else (ref_dt or timezone.now())
         total_cnt = (
@@ -4746,6 +6313,7 @@ def teacher_attendance_view(request):
             'total_count': total_cnt,
             'is_open': s.is_open,
             'is_summarized': s.is_summarized,
+            'has_saved_scores': bool((s.id in scored_session_ids) or s.is_summarized),
         })
 
     classrooms_list = list(classrooms)
@@ -4793,12 +6361,25 @@ def teacher_attendance_view(request):
     student_numbers_list = []
     auto_direction = 'col_front_to_back'
     has_custom_seat_override = False
+    temp_lab_id = (request.GET.get('temp_lab_room_id') or '').strip()
+    temp_lab_room = LabRoomLayout.objects.filter(pk=int(temp_lab_id)).first() if temp_lab_id.isdigit() else None
+    active_display_lab_room = temp_lab_room or (edit_classroom.lab_room if edit_classroom and edit_classroom.lab_room_id else None)
     if edit_classroom:
-        rows_range = edit_classroom.get_rows_sequence()
-        cols_range = list(range(1, edit_classroom.get_effective_cols() + 1))
-        disabled_seats = edit_classroom.get_disabled_seats_set()
+        if temp_lab_room is not None:
+            rows_range = temp_lab_room.get_rows_sequence()
+            cols_range = list(range(1, int(temp_lab_room.seat_cols or 7) + 1))
+            disabled_seats = temp_lab_room.get_disabled_seats_set()
+            custom_labels = temp_lab_room.get_machine_labels_dict()
+            board_position = temp_lab_room.board_position or 'bottom'
+            row_order = temp_lab_room.get_row_order()
+        else:
+            rows_range = edit_classroom.get_rows_sequence()
+            cols_range = list(range(1, edit_classroom.get_effective_cols() + 1))
+            disabled_seats = edit_classroom.get_disabled_seats_set()
+            custom_labels = edit_classroom.get_custom_labels_dict()
+            board_position = edit_classroom.get_effective_board_position()
+            row_order = edit_classroom.get_row_order()
         disabled_seats_csv = ', '.join(sorted(list(disabled_seats)))
-        custom_labels = edit_classroom.get_custom_labels_dict()
         room_students = list(
             get_active_students_qs(cur_yr, room_code=edit_classroom.code)
             .order_by('class_number', 'student_id')
@@ -4810,9 +6391,9 @@ def teacher_attendance_view(request):
         student_numbers_list = [int(st.class_number) for st in room_students if st.class_number]
         seat_numbers = edit_classroom.get_seat_numbers_dict(valid_class_numbers=set(student_numbers_list))
         has_custom_seat_override = edit_classroom.has_custom_seat_override()
-        board_position = edit_classroom.get_effective_board_position()
-        row_order = edit_classroom.get_row_order()
-        seating_snapshot = _build_classroom_seating_snapshot(edit_classroom, current_session, check_date)
+        seating_snapshot = _build_classroom_seating_snapshot(
+            edit_classroom, current_session, check_date, override_lab_room=temp_lab_room
+        )
         ld_dir = edit_classroom.get_layout_dict().get('auto_direction', 'col_front_to_back')
         auto_direction = ld_dir if ld_dir in VALID_AUTO_SEAT_DIRECTIONS else 'col_front_to_back'
     if current_session and edit_classroom and current_session.classroom_id == edit_classroom.id:
@@ -4843,11 +6424,66 @@ def teacher_attendance_view(request):
         lab_machine_start = int(lab_ld.get('machine_start') or 1)
         lab_linked_classrooms = list(edit_lab_room.classrooms.order_by('code').values_list('name', flat=True))
 
+    raw_tab = (request.GET.get('tab') or 'live').strip()
+    raw_side_tab = (request.GET.get('side_tab') or '').strip()
+    teacher_prefs = get_user_ui_preferences(request.user)
+    valid_side_tabs = ('consider', 'students', 'history')
+    legacy_side_map = {'reg': 'students', 'online': 'students', 'absent': 'students'}
+    if raw_tab in ('history', 'online', 'absent', 'consider', 'students'):
+        active_tab = 'live'
+        active_side_tab = legacy_side_map.get(raw_tab, raw_tab)
+    else:
+        active_tab = raw_tab if raw_tab in ('live', 'design', 'lab') else 'live'
+        if not raw_side_tab:
+            raw_side_tab = str(teacher_prefs.get('att_side_tab') or '')
+        raw_side_tab = legacy_side_map.get(raw_side_tab, raw_side_tab)
+        active_side_tab = raw_side_tab if raw_side_tab in valid_side_tabs else 'consider'
+    room_group_activities = get_group_source_activities_for_room(edit_classroom.code) if edit_classroom else []
+    room_groups_by_activity = {}
+    if edit_classroom and room_group_activities:
+        for ga in room_group_activities:
+            room_groups_by_activity[str(ga.id)] = [
+                {
+                    'id': g['id'],
+                    'group_no': g['group_no'],
+                    'name': g['name'],
+                    'member_ids': [m['user_id'] for m in g['members']],
+                }
+                for g in serialize_activity_groups_for_room(ga, edit_classroom.code)
+                if g['members']
+            ]
+    teacher_att_prefs = {k: teacher_prefs.get(k) for k in TEACHER_UI_PREF_TYPES if k.startswith('att_') and k in teacher_prefs}
+    att_consider_rules = ensure_attendance_consider_rules()
+    is_session_open_for_room = bool(
+        current_session and edit_classroom and current_session.classroom_id == edit_classroom.id and current_session.is_open
+    )
+    if not is_session_open_for_room:
+        active_side_tab = 'history'
+
+    raw_ip = _get_lan_aware_client_ip(request)
+    ip_parts = raw_ip.split('.')
+    client_ip_prefix = ('.'.join(ip_parts[:3]) + '.') if len(ip_parts) == 4 else raw_ip
+
+    thai_weekdays = ['จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์', 'อาทิตย์']
+    thai_months = [
+        '', 'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
+        'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม',
+    ]
+    check_date_thai_full = (
+        f'วัน{thai_weekdays[check_date.weekday()]} {check_date.day} '
+        f'{thai_months[check_date.month]} {check_date.year + 543}'
+    )
+
+    all_history_summarized = bool(history_rows) and all(h['is_summarized'] for h in history_rows)
+    today_iso = timezone.localdate().isoformat()
+
     return render(request, 'teacher/attendance.html', {
         'classrooms': classrooms_list,
         'edit_classroom': edit_classroom,
         'lab_rooms': lab_rooms,
         'edit_lab_room': edit_lab_room,
+        'active_display_lab_room': active_display_lab_room,
+        'is_temp_lab_room': bool(temp_lab_room),
         'lab_rows_range': lab_rows_range,
         'lab_cols_range': lab_cols_range,
         'lab_disabled_seats': lab_disabled_seats,
@@ -4861,9 +6497,16 @@ def teacher_attendance_view(request):
         'has_custom_seat_override': has_custom_seat_override,
         'sessions': sessions,
         'history_rows': history_rows,
+        'all_history_summarized': all_history_summarized,
+        'today_iso': today_iso,
         'current_session': current_session,
         'current_session_remaining_seconds': (
             current_session.remaining_seconds
+            if current_session and current_session.is_open and (not edit_classroom or current_session.classroom_id == edit_classroom.id)
+            else 0
+        ),
+        'current_session_elapsed_seconds': (
+            current_session.elapsed_seconds
             if current_session and current_session.is_open and (not edit_classroom or current_session.classroom_id == edit_classroom.id)
             else 0
         ),
@@ -4875,9 +6518,26 @@ def teacher_attendance_view(request):
         'student_numbers_json': json.dumps(student_numbers_list),
         'auto_direction': auto_direction,
         'check_date_str': check_date_str,
+        'check_date_thai_full': check_date_thai_full,
+        'client_ip': raw_ip,
+        'client_ip_prefix': client_ip_prefix,
+        'is_session_open_for_room': is_session_open_for_room,
         'score_rules': ScoreRule.objects.filter(is_active=True),
-        'room_group_activities': get_group_source_activities_for_room(edit_classroom.code) if edit_classroom else [],
-        'active_tab': request.GET.get('tab', 'live'),
+        'att_consider_rules_json': json.dumps({
+            k: {
+                'id': str(v.id),
+                'code': v.code,
+                'name': v.name,
+                'points': v.signed_points,
+                'is_active': v.is_active,
+            }
+            for k, v in att_consider_rules.items()
+        }, ensure_ascii=False),
+        'room_group_activities': room_group_activities,
+        'room_groups_by_activity_json': json.dumps(room_groups_by_activity, ensure_ascii=False),
+        'active_tab': active_tab,
+        'active_side_tab': active_side_tab,
+        'teacher_att_prefs_json': json.dumps(teacher_att_prefs, ensure_ascii=False),
         'rows_range': rows_range,
         'cols_range': cols_range,
         'disabled_seats': disabled_seats,
@@ -4894,17 +6554,23 @@ def api_classroom_seating_live(request, classroom_id):
     classroom = get_object_or_404(Classroom, pk=classroom_id)
     auto_close_expired_attendance_sessions(classroom)
     cur_yr = get_current_academic_year()
+    cur_sem = get_current_semester()
     sess_id = request.GET.get('session_id')
     current_session = (
         AttendanceSession.objects.filter(pk=sess_id, classroom=classroom).first()
         if sess_id
-        else AttendanceSession.objects.filter(academic_year=cur_yr, classroom=classroom, is_open=True).first()
+        else AttendanceSession.objects.filter(academic_year=cur_yr, semester=cur_sem, classroom=classroom, is_open=True).first()
     )
     check_date = _parse_check_date(request.GET.get('check_date'))
-    snapshot = _build_classroom_seating_snapshot(classroom, current_session, check_date)
+    temp_lab_id = (request.GET.get('temp_lab_room_id') or '').strip()
+    temp_lab_room = LabRoomLayout.objects.filter(pk=int(temp_lab_id)).first() if temp_lab_id.isdigit() else None
+    snapshot = _build_classroom_seating_snapshot(
+        classroom, current_session, check_date, override_lab_room=temp_lab_room
+    )
     snapshot['ok'] = True
     snapshot['session_is_open'] = bool(current_session and current_session.is_open and not current_session.is_expired)
     snapshot['session_remaining_seconds'] = current_session.remaining_seconds if snapshot['session_is_open'] else 0
+    snapshot['session_elapsed_seconds'] = current_session.elapsed_seconds if snapshot['session_is_open'] else 0
     return JsonResponse(snapshot)
 
 
@@ -4915,6 +6581,7 @@ def api_classroom_seat_check(request, classroom_id):
     classroom = get_object_or_404(Classroom, pk=classroom_id)
     check_date = _parse_check_date(request.POST.get('check_date'))
     cur_yr = get_current_academic_year()
+    cur_sem = get_current_semester()
     sess_id = (request.POST.get('session_id') or '').strip()
     reopened_history = False
     current_session = (
@@ -4923,7 +6590,7 @@ def api_classroom_seat_check(request, classroom_id):
     )
     if current_session is None:
         current_session = AttendanceSession.objects.filter(
-            academic_year=cur_yr, classroom=classroom, is_open=True
+            academic_year=cur_yr, semester=cur_sem, classroom=classroom, is_open=True
         ).first()
     if current_session is None:
         recent_sess = _find_recent_reopenable_session(classroom, check_date=check_date, cur_yr=cur_yr)
@@ -4931,8 +6598,51 @@ def api_classroom_seat_check(request, classroom_id):
             current_session = recent_sess
             reopened_history = True
 
-    seat_row = int(request.POST.get('seat_row') or 0)
-    seat_col = int(request.POST.get('seat_col') or 0)
+    check_type = (request.POST.get('check_type') or 'toggle_book').strip()
+    if check_type == 'toggle_all_registered':
+        pre_snap = _build_classroom_seating_snapshot(classroom, current_session, check_date)
+        reg_list = pre_snap.get('registered_students') or []
+        if not reg_list:
+            return JsonResponse({'ok': False, 'error': 'ยังไม่มีนักเรียนที่ลงทะเบียนในรอบนี้'}, status=400)
+        all_done = all(s.get('has_book') and s.get('has_notebook') for s in reg_list)
+        target_state = not all_done
+        reg_map = {s['id']: s for s in reg_list}
+        users = User.objects.filter(pk__in=list(reg_map.keys()), role=User.ROLE_STUDENT, is_active=True)
+        try:
+            for st in users:
+                info = reg_map.get(st.id, {})
+                toggle_student_material_check(
+                    classroom=classroom,
+                    student=st,
+                    check_type='set',
+                    teacher_user=request.user,
+                    check_date=check_date,
+                    seat_row=info.get('seat_row') or 0,
+                    seat_col=info.get('seat_col') or 0,
+                    session=current_session,
+                    has_book=target_state,
+                    has_notebook=target_state,
+                )
+        except ValueError as ex:
+            return JsonResponse({'ok': False, 'error': str(ex)}, status=400)
+        snapshot = _build_classroom_seating_snapshot(classroom, current_session, check_date)
+        msg = (
+            f'ตรวจสอบหนังสือ/สมุดให้ผู้ลงทะเบียนทั้งหมด {len(reg_list)} คนเรียบร้อยแล้ว'
+            if target_state
+            else f'ยกเลิกการตรวจสอบผู้ลงทะเบียนทั้งหมด {len(reg_list)} คนแล้ว'
+        )
+        return JsonResponse({
+            **snapshot,
+            'ok': True,
+            'all_checked': target_state,
+            'checked_count': len(reg_list),
+            'active_session_id': current_session.id if current_session else None,
+            'reopened_history': reopened_history,
+            'message': msg,
+        })
+
+    seat_row = _safe_int(request.POST.get('seat_row'), 0, min_val=0)
+    seat_col = _safe_int(request.POST.get('seat_col'), 0, min_val=0)
     student_pk = request.POST.get('student_id')
 
     student = None
@@ -4978,6 +6688,7 @@ def api_classroom_seat_check(request, classroom_id):
                     classroom=classroom,
                     title=f'คาบเรียน {classroom.name}',
                     academic_year=cur_yr,
+                    semester=cur_sem,
                     check_in_code=f'DS{random.randint(1000, 9999)}',
                     attendance_points=1.0,
                     is_open=False,
@@ -5017,7 +6728,7 @@ def api_classroom_seat_check(request, classroom_id):
                 has_notebook=has_notebook_arg,
                 note=note,
             )
-            if current_session is not None and current_session.is_summarized:
+            if current_session is not None and (current_session.is_summarized or not current_session.is_open):
                 if chk.has_book or chk.has_notebook:
                     assigned_rc = classroom.get_seat_for_class_number(student.class_number)
                     sr = seat_row or (assigned_rc[0] if assigned_rc else 1)
@@ -5039,9 +6750,10 @@ def api_classroom_seat_check(request, classroom_id):
                 ScoreLog.objects.create(
                     student=student,
                     rule=rule,
+                    attendance_session=current_session,
                     academic_year=cur_yr,
                     points=rule.signed_points,
-                    reason=f'{rule.name} (ให้จากแผนผังที่นั่ง {classroom.name})',
+                    reason=f'{rule.name} (ให้จากแผนผังที่นั่ง {classroom.name} วันที่ {check_date.strftime("%d/%m/%Y")})',
                     source_module='manual',
                     awarded_by=request.user,
                 )
@@ -5054,7 +6766,7 @@ def api_classroom_seat_check(request, classroom_id):
     has_book_val = bool(chk.has_book) if chk else False
     has_nb_val = bool(chk.has_notebook) if chk else False
     note_val = (chk.note if chk else '')
-    reopen_prefix = 'เปิดประวัติเดิมขึ้นมาแก้ไข (ยังไม่เกิน 40 นาที): ' if reopened_history else ''
+    reopen_prefix = 'เปิดประวัติเดิมขึ้นมาแก้ไข: ' if reopened_history else ''
     final_msg = status_msg or (
         f'{reopen_prefix}อัปเดตสถานะของ {student.get_full_name()} '
         f'(หนังสือ: {"✓" if has_book_val else "✕"} · สมุด: {"✓" if has_nb_val else "✕"}){extra_msg} '
@@ -5081,21 +6793,159 @@ def api_classroom_seat_check(request, classroom_id):
     })
 
 
+def _build_attendance_batch_entries(classroom, targets, pts, label, apply_to_group, group_act_id,
+                                    check_date, batch_id, causes=None):
+    """คำนวณรายชื่อที่จะได้รับ/ถูกหักคะแนน (รวมสมาชิกกลุ่มเมื่อเลือก "พิจารณาเป็นกลุ่ม") ใช้ร่วมกันทั้ง preview และบันทึกจริง"""
+    causes = causes or {}
+    date_txt = check_date.strftime('%d/%m/%Y')
+    reason_text = f'{label[:160]} ({classroom.name} {date_txt}) [BATCH:{batch_id}]'
+    grp_act, st_to_grp, grp_to_members = (None, {}, {})
+    if apply_to_group:
+        grp_act, st_to_grp, grp_to_members = get_room_group_activity_and_members_map(
+            classroom.code, group_activity_id=group_act_id
+        )
+
+    entries = []
+    seen_ids = set()
+    for st in targets:
+        seen_ids.add(st.id)
+        entries.append({
+            'student': st,
+            'reason': reason_text,
+            'kind': 'direct',
+            'cause': causes.get(st.id, ''),
+            'group': st_to_grp.get(st.id) if grp_act else None,
+        })
+
+    group_count = 0
+    if grp_act:
+        tag = '[GROUP_LATE_PENALTY]' if pts < 0 else '[GROUP_CONSIDER]'
+        for st in targets:
+            grp = st_to_grp.get(st.id)
+            if not grp:
+                continue
+            for mate in grp_to_members.get(grp.id, []):
+                if mate.id in seen_ids:
+                    continue
+                seen_ids.add(mate.id)
+                mate_reason = (
+                    f'{label[:105]} (ร่วมกลุ่ม {grp.name} · {grp_act.title[:35]}) '
+                    f'({classroom.name} {date_txt}) {tag} [BATCH:{batch_id}]'
+                )
+                entries.append({
+                    'student': mate,
+                    'reason': mate_reason,
+                    'kind': 'group',
+                    'cause': '',
+                    'group': grp,
+                })
+                group_count += 1
+
+    groups_map = {}
+    for ent in entries:
+        grp = ent['group']
+        key = grp.id if grp else 0
+        if key not in groups_map:
+            groups_map[key] = {
+                'group_id': key,
+                'group_no': grp.group_no if grp else 9999,
+                'group_name': grp.name if grp else 'ไม่มีกลุ่ม (พิจารณารายบุคคล)',
+                'members': [],
+            }
+        st = ent['student']
+        cur_total = round(float(st.total_score or 0.0), 2)
+        groups_map[key]['members'].append({
+            'id': st.id,
+            'class_number': st.class_number,
+            'student_id': st.student_id or st.username,
+            'name': st.get_full_name(),
+            'kind': ent['kind'],
+            'cause': ent['cause'],
+            'points': pts,
+            'total_score': cur_total,
+            'new_total': round(cur_total + pts, 2),
+        })
+    preview_groups = sorted(groups_map.values(), key=lambda g: (g['group_no'], g['group_id']))
+    for g in preview_groups:
+        g['members'].sort(key=lambda m: (int(m['class_number'] or 9999), m['id']))
+    return entries, preview_groups, grp_act, group_count
+
+
+TEACHER_UI_PREF_TYPES = {
+    'att_side_tab': 'str',
+    'att_last_x': 'int',
+    'att_include_last_x': 'bool',
+    'att_include_material_fail': 'bool',
+    'att_include_absent': 'bool',
+    'att_mat_rule_id': 'str',
+    'att_lx_rule_id': 'str',
+    'att_abs_rule_id': 'str',
+    'att_include_numbers': 'bool',
+    'att_numbers_text': 'str',
+    'att_include_groups': 'bool',
+    'att_target_mode': 'str',
+    'att_student_filter': 'str',
+    'att_rule_id': 'str',
+    'att_points': 'float',
+    'att_reason': 'str',
+    'att_apply_group': 'bool',
+    'att_group_activity_id': 'str',
+    'pres_view': 'str',
+    'pres_consider_points': 'float',
+}
+
+
+@teacher_required
+@require_POST
+def api_teacher_ui_pref(request):
+    """จดจำการตั้งค่า/ตัวเลือกล่าสุดของครู (เช็คชื่อ, พิจารณาคะแนน, นำเสนอใบงาน) เพื่อใช้ครั้งถัดไป"""
+    payload = {}
+    if request.body and (request.content_type or '').startswith('application/json'):
+        try:
+            payload = json.loads(request.body.decode('utf-8'))
+        except Exception:
+            payload = {}
+    else:
+        payload = request.POST.dict()
+    if not isinstance(payload, dict):
+        return JsonResponse({'ok': False, 'error': 'ข้อมูลไม่ถูกต้อง'}, status=400)
+
+    updates = {}
+    for key, typ in TEACHER_UI_PREF_TYPES.items():
+        if key not in payload:
+            continue
+        val = payload.get(key)
+        if typ == 'int':
+            updates[key] = _safe_int(val, 5, 1, 50)
+        elif typ == 'float':
+            updates[key] = _safe_float(val, 0.0, -100.0, 100.0)
+        elif typ == 'bool':
+            updates[key] = val if isinstance(val, bool) else str(val).strip().lower() in ('1', 'true', 'yes', 'on')
+        else:
+            updates[key] = str(val if val is not None else '').strip()[:120]
+    prefs = save_user_ui_preferences(request.user, updates) if updates else get_user_ui_preferences(request.user)
+    return JsonResponse({'ok': True, 'preferences': {k: prefs.get(k) for k in TEACHER_UI_PREF_TYPES if k in prefs}})
+
+
 @teacher_required
 @require_POST
 def api_classroom_attendance_batch_score(request, classroom_id):
     """บันทึกคะแนนกลุ่มนักเรียน (เช่น X คนสุดท้ายที่ลงทะเบียน) และยกเลิกการบันทึกคะแนนย้อนหลังได้"""
     classroom = get_object_or_404(Classroom, pk=classroom_id)
     check_date = _parse_check_date(request.POST.get('check_date'))
+    cur_yr = get_current_academic_year()
+    cur_sem = get_current_semester()
     sess_id = (request.POST.get('session_id') or '').strip()
     current_session = (
         AttendanceSession.objects.filter(pk=sess_id, classroom=classroom).first()
         if sess_id.isdigit()
-        else AttendanceSession.objects.filter(classroom=classroom, is_open=True).first()
+        else AttendanceSession.objects.filter(academic_year=cur_yr, semester=cur_sem, classroom=classroom, is_open=True).first()
     )
+    if current_session is None:
+        current_session = _find_recent_reopenable_session(classroom, check_date=check_date, cur_yr=cur_yr)
     action = (request.POST.get('action') or 'award').strip()
 
-    if action == 'award':
+    if action in ('award', 'preview'):
         parsed_ids = []
         for raw_val in request.POST.getlist('student_ids'):
             for part in str(raw_val).split(','):
@@ -5128,49 +6978,53 @@ def api_classroom_attendance_batch_score(request, classroom_id):
                 return JsonResponse({'ok': False, 'error': 'กรุณาระบุค่าคะแนนที่ไม่เป็น 0'}, status=400)
             label = custom_reason or f'ลงทะเบียนช้า ({len(targets)} คนสุดท้าย)'
 
-        batch_id = f'ATT{classroom.code}_{check_date.strftime("%Y%m%d")}_{uuid.uuid4().hex[:6].upper()}'
-        reason_text = f'{label[:160]} ({classroom.name} {check_date.strftime("%d/%m/%Y")}) [BATCH:{batch_id}]'
+        causes = {}
+        raw_causes = (request.POST.get('causes_json') or '').strip()
+        if raw_causes:
+            try:
+                parsed_causes = json.loads(raw_causes)
+                if isinstance(parsed_causes, dict):
+                    for k, v in parsed_causes.items():
+                        if str(k).isdigit():
+                            causes[int(k)] = str(v or '')[:80]
+            except Exception:
+                causes = {}
 
+        batch_id = f'ATT{classroom.code}_{check_date.strftime("%Y%m%d")}_{uuid.uuid4().hex[:6].upper()}'
         apply_to_group = (request.POST.get('apply_to_group') or '1').strip() != '0'
         group_act_id = (request.POST.get('group_activity_id') or '').strip() or None
-        penalty_entries = [(st, reason_text) for st in targets]
-        seen_ids = {st.id for st in targets}
-        group_penalty_count = 0
+        entries, preview_groups, grp_act, group_penalty_count = _build_attendance_batch_entries(
+            classroom, targets, pts, label, apply_to_group, group_act_id, check_date, batch_id, causes=causes,
+        )
 
-        if pts < 0:
-            if current_session:
-                AttendanceRecord.objects.filter(session=current_session, student__in=targets).update(
-                    status=AttendanceRecord.STATUS_LATE
-                )
-            if apply_to_group:
-                grp_act, st_to_grp, grp_to_members = get_room_group_activity_and_members_map(
-                    classroom.code, group_activity_id=group_act_id
-                )
-                if grp_act:
-                    for st in targets:
-                        grp = st_to_grp.get(st.id)
-                        if not grp:
-                            continue
-                        for mate in grp_to_members.get(grp.id, []):
-                            if mate.id in seen_ids:
-                                continue
-                            seen_ids.add(mate.id)
-                            mate_reason = (
-                                f'{label[:105]} (ร่วมกลุ่ม {grp.name} · {grp_act.title[:35]}) '
-                                f'({classroom.name} {check_date.strftime("%d/%m/%Y")}) [GROUP_LATE_PENALTY] [BATCH:{batch_id}]'
-                            )
-                            penalty_entries.append((mate, mate_reason))
-                            group_penalty_count += 1
+        if action == 'preview':
+            return JsonResponse({
+                'ok': True,
+                'points': pts,
+                'label': label,
+                'apply_to_group': bool(apply_to_group and grp_act),
+                'group_activity_title': grp_act.title if grp_act else '',
+                'groups': preview_groups,
+                'direct_count': len(targets),
+                'group_penalty_count': group_penalty_count,
+                'affected_count': len(entries),
+            })
+
+        if pts < 0 and current_session:
+            AttendanceRecord.objects.filter(session=current_session, student__in=targets).update(
+                status=AttendanceRecord.STATUS_LATE
+            )
 
         created_logs = []
         try:
-            for st, r_txt in penalty_entries:
+            for ent in entries:
                 log = ScoreLog.objects.create(
-                    student=st,
+                    student=ent['student'],
                     rule=rule,
-                    academic_year=get_current_academic_year(),
+                    attendance_session=current_session,
+                    academic_year=cur_yr,
                     points=pts,
-                    reason=r_txt,
+                    reason=ent['reason'],
                     source_module='attendance',
                     awarded_by=request.user,
                 )
@@ -5191,8 +7045,8 @@ def api_classroom_attendance_batch_score(request, classroom_id):
             'batch_id': batch_id,
             'direct_count': len(targets),
             'group_penalty_count': group_penalty_count,
-            'affected_count': len(penalty_entries),
-            'message': f'บันทึกคะแนน ({pts:+g}) ให้นักเรียน {len(penalty_entries)} คนเรียบร้อยแล้ว{grp_msg}',
+            'affected_count': len(entries),
+            'message': f'บันทึกคะแนน ({pts:+g}) ให้นักเรียน {len(entries)} คนเรียบร้อยแล้ว{grp_msg}',
         })
 
     if action == 'cancel':
@@ -5208,6 +7062,27 @@ def api_classroom_attendance_batch_score(request, classroom_id):
         )
         if not logs:
             return JsonResponse({'ok': False, 'error': 'ไม่พบรายการคะแนนชุดนี้ หรือถูกยกเลิกไปแล้ว'}, status=404)
+        first_log = logs[0]
+        clean_label = re.sub(r'\s*\[BATCH:[^\]]+\]', '', first_log.reason or '').strip()
+        removed_items = [
+            {
+                'student_id': lg.student_id,
+                'class_number': lg.student.class_number,
+                'name': lg.student.get_full_name(),
+                'points': round(float(lg.points), 2),
+                'rule_id': lg.rule_id,
+                'reason': lg.reason,
+            }
+            for lg in logs
+        ]
+        removed_batch = {
+            'type': 'batch',
+            'batch_id': batch_id,
+            'label': clean_label,
+            'points': round(float(first_log.points), 2),
+            'rule_id': first_log.rule_id,
+            'items': removed_items,
+        }
         cancelled_count = 0
         try:
             for log in logs:
@@ -5222,7 +7097,122 @@ def api_classroom_attendance_batch_score(request, classroom_id):
             'ok': True,
             'batch_id': batch_id,
             'cancelled_count': cancelled_count,
-            'message': f'ยกเลิกการบันทึกคะแนน {cancelled_count} รายการเรียบร้อยแล้ว',
+            'removed_batch': removed_batch,
+            'message': f'นำกลุ่มคะแนนออก {cancelled_count} รายการเรียบร้อยแล้ว',
+        })
+
+    if action == 'remove_student':
+        batch_id = (request.POST.get('batch_id') or '').strip()
+        raw_sid = (request.POST.get('student_id') or '').strip()
+        if not batch_id or not batch_id.startswith(f'ATT{classroom.code}_') or not raw_sid.isdigit():
+            return JsonResponse({'ok': False, 'error': 'ข้อมูลไม่ถูกต้อง'}, status=400)
+        logs = list(
+            ScoreLog.objects.filter(
+                student_id=int(raw_sid),
+                student__room_code=classroom.code,
+                source_module='attendance',
+                reason__contains=f'[BATCH:{batch_id}]',
+            ).select_related('student')
+        )
+        if not logs:
+            return JsonResponse({'ok': False, 'error': 'ไม่พบรายชื่อนักเรียนในกลุ่มคะแนนนี้'}, status=404)
+        first_log = logs[0]
+        clean_label = re.sub(r'\s*\[BATCH:[^\]]+\]', '', first_log.reason or '').strip()
+        removed_item = {
+            'type': 'student',
+            'batch_id': batch_id,
+            'label': clean_label,
+            'points': round(float(first_log.points), 2),
+            'rule_id': first_log.rule_id,
+            'items': [
+                {
+                    'student_id': lg.student_id,
+                    'class_number': lg.student.class_number,
+                    'name': lg.student.get_full_name(),
+                    'points': round(float(lg.points), 2),
+                    'rule_id': lg.rule_id,
+                    'reason': lg.reason,
+                }
+                for lg in logs
+            ],
+        }
+        try:
+            for log in logs:
+                log.delete()
+        except ValueError as ex:
+            return JsonResponse({'ok': False, 'error': str(ex)}, status=400)
+
+        snapshot = _build_classroom_seating_snapshot(classroom, current_session, check_date)
+        return JsonResponse({
+            **snapshot,
+            'ok': True,
+            'batch_id': batch_id,
+            'removed_item': removed_item,
+            'message': f'นำ {first_log.student.get_full_name()} ออกจากกลุ่มคะแนนเรียบร้อยแล้ว',
+        })
+
+    if action == 'restore':
+        batch_id = (request.POST.get('batch_id') or '').strip()
+        if not batch_id or not batch_id.startswith(f'ATT{classroom.code}_'):
+            return JsonResponse({'ok': False, 'error': 'รหัสชุดคะแนนไม่ถูกต้อง'}, status=400)
+        try:
+            items = json.loads(request.POST.get('items_json') or '[]')
+        except Exception:
+            items = []
+        if not isinstance(items, list) or not items:
+            return JsonResponse({'ok': False, 'error': 'ไม่มีข้อมูลสำหรับเรียกคืน'}, status=400)
+
+        restored_logs = []
+        try:
+            for item in items:
+                if not isinstance(item, dict) or not str(item.get('student_id') or '').isdigit():
+                    continue
+                st = User.objects.filter(
+                    pk=int(item['student_id']), role=User.ROLE_STUDENT, room_code=classroom.code
+                ).first()
+                if not st:
+                    continue
+                exists = ScoreLog.objects.filter(
+                    student=st,
+                    source_module='attendance',
+                    reason__contains=f'[BATCH:{batch_id}]',
+                ).exists()
+                if exists:
+                    continue
+                rid = item.get('rule_id')
+                rule = ScoreRule.objects.filter(pk=int(rid), is_active=True).first() if rid and str(rid).isdigit() else None
+                pts = float(item.get('points', 0))
+                if pts == 0:
+                    continue
+                reason = str(item.get('reason') or f'เรียกคืนคะแนน [BATCH:{batch_id}]')[:255]
+                if f'[BATCH:{batch_id}]' not in reason:
+                    reason = f'{reason[:220]} [BATCH:{batch_id}]'
+                lg = ScoreLog.objects.create(
+                    student=st,
+                    rule=rule,
+                    attendance_session=current_session,
+                    academic_year=cur_yr,
+                    points=pts,
+                    reason=reason,
+                    source_module='attendance',
+                    awarded_by=request.user,
+                )
+                restored_logs.append(lg)
+        except ValueError as ex:
+            for lg in restored_logs:
+                try:
+                    lg.delete()
+                except Exception:
+                    pass
+            return JsonResponse({'ok': False, 'error': str(ex)}, status=400)
+
+        snapshot = _build_classroom_seating_snapshot(classroom, current_session, check_date)
+        return JsonResponse({
+            **snapshot,
+            'ok': True,
+            'batch_id': batch_id,
+            'restored_count': len(restored_logs),
+            'message': f'เรียกคืนรายการคะแนน {len(restored_logs)} รายการเรียบร้อยแล้ว',
         })
 
     return JsonResponse({'ok': False, 'error': 'ไม่รองรับคำสั่งนี้'}, status=400)
@@ -5231,16 +7221,18 @@ def api_classroom_attendance_batch_score(request, classroom_id):
 @teacher_required
 def teacher_scores_view(request):
     """(ฝั่งครู) จัดการช่วงคะแนน (สรุปแล้วล็อกห้ามบวก/ลบ + ย้ายกิจกรรมได้), CRUD กฎคะแนนครบทุกกฎ, และบวก/ลบคะแนนแยกตามช่วง"""
+    ensure_attendance_consider_rules()
     room_code = request.GET.get('room') or request.POST.get('room') or '01'
     if room_code.isdigit():
         room_code = room_code.zfill(2)
 
     cur_yr = get_current_academic_year()
-    active_period = get_active_score_period(cur_yr)
-    periods = list(ScorePeriod.objects.filter(academic_year=cur_yr).prefetch_related('activities').all())
+    cur_sem = get_current_semester()
+    active_period = get_active_score_period(cur_yr, semester=cur_sem)
+    periods = list(ScorePeriod.objects.filter(academic_year=cur_yr, semester=cur_sem).prefetch_related('activities').all())
     sel_pid = request.GET.get('period_id') or request.POST.get('period_id')
     selected_period = (
-        ScorePeriod.objects.filter(pk=sel_pid, academic_year=cur_yr).first()
+        ScorePeriod.objects.filter(pk=sel_pid, academic_year=cur_yr, semester=cur_sem).first()
         if sel_pid
         else active_period
     ) or (periods[0] if periods else active_period)
@@ -5252,14 +7244,25 @@ def teacher_scores_view(request):
     if request.method == 'POST':
         action = request.POST.get('action')
         if action == 'create_rule':
-            code = (request.POST.get('code') or f'rule_{random.randint(1000, 9999)}').strip()
+            is_auto_flag = (request.POST.get('is_auto') == '1')
+            link_code = (request.POST.get('link_code') or '').strip()
+            valid_links = dict(SYSTEM_RULE_LINK_CHOICES)
+            if is_auto_flag and link_code in valid_links:
+                existing = ScoreRule.objects.filter(code=link_code).first()
+                if existing:
+                    existing.code = f'manual_{existing.id}_{random.randint(100, 999)}'
+                    existing.is_auto = False
+                    existing.save(update_fields=['code', 'is_auto'])
+                code = link_code
+            else:
+                code = (request.POST.get('code') or f'rule_{random.randint(1000, 9999)}').strip()
             ScoreRule.objects.create(
                 code=code,
                 name=(request.POST.get('name') or 'กฎคะแนนใหม่').strip(),
                 rule_type=request.POST.get('rule_type', ScoreRule.TYPE_PLUS),
-                points=abs(float(request.POST.get('points') or 1.0)),
+                points=abs(_safe_float(request.POST.get('points'), 1.0)),
                 note=(request.POST.get('note') or '').strip(),
-                is_auto=(request.POST.get('is_auto') == '1'),
+                is_auto=is_auto_flag,
                 is_active=True,
             )
             messages.success(request, 'เพิ่มกฎคะแนนใหม่เรียบร้อยแล้ว')
@@ -5267,11 +7270,21 @@ def teacher_scores_view(request):
 
         elif action == 'update_rule':
             rule = get_object_or_404(ScoreRule, pk=request.POST.get('rule_id'))
+            is_auto_flag = (request.POST.get('is_auto') == '1')
+            link_code = (request.POST.get('link_code') or '').strip()
+            valid_links = dict(SYSTEM_RULE_LINK_CHOICES)
+            if is_auto_flag and link_code in valid_links and rule.code != link_code:
+                existing = ScoreRule.objects.filter(code=link_code).exclude(pk=rule.pk).first()
+                if existing:
+                    existing.code = f'manual_{existing.id}_{random.randint(100, 999)}'
+                    existing.is_auto = False
+                    existing.save(update_fields=['code', 'is_auto'])
+                rule.code = link_code
             rule.name = (request.POST.get('name') or rule.name).strip()
             rule.rule_type = request.POST.get('rule_type', rule.rule_type)
-            rule.points = abs(float(request.POST.get('points') or rule.points or 1.0))
+            rule.points = abs(_safe_float(request.POST.get('points'), rule.points or 1.0))
             rule.note = (request.POST.get('note') or '').strip()
-            rule.is_auto = (request.POST.get('is_auto') == '1')
+            rule.is_auto = is_auto_flag
             rule.is_active = (request.POST.get('is_active', '1') == '1')
             rule.save()
             messages.success(request, f'แก้ไขกฎคะแนน "{rule.name}" เรียบร้อยแล้ว')
@@ -5285,15 +7298,16 @@ def teacher_scores_view(request):
             return _scores_redir()
 
         elif action == 'create_period':
-            max_ord = ScorePeriod.objects.filter(academic_year=cur_yr).aggregate(m=Max('order_no'))['m'] or 0
+            max_ord = ScorePeriod.objects.filter(academic_year=cur_yr, semester=cur_sem).aggregate(m=Max('order_no'))['m'] or 0
             calc_mode = (request.POST.get('score_calc_mode') or ScorePeriod.CALC_DIRECT).strip()
             if calc_mode not in (ScorePeriod.CALC_DIRECT, ScorePeriod.CALC_PROPORTIONAL):
                 calc_mode = ScorePeriod.CALC_DIRECT
             new_p = ScorePeriod.objects.create(
                 name=(request.POST.get('name') or f'ช่วงคะแนนที่ {max_ord + 1}').strip(),
                 academic_year=cur_yr,
-                order_no=int(request.POST.get('order_no') or (max_ord + 1)),
-                max_score=float(request.POST.get('max_score') or 20.0),
+                semester=cur_sem,
+                order_no=_safe_int(request.POST.get('order_no'), max_ord + 1, min_val=1),
+                max_score=_safe_float(request.POST.get('max_score'), 20.0, min_val=1.0),
                 score_calc_mode=calc_mode,
                 note=(request.POST.get('note') or '').strip(),
                 is_finalized=False,
@@ -5310,8 +7324,8 @@ def teacher_scores_view(request):
             if calc_mode not in (ScorePeriod.CALC_DIRECT, ScorePeriod.CALC_PROPORTIONAL):
                 calc_mode = ScorePeriod.CALC_DIRECT
             period.name = (request.POST.get('name') or period.name).strip()
-            period.order_no = int(request.POST.get('order_no') or period.order_no)
-            period.max_score = float(request.POST.get('max_score') or period.max_score)
+            period.order_no = _safe_int(request.POST.get('order_no'), period.order_no, min_val=1)
+            period.max_score = _safe_float(request.POST.get('max_score'), period.max_score, min_val=1.0)
             period.score_calc_mode = calc_mode
             period.note = (request.POST.get('note') or '').strip()
             period.save()
@@ -5326,12 +7340,20 @@ def teacher_scores_view(request):
                 return _scores_redir(period.id)
             chosen_ids = {int(x) for x in request.POST.getlist('activity_ids') if str(x).isdigit()}
             # ถอดกิจกรรมเดิมที่เคยอยู่ในช่วงนี้หากไม่ได้ติ๊กเลือก (ย้ายออกได้)
-            LearningActivity.objects.filter(score_period=period).exclude(id__in=chosen_ids).update(score_period=None)
-            # ดึงเฉพาะกิจกรรมที่ไม่ได้อยู่ในช่วงที่ล็อกแล้วเข้ามาในช่วงนี้
-            movable = LearningActivity.objects.filter(id__in=chosen_ids).filter(
+            removed_acts = list(LearningActivity.objects.filter(score_period=period).exclude(id__in=chosen_ids))
+            if removed_acts:
+                LearningActivity.objects.filter(id__in=[a.id for a in removed_acts]).update(score_period=None)
+                sync_activities_score_period(removed_acts, None)
+            # ดึงเฉพาะกิจกรรมในภาคเรียนเดียวกันที่ไม่ได้อยู่ในช่วงที่ล็อกแล้วเข้ามาในช่วงนี้
+            movable = LearningActivity.objects.filter(
+                id__in=chosen_ids, academic_year=cur_yr, semester=cur_sem
+            ).filter(
                 Q(score_period__isnull=True) | Q(score_period__is_finalized=False)
             )
-            movable.update(score_period=period)
+            movable_list = list(movable)
+            if movable_list:
+                LearningActivity.objects.filter(id__in=[a.id for a in movable_list]).update(score_period=period)
+                sync_activities_score_period(movable_list, period)
             recalculate_period_students_scores(period)
             messages.success(request, f'อัปเดตรายการกิจกรรมในช่วง "{period.name}" เรียบร้อยแล้ว')
             return _scores_redir(period.id)
@@ -5404,12 +7426,22 @@ def teacher_scores_view(request):
                 messages.success(request, f'บันทึกคะแนน {rule} ให้กับ {st.get_full_name()} ใน {period.name} เรียบร้อยแล้ว')
             return _scores_redir(period.id)
 
-    rules = ScoreRule.objects.all()
+    rules = list(ScoreRule.objects.all())
+    system_rule_link_map = dict(SYSTEM_RULE_LINK_CHOICES)
+    auto_rules = []
+    manual_rules = []
+    for r in rules:
+        r.linked_label = system_rule_link_map.get(r.code, '')
+        if r.is_auto:
+            auto_rules.append(r)
+        else:
+            manual_rules.append(r)
     classrooms = Classroom.objects.all()
     students = list(get_active_students_qs(cur_yr, room_code=room_code).order_by('class_number'))
     period_logs_map = compute_student_period_scores(
         selected_period,
         ScoreLog.objects.filter(score_period=selected_period, student__room_code=room_code),
+        student_ids=[st.id for st in students],
     )
     student_rows = []
     for st in students:
@@ -5425,16 +7457,24 @@ def teacher_scores_view(request):
             'period_net': round(pstat['net'], 2),
         })
 
-    all_activities = list(LearningActivity.objects.filter(academic_year=cur_yr).select_related('score_period').order_by('id'))
+    all_activities = list(
+        LearningActivity.objects.filter(academic_year=cur_yr, semester=cur_sem)
+        .select_related('score_period')
+        .order_by('score_period__order_no', 'order_no', 'id')
+    )
     period_activity_ids = {a.id for a in all_activities if a.score_period_id == selected_period.id}
     recent_logs = ScoreLog.objects.filter(score_period=selected_period).select_related('student', 'rule', 'score_period').order_by('-created_at')[:30]
     selected_period_structure = compute_period_structure(selected_period) if selected_period else None
 
     return render(request, 'teacher/scores.html', {
         'rules': rules,
+        'auto_rules': auto_rules,
+        'manual_rules': manual_rules,
+        'system_rule_link_choices': SYSTEM_RULE_LINK_CHOICES,
         'classrooms': classrooms,
-        'selected_room': room_code,
         'periods': periods,
+        'selected_period_id': selected_period.id if selected_period else None,
+        'selected_room': room_code,
         'selected_period': selected_period,
         'selected_period_structure': selected_period_structure,
         'calc_mode_choices': ScorePeriod.CALC_MODE_CHOICES,
@@ -5450,876 +7490,16 @@ def teacher_scores_view(request):
 # =============================================================================
 # (ฝั่งครู) จัดการและสรุปคะแนนกิจกรรมเรียงลำดับ (DSBasicSorting)
 # =============================================================================
-@teacher_required
-def teacher_sorting_manage_view(request):
-    auto_close_expired_attendance_sessions()
-    setting = SystemSetting.get()
-    all_classrooms = list(Classroom.objects.all().order_by('grade_level', 'code'))
-    all_room_codes_set = {c.code for c in all_classrooms}
-    latest_att_room = get_latest_attendance_room_code()
-
-    params = request.POST if request.method == 'POST' else request.GET
-    if params.get('room_all') == '1':
-        room_filter = ''
-    elif 'rooms' in params:
-        picked_rooms = [r for r in params.getlist('rooms') if r.strip()]
-        norm = normalize_sorting_room_filter(picked_rooms)
-        norm_set = {c for c in norm.split(',') if c}
-        room_filter = '' if (not norm or (all_room_codes_set and norm_set >= all_room_codes_set)) else norm
-    elif 'room' in params:
-        room_filter = normalize_sorting_room_filter(params.get('room') or '')
-    else:
-        room_filter = latest_att_room
-
-    def _sort_redir(aid=None, force_room=None):
-        rf_val = room_filter if force_room is None else force_room
-        qs_parts = []
-        if aid:
-            qs_parts.append(f'activity_id={aid}')
-        if rf_val:
-            qs_parts.append(f'room={rf_val}')
-        else:
-            qs_parts.append('room=all')
-        qs = '?' + '&'.join(qs_parts)
-        return redirect(f'/teacher/sorting/{qs}')
-
-    if request.method == 'POST':
-        action = request.POST.get('action')
-        if action == 'toggle_main_menu':
-            setting.sorting_menu_open = not setting.sorting_menu_open
-            setting.save(update_fields=['sorting_menu_open'])
-            status_txt = 'เปิด' if setting.sorting_menu_open else 'ปิด'
-            messages.success(request, f'{status_txt}เมนูกิจกรรมเรียงลำดับสำหรับนักเรียนเรียบร้อยแล้ว')
-            return _sort_redir(request.POST.get('activity_id'))
-
-        elif action == 'create_activity':
-            act = SortingActivity.objects.create(
-                title=(request.POST.get('title') or 'กิจกรรมเรียงลำดับข้อมูล').strip(),
-                academic_year=get_current_academic_year(),
-                dataset=(request.POST.get('dataset') or '').strip(),
-                unit_count=max(4, min(10, int(request.POST.get('unit_count') or 7))),
-                mode=request.POST.get('mode', SortingActivity.MODE_BUBBLE_ASC),
-                time_limit=int(request.POST.get('time_limit') or 180),
-                is_active=True,
-                is_exam_mode=(request.POST.get('is_exam_mode') == '1'),
-                top_x_reward=int(request.POST.get('top_x_reward') or 5),
-                created_by=request.user,
-            )
-            messages.success(request, 'สร้างรอบกิจกรรมเรียงลำดับใหม่เรียบร้อยแล้ว')
-            return _sort_redir(act.id)
-
-        elif action == 'new_session':
-            act = get_object_or_404(SortingActivity, pk=request.POST.get('activity_id'))
-            act.session_no = int(act.session_no or 1) + 1
-            act.exam_closed_rewarded = False
-            act.save(update_fields=['session_no', 'exam_closed_rewarded'])
-            messages.success(request, f'เริ่มเซสชันใหม่ (#{act.session_no}) ของ "{act.title}" เรียบร้อยแล้ว')
-            return _sort_redir(act.id)
-
-        elif action == 'clear_list':
-            act = get_object_or_404(SortingActivity, pk=request.POST.get('activity_id'))
-            del_qs = filter_sorting_qs_by_room(
-                SortingScore.objects.filter(activity=act, session_no=act.session_no), room_filter
-            )
-            del_qs.delete()
-            scope_lbl = get_sorting_room_filter_label(room_filter)
-            messages.info(request, f'ล้างรายการผู้เล่นในเซสชัน #{act.session_no} ({scope_lbl}) แล้ว')
-            return _sort_redir(act.id)
-
-        elif action == 'toggle_activity':
-            act = get_object_or_404(SortingActivity, pk=request.POST.get('activity_id'))
-            act.is_active = not act.is_active
-            act.save(update_fields=['is_active'])
-            return _sort_redir(request.POST.get('selected_activity_id') or act.id)
-
-        elif action == 'finish_exam':
-            act = get_object_or_404(SortingActivity, pk=request.POST.get('activity_id'))
-            rf_target = room_filter if room_filter != '' or 'room' in request.POST or 'rooms' in request.POST or request.POST.get('room_all') == '1' else (act.broadcast_room_code or '')
-            rec = finalize_sorting_exam_record(
-                act, room_filter=rf_target, teacher_user=request.user, status=SortingExamRecord.STATUS_FINISHED
-            )
-            messages.success(
-                request,
-                f'จบการสอบ "{rec.title}" ({rec.room_label}) และบันทึกสถิติแล้ว — '
-                f'ผู้เข้าสอบ {rec.participant_count} คน · สูงสุด {rec.max_score:.2f} · เฉลี่ย {rec.avg_score:.2f} คะแนน'
-            )
-            return _sort_redir(act.id)
-
-        elif action == 'pause_exam':
-            act = get_object_or_404(SortingActivity, pk=request.POST.get('activity_id'))
-            rf_target = room_filter or act.broadcast_room_code or ''
-            rec = finalize_sorting_exam_record(
-                act, room_filter=rf_target, teacher_user=request.user, status=SortingExamRecord.STATUS_PAUSED
-            )
-            messages.info(request, f'ปิดระบบสอบชั่วคราวแล้ว (บันทึกสถิติรอบ #{rec.session_no}) — นักเรียนยังฝึกเรียงลำดับได้ตามปกติ')
-            return _sort_redir(act.id)
-
-        elif action == 'reopen_exam':
-            act = get_object_or_404(SortingActivity, pk=request.POST.get('activity_id'))
-            rec_id = (request.POST.get('record_id') or '').strip()
-            if rec_id.isdigit():
-                rec = get_object_or_404(SortingExamRecord, pk=int(rec_id), activity=act)
-                act.session_no = rec.session_no
-                act.broadcast_room_code = rec.room_filter
-                act.broadcast_sort = rec.sort_type
-                act.broadcast_order = rec.sort_order
-                act.broadcast_unit = rec.unit_count
-                act.is_exam_mode = True
-                act.broadcast_seq = int(act.broadcast_seq or 0) + 1
-                act.save()
-                rec.status = SortingExamRecord.STATUS_ACTIVE
-                rec.ended_at = None
-                rec.save(update_fields=['status', 'ended_at'])
-                messages.success(request, f'เปิดระบบสอบรอบ #{rec.session_no} ({rec.room_label}) อีกครั้งเรียบร้อยแล้ว')
-            else:
-                act.is_exam_mode = True
-                act.broadcast_room_code = room_filter
-                act.broadcast_seq = int(act.broadcast_seq or 0) + 1
-                act.save()
-                cur_rec = SortingExamRecord.objects.filter(activity=act, session_no=act.session_no).first()
-                if cur_rec:
-                    cur_rec.status = SortingExamRecord.STATUS_ACTIVE
-                    cur_rec.ended_at = None
-                    cur_rec.save(update_fields=['status', 'ended_at'])
-                messages.success(request, f'เปิดระบบสอบ "{act.title}" ({get_sorting_room_filter_label(room_filter)}) เรียบร้อยแล้ว')
-            return _sort_redir(act.id)
-
-        elif action == 'delete_exam_record':
-            act = get_object_or_404(SortingActivity, pk=request.POST.get('activity_id'))
-            rec = get_object_or_404(SortingExamRecord, pk=request.POST.get('record_id'), activity=act)
-            t_lbl = rec.title
-            rec.delete()
-            messages.info(request, f'ลบสถิติ "{t_lbl}" เรียบร้อยแล้ว')
-            return _sort_redir(act.id)
-
-        elif action == 'toggle_exam_mode':
-            act = get_object_or_404(SortingActivity, pk=request.POST.get('activity_id'))
-            if act.is_exam_mode:
-                winners, _ = reward_sorting_exam_top_x(
-                    act, teacher_user=request.user, room_filter=room_filter, close_exam=True
-                )
-                finalize_sorting_exam_record(act, room_filter=room_filter, teacher_user=request.user, status=SortingExamRecord.STATUS_FINISHED)
-                scope_lbl = get_sorting_room_filter_label(room_filter)
-                messages.success(
-                    request,
-                    f'ปิดโหมดสอบ "{act.title}" และมอบคะแนนบวกอัตโนมัติ ({scope_lbl}) ให้ {len(winners)} อันดับแรกเรียบร้อยแล้ว!'
-                )
-            else:
-                act.is_exam_mode = True
-                act.exam_closed_rewarded = False
-                act.save(update_fields=['is_exam_mode', 'exam_closed_rewarded'])
-                messages.info(request, f'เปิดโหมดสอบสำหรับ "{act.title}" แล้ว')
-            return _sort_redir(act.id)
-
-        elif action == 'delete_activity':
-            act = get_object_or_404(SortingActivity, pk=request.POST.get('activity_id'))
-            act_title = act.title
-            try:
-                del_logs, recalc_cnt = delete_sorting_activity_and_recalculate(act)
-                messages.success(
-                    request,
-                    f'ลบกิจกรรม "{act_title}" เรียบร้อยแล้ว (ลบประวัติคะแนน {del_logs} รายการ และคำนวณคะแนนนักเรียนใหม่ {recalc_cnt} คน)'
-                )
-            except ValueError as ex:
-                messages.error(request, str(ex))
-            return _sort_redir(None)
-
-        elif action == 'reward_top_x':
-            act = get_object_or_404(SortingActivity, pk=request.POST.get('activity_id'))
-            raw_topx = (request.POST.get('top_x_reward') or '').strip()
-            top_x = max(1, min(200, int(raw_topx))) if raw_topx.isdigit() else max(1, int(act.top_x_reward or 5))
-            act.top_x_reward = top_x
-            act.save(update_fields=['top_x_reward'])
-            winners, rewarded = reward_sorting_exam_top_x(
-                act, teacher_user=request.user, room_filter=room_filter
-            )
-            scope_lbl = get_sorting_room_filter_label(room_filter)
-            messages.success(
-                request,
-                f'มอบคะแนนบวก ({scope_lbl}) ตามกฎ "ทำกิจกรรมเรียงลำดับสูงสุดในรอบสอบ" ให้ {len(winners)} คน สูงสุด (เพิ่มคะแนนใหม่ {len(rewarded)} คน) เรียบร้อยแล้ว!'
-            )
-            return _sort_redir(act.id)
-
-    score_count_filter = Q()
-    if room_filter.startswith('grade:'):
-        score_count_filter = Q(scores__student__classroom__grade_level=room_filter.split(':', 1)[1])
-    elif room_filter:
-        codes = [c for c in room_filter.split(',') if c]
-        score_count_filter = Q(scores__student__room_code__in=codes)
-
-    cur_yr = get_current_academic_year()
-    activities = SortingActivity.objects.filter(academic_year=cur_yr).annotate(
-        play_count=Count('scores', filter=score_count_filter)
-    ).all()
-    sel_id = request.GET.get('activity_id')
-    selected_activity = activities.filter(pk=sel_id).first() if sel_id else activities.first()
-    live_data = _build_sorting_live_data(selected_activity, room_filter=room_filter) if selected_activity else {}
-    exam_records = list(
-        SortingExamRecord.objects.filter(activity=selected_activity).order_by('-started_at', '-id')[:30]
-    ) if selected_activity else []
-
-    grade_levels = [
-        g for g in Classroom.objects.values_list('grade_level', flat=True).distinct().order_by('grade_level') if g
-    ]
-    grade_groups_dict = {}
-    selected_room_codes_set = set()
-    if not room_filter:
-        selected_room_codes_set = set(all_room_codes_set)
-    elif room_filter.startswith('grade:'):
-        lvl = room_filter.split(':', 1)[1]
-        selected_room_codes_set = {c.code for c in all_classrooms if c.grade_level == lvl}
-    else:
-        selected_room_codes_set = {c for c in room_filter.split(',') if c}
-    for c in all_classrooms:
-        g_key = str(c.grade_level or 'อื่นๆ')
-        grade_groups_dict.setdefault(g_key, []).append(c)
-    classrooms_by_grade = sorted(grade_groups_dict.items(), key=lambda x: (int(x[0]) if x[0].isdigit() else 99, x[0]))
-
-    return render(request, 'teacher/sorting_manage.html', {
-        'activities': activities,
-        'selected_activity': selected_activity,
-        'live_data': live_data,
-        'exam_records': exam_records,
-        'classrooms': all_classrooms,
-        'classrooms_by_grade': classrooms_by_grade,
-        'grade_levels': grade_levels,
-        'selected_room': room_filter,
-        'selected_room_codes_set': selected_room_codes_set,
-        'is_all_rooms_selected': (not room_filter),
-        'default_attendance_room_code': latest_att_room,
-        'selected_room_label': get_sorting_room_filter_label(room_filter),
-        'mode_choices': SortingActivity.MODE_CHOICES,
-    })
-
-
-@teacher_required
-def teacher_sorting_summary_view(request, activity_id):
-    """F.3 หน้าสรุปคะแนนกิจกรรมเรียงลำดับ: ดูความคืบหน้าสด ดูอันดับ และเลือกผู้เล่น X คนสูงสุดเพื่อมอบคะแนนบวก (กรองเฉพาะชั้น/ห้องที่เลือก)"""
-    activity = get_object_or_404(SortingActivity, pk=activity_id)
-    room_filter = normalize_sorting_room_filter(request.GET.get('room') or request.POST.get('room') or '')
-    redir_qs = f'?room={room_filter}' if room_filter else ''
-
-    if request.method == 'POST':
-        action = request.POST.get('action')
-        if action == 'reward_top_x':
-            raw_topx = (request.POST.get('top_x_reward') or '').strip()
-            top_x = max(1, min(200, int(raw_topx))) if raw_topx.isdigit() else max(1, int(activity.top_x_reward or 5))
-            activity.top_x_reward = top_x
-            activity.save(update_fields=['top_x_reward'])
-            winners, rewarded = reward_sorting_exam_top_x(
-                activity, teacher_user=request.user, room_filter=room_filter
-            )
-            scope_lbl = get_sorting_room_filter_label(room_filter)
-            messages.success(
-                request,
-                f'มอบคะแนนบวก ({scope_lbl}) ตามกฎ "ทำกิจกรรมเรียงลำดับสูงสุดในรอบสอบ" ให้ {len(winners)} คน สูงสุด (เพิ่มคะแนนใหม่ {len(rewarded)} คน) เรียบร้อยแล้ว!'
-            )
-            return redirect(f'/teacher/sorting/{activity.id}/summary/{redir_qs}')
-        elif action == 'new_session':
-            activity.session_no = int(activity.session_no or 1) + 1
-            activity.exam_closed_rewarded = False
-            activity.save(update_fields=['session_no', 'exam_closed_rewarded'])
-            messages.success(request, f'เริ่มเซสชันใหม่ (#{activity.session_no}) เรียบร้อยแล้ว')
-            return redirect(f'/teacher/sorting/{activity.id}/summary/{redir_qs}')
-        elif action == 'clear_list':
-            filter_sorting_qs_by_room(
-                SortingScore.objects.filter(activity=activity, session_no=activity.session_no),
-                room_filter,
-            ).delete()
-            scope_lbl = get_sorting_room_filter_label(room_filter)
-            messages.info(request, f'ล้างรายการผู้เล่นในเซสชัน #{activity.session_no} ({scope_lbl}) เรียบร้อยแล้ว')
-            return redirect(f'/teacher/sorting/{activity.id}/summary/{redir_qs}')
-
-    live_data = _build_sorting_live_data(activity, room_filter=room_filter)
-    scores_qs = filter_sorting_qs_by_room(
-        SortingScore.objects.filter(activity=activity, session_no=activity.session_no, status='completed').select_related('student'),
-        room_filter,
-    ).order_by('-cumulative_score', '-score', 'time_used', 'attempts')
-    playing_qs = filter_sorting_qs_by_room(
-        SortingScore.objects.filter(activity=activity, session_no=activity.session_no, status='playing').select_related('student'),
-        room_filter,
-    ).order_by('-updated_at')
-    grade_levels = [
-        g for g in Classroom.objects.values_list('grade_level', flat=True).distinct().order_by('grade_level') if g
-    ]
-    return render(request, 'teacher/sorting_summary.html', {
-        'activity': activity,
-        'live_data': live_data,
-        'classrooms': Classroom.objects.all(),
-        'grade_levels': grade_levels,
-        'selected_room': room_filter,
-        'selected_room_label': get_sorting_room_filter_label(room_filter),
-        'scores': scores_qs,
-        'playing': playing_qs,
-    })
 
 
 # =============================================================================
 # (ฝั่งครู) จัดการห้อง Bingo, หมุนวงล้อออกเลข, และดูสถิติ Bingo แยกห้อง/กลุ่ม
 # =============================================================================
-def _build_bingo_stats_context(request, default_room=None):
-    """รวบรวมข้อมูลสถิติ Bingo แยกตามห้อง/กลุ่ม สำหรับแสดงรวมในหน้าจัดการและควบคุมวงล้อ"""
-    cur_yr = get_current_academic_year()
-    room_filter = request.GET.get('classroom', '')
-    group_filter = request.GET.get('group', '')
-    bingo_room_id = request.GET.get('bingo_room_id', '')
-
-    drawn_qs = BingoDrawnNumber.objects.filter(room__academic_year=cur_yr).select_related('room__classroom', 'drawn_by_student')
-    winner_qs = BingoWinner.objects.filter(room__academic_year=cur_yr).select_related('room__classroom', 'student')
-
-    if room_filter:
-        rf_norm = normalize_bingo_room_filter(room_filter)
-        drawn_qs = drawn_qs.filter(
-            Q(target_room_code='all')
-            | Q(target_room_code=rf_norm)
-            | Q(room__classroom__code=rf_norm)
-            | Q(drawn_by_student__room_code=rf_norm)
-        )
-        winner_qs = winner_qs.filter(student__room_code=rf_norm)
-    if group_filter:
-        drawn_qs = drawn_qs.filter(
-            Q(room__group_filter__iexact=group_filter) | Q(drawn_by_student__group_name__iexact=group_filter)
-        )
-        winner_qs = winner_qs.filter(student__group_name__iexact=group_filter)
-
-    all_freq = Counter(drawn_qs.values_list('number', flat=True)).most_common(15)
-    student_pick_qs = drawn_qs.filter(drawn_by_mode=BingoDrawnNumber.MODE_STUDENT)
-    student_pick_freq = Counter(student_pick_qs.values_list('number', flat=True)).most_common(15)
-
-    w_by_room = list(
-        winner_qs.values('student__room_code')
-        .annotate(total=Count('id'))
-        .order_by('student__room_code')
-    )
-    w_by_group = list(
-        winner_qs.values('student__group_name')
-        .annotate(total=Count('id'))
-        .order_by('-total')
-    )
-
-    selected_room_obj = (
-        BingoRoom.objects.filter(pk=bingo_room_id, academic_year=cur_yr).first()
-        if bingo_room_id
-        else (default_room or BingoRoom.objects.filter(academic_year=cur_yr).first())
-    )
-    unopened_numbers = []
-    opened_in_selected = []
-    drawn_by_room_summary = []
-    recent_draws_with_hits = []
-    if selected_room_obj:
-        mn, mx = selected_room_obj.get_min_max_range()
-        scope_rf = normalize_bingo_room_filter(room_filter) if room_filter else 'all'
-        opened_in_selected, opened_set = get_effective_drawn_list_and_set(selected_room_obj, scope_rf)
-        opened_in_selected = sorted(opened_in_selected)
-        unopened_numbers = [n for n in range(mn, mx + 1) if n not in opened_set]
-        drawn_by_room_summary = _build_bingo_drawn_by_room(selected_room_obj)
-        recent_draws_with_hits = list(
-            selected_room_obj.drawn_numbers.select_related('drawn_by_student').order_by('-created_at', '-id')[:40]
-        )
-
-    return {
-        'stats_bingo_rooms': BingoRoom.objects.filter(academic_year=cur_yr),
-        'stats_selected_classroom': room_filter,
-        'stats_selected_group': group_filter,
-        'stats_selected_room_obj': selected_room_obj,
-        'stats_all_freq': all_freq,
-        'stats_student_pick_freq': student_pick_freq,
-        'stats_winners_by_room': w_by_room,
-        'stats_winners_by_group': w_by_group,
-        'stats_unopened_numbers': unopened_numbers,
-        'stats_opened_in_selected': opened_in_selected,
-        'stats_drawn_by_room_summary': drawn_by_room_summary,
-        'stats_recent_draws_with_hits': recent_draws_with_hits,
-        'stats_recent_student_picks': list(student_pick_qs.order_by('-created_at')[:20]),
-        'bingo_rooms': BingoRoom.objects.filter(academic_year=cur_yr),
-        'selected_classroom': room_filter,
-        'selected_group': group_filter,
-        'selected_room_obj': selected_room_obj,
-        'all_freq': all_freq,
-        'student_pick_freq': student_pick_freq,
-        'winners_by_group': w_by_group,
-        'unopened_numbers': unopened_numbers,
-        'opened_in_selected': opened_in_selected,
-        'drawn_by_room_summary': drawn_by_room_summary,
-        'recent_draws_with_hits': recent_draws_with_hits,
-        'recent_student_picks': list(student_pick_qs.order_by('-created_at')[:20]),
-    }
-
-
-@teacher_required
-def teacher_bingo_manage_view(request):
-    setting = SystemSetting.get()
-    classrooms = Classroom.objects.all()
-    if request.method == 'POST':
-        action = request.POST.get('action')
-        if action == 'toggle_main_menu':
-            setting.bingo_menu_open = not setting.bingo_menu_open
-            setting.save(update_fields=['bingo_menu_open'])
-            messages.success(request, 'อัปเดตสถานะการเปิด/ปิดเมนู Bingo เรียบร้อยแล้ว')
-            return redirect('core:teacher_bingo_manage')
-
-        elif action == 'create_room':
-            c_id = request.POST.get('classroom_id')
-            room_obj = Classroom.objects.filter(pk=c_id).first() if c_id else None
-            is_grade_wide = (request.POST.get('is_grade_wide') == '1') or (room_obj is None)
-            if is_grade_wide:
-                room_obj = None
-            continuous_play = (request.POST.get('continuous_play', '1') == '1')
-            patterns = request.POST.getlist('win_patterns') or ['all']
-            custom_size = max(2, min(12, int(request.POST.get('size') or 5)))
-            num_range_str = (request.POST.get('number_range') or f'1-{max(36, custom_size * custom_size + 10)}').strip()
-            room = BingoRoom.objects.create(
-                title=(request.POST.get('title') or 'Bingo พร้อมกันทั้งระดับสายชั้น ม.4').strip(),
-                academic_year=get_current_academic_year(),
-                classroom=room_obj,
-                is_grade_wide=is_grade_wide,
-                continuous_play=continuous_play,
-                group_filter=(request.POST.get('group_filter') or '').strip(),
-                size=custom_size,
-                number_range=num_range_str,
-                win_patterns=','.join(patterns),
-                special_corner_center_rule=request.POST.get('special_corner_center_rule', 'student_fill_protected'),
-                draw_condition=request.POST.get('draw_condition', 'normal'),
-                allow_student_pick=(request.POST.get('allow_student_pick') == '1'),
-                status=BingoRoom.STATUS_OPEN,
-                created_by=request.user,
-            )
-            messages.success(request, f'สร้างห้อง Bingo "{room.title}" (ตาราง {room.size}×{room.size} เล่นต่อเนื่องทั้งระดับ) เรียบร้อยแล้ว')
-            return redirect('core:teacher_bingo_control', room_id=room.id)
-
-        elif action == 'reset_room':
-            room = get_object_or_404(BingoRoom, pk=request.POST.get('room_id'))
-            room.drawn_numbers.all().delete()
-            room.winners.all().delete()
-            room.active_picker_student = None
-            room.active_picker_room_code = ''
-            room.active_picker_granted_at = None
-            room.active_picker_accepted = False
-            room.last_picker_event = ''
-            room.status = BingoRoom.STATUS_OPEN
-            room.save(update_fields=['status', 'active_picker_student', 'active_picker_room_code', 'active_picker_granted_at', 'active_picker_accepted', 'last_picker_event'])
-            messages.info(request, f'รีเซ็ตเลขที่ออกในห้อง "{room.title}" เรียบร้อยแล้ว')
-            return redirect('core:teacher_bingo_manage')
-
-    cur_yr = get_current_academic_year()
-    rooms = BingoRoom.objects.filter(academic_year=cur_yr).annotate(card_count=Count('cards', distinct=True), winner_count=Count('winners', distinct=True)).all()
-    stats_ctx = _build_bingo_stats_context(request)
-    active_tab = (request.GET.get('tab') or ('stats' if (request.GET.get('classroom') or request.GET.get('group') or request.GET.get('bingo_room_id')) else 'rooms')).strip()
-    return render(request, 'teacher/bingo_manage.html', {
-        **stats_ctx,
-        'winners_by_room': stats_ctx['stats_winners_by_room'],
-        'rooms': rooms,
-        'classrooms': classrooms,
-        'active_tab': active_tab,
-    })
-
-
-@teacher_required
-def teacher_bingo_control_view(request, room_id):
-    """หน้าจอวงล้อออกเลข Bingo สำหรับผู้ดูแล รองรับ filter ออกเลขรายห้อง + ดูสถิติ + ให้สิทธิ์นักเรียนเลขที่ X ออกเลข"""
-    room = get_object_or_404(BingoRoom, pk=room_id)
-    default_rf = room.classroom.code if room.classroom else (get_latest_attendance_room_code() or 'all')
-    selected_room_filter = normalize_bingo_room_filter(
-        request.GET.get('room_filter') or request.POST.get('room_filter') or default_rf
-    )
-
-    if request.method == 'POST':
-        action = request.POST.get('action')
-        if action == 'update_settings':
-            room.draw_condition = request.POST.get('draw_condition', room.draw_condition)
-            room.allow_student_pick = (request.POST.get('allow_student_pick') == '1')
-            room.continuous_play = (request.POST.get('continuous_play', '1') == '1')
-            room.status = request.POST.get('status', room.status)
-            room.save(update_fields=['draw_condition', 'allow_student_pick', 'continuous_play', 'status'])
-            messages.success(request, 'อัปเดตการตั้งค่าห้อง Bingo เรียบร้อยแล้ว')
-            return redirect(f'/teacher/bingo/{room.id}/control/?room_filter={selected_room_filter}')
-        elif action == 'reset_drawn':
-            reset_scope = normalize_bingo_room_filter(request.POST.get('reset_scope') or 'all')
-            if reset_scope == 'all':
-                room.drawn_numbers.all().delete()
-                room.winners.all().delete()
-                room.active_picker_student = None
-                room.active_picker_room_code = ''
-                room.active_picker_accepted = False
-                room.active_picker_granted_at = None
-                room.last_picker_event = ''
-                room.status = BingoRoom.STATUS_OPEN
-                room.save(update_fields=['status', 'active_picker_student', 'active_picker_room_code', 'active_picker_accepted', 'active_picker_granted_at', 'last_picker_event'])
-                messages.info(request, 'เริ่มรอบใหม่ทุกห้องเรียบร้อยแล้ว (ล้างเลขที่ออกและผู้ชนะทั้งหมด คงตารางนักเรียนเดิมไว้)')
-            else:
-                room.drawn_numbers.filter(target_room_code=reset_scope).delete()
-                room.winners.filter(room_code=reset_scope).delete()
-                messages.info(request, f'ล้างเลขที่ออกและผู้ชนะเฉพาะห้อง {get_bingo_room_label(reset_scope)} เรียบร้อยแล้ว')
-            return redirect(f'/teacher/bingo/{room.id}/control/?room_filter={selected_room_filter}')
-        elif action == 'reset_all_new_game':
-            room.drawn_numbers.all().delete()
-            room.winners.all().delete()
-            room.cards.all().delete()
-            room.active_picker_student = None
-            room.active_picker_room_code = ''
-            room.active_picker_granted_at = None
-            room.active_picker_accepted = False
-            room.last_picker_event = ''
-            room.status = BingoRoom.STATUS_OPEN
-            room.save(update_fields=['status', 'active_picker_student', 'active_picker_room_code', 'active_picker_granted_at', 'active_picker_accepted', 'last_picker_event'])
-            messages.info(request, 'เริ่มเกมใหม่ทั้งหมดเรียบร้อยแล้ว (ล้างเลขที่ออก ผู้ชนะ และตาราง Bingo ของนักเรียนทั้งหมด)')
-            return redirect(f'/teacher/bingo/{room.id}/control/?room_filter={selected_room_filter}')
-
-    mn, mx = room.get_min_max_range()
-    drawn_qs = get_effective_drawn_qs(room, selected_room_filter).select_related('drawn_by_student')
-    drawn_nums, drawn_set = get_effective_drawn_list_and_set(room, selected_room_filter)
-    unopened_nums = [x for x in range(mn, mx + 1) if x not in drawn_set]
-    cards = room.cards.select_related('student', 'student__classroom').order_by('student__room_code', 'student__class_number')
-    cards_count_in_scope = cards.count() if selected_room_filter == 'all' else cards.filter(student__room_code=selected_room_filter).count()
-
-    room_card_students = [
-        {
-            'id': c.student.id,
-            'class_number': c.student.class_number,
-            'name': c.student.get_full_name(),
-            'room_code': c.student.room_code,
-            'room_display': c.student.room_display,
-        }
-        for c in cards
-    ]
-
-    winners_all = room.winners.select_related('student', 'student__classroom').order_by('rank_order')
-    winners = winners_all if selected_room_filter == 'all' else winners_all.filter(room_code=selected_room_filter)
-
-    winners_grouped = {}
-    for w in winners:
-        rc = w.room_code or w.student.room_code or '99'
-        r_label = w.student.room_display
-        winners_grouped.setdefault((int(rc) if rc.isdigit() else 99, r_label), []).append(w)
-    winners_by_room = [(k[1], v) for k, v in sorted(winners_grouped.items(), key=lambda x: x[0])]
-
-    cards_grouped = {}
-    for c in cards:
-        rc = c.student.room_code or '99'
-        r_label = c.student.room_display
-        key = (int(rc) if rc.isdigit() else 99, r_label)
-        cards_grouped[key] = cards_grouped.get(key, 0) + 1
-    room_cards_summary = [(k[1], v) for k, v in sorted(cards_grouped.items(), key=lambda x: x[0])]
-
-    latest_drawn = drawn_qs.last()
-    latest_hit_stats = compute_bingo_number_hits(room, latest_drawn.number, selected_room_filter) if latest_drawn else None
-    stats_ctx = _build_bingo_stats_context(request, default_room=room)
-    all_rooms_qs = Classroom.objects.all()
-    picker_room_default = selected_room_filter if selected_room_filter != 'all' else (get_latest_attendance_room_code() or (all_rooms_qs.first().code if all_rooms_qs.exists() else '01'))
-
-    return render(request, 'teacher/bingo_control.html', {
-        **stats_ctx,
-        'room': room,
-        'classrooms': all_rooms_qs,
-        'selected_room_filter': selected_room_filter,
-        'selected_room_label': get_bingo_room_label(selected_room_filter),
-        'picker_room_default': picker_room_default,
-        'room_card_students': room_card_students,
-        'active_picker': room.active_picker_student,
-        'drawn_qs': drawn_qs,
-        'drawn_json': json.dumps(drawn_nums),
-        'drawn_scope_json': json.dumps(_build_bingo_drawn_scope_map(room, selected_room_filter)),
-        'drawn_by_room': _build_bingo_drawn_by_room(room),
-        'latest_hit_stats': latest_hit_stats,
-        'unopened_nums': unopened_nums,
-        'min_num': mn,
-        'max_num': mx,
-        'all_range': list(range(mn, mx + 1)),
-        'cards': cards,
-        'cards_count_in_scope': cards_count_in_scope,
-        'winners': winners,
-        'winners_by_room': winners_by_room,
-        'room_cards_summary': room_cards_summary,
-    })
-
-
-@teacher_required
-def teacher_bingo_stats_view(request):
-    """หน้าสถิติ Bingo สำหรับผู้ดูแล"""
-    stats_ctx = _build_bingo_stats_context(request)
-    return render(request, 'teacher/bingo_stats.html', {
-        **stats_ctx,
-        'classrooms': Classroom.objects.all(),
-        'winners_by_room': stats_ctx['stats_winners_by_room'],
-    })
 
 
 # =============================================================================
 # (ฝั่งครู) จัดการระบบสุ่ม Debsirin Lotto (ใช้เลขประจำตัวนักเรียน 5 หลัก)
 # =============================================================================
-def _get_lotto_pending_points(session):
-    rule = ScoreRule.objects.filter(code='lotto_picked', is_active=True).first()
-    if rule:
-        return float(rule.signed_points)
-    return float(session.bonus_points or 1.0)
-
-
-def _parse_lotto_filter_params(data, session=None):
-    """แยกค่าตัวกรองการสุ่ม ID LOTTO ทั้ง 4 ข้อจาก request params (POST หรือ GET)"""
-    act_raw = (data.get('filter_activity_id') or '').strip()
-    act_id = int(act_raw) if act_raw.isdigit() else (session.filter_activity_id if session and 'filter_activity_id' not in data else None)
-    x_raw = (data.get('filter_last_x_count') or '').strip()
-    x_cnt = max(1, min(50, int(x_raw))) if x_raw.isdigit() else (session.filter_last_x_count if session else 5)
-    cdate = _parse_check_date(data.get('filter_check_date')) if data.get('filter_check_date') else (session.filter_check_date if session and session.filter_check_date else timezone.localdate())
-    return {
-        'filter_submitted_activity': (data.get('filter_submitted_activity') == '1'),
-        'filter_activity_id': act_id,
-        'filter_exclude_last_x': (data.get('filter_exclude_last_x') == '1'),
-        'filter_last_x_count': x_cnt,
-        'filter_material_checked': (data.get('filter_material_checked') == '1'),
-        'filter_presented_activity': (data.get('filter_presented_activity') == '1'),
-        'filter_check_date': cdate,
-    }
-
-
-@teacher_required
-def teacher_lotto_manage_view(request):
-    setting = SystemSetting.get()
-    classrooms = Classroom.objects.all()
-
-    if request.method == 'POST':
-        action = request.POST.get('action')
-        if action == 'toggle_main_menu':
-            setting.lotto_menu_open = not setting.lotto_menu_open
-            setting.save(update_fields=['lotto_menu_open'])
-            messages.success(request, 'อัปเดตการเปิด/ปิดเมนู ID LOTTO เรียบร้อยแล้ว')
-            return redirect('core:teacher_lotto_manage')
-
-        elif action == 'create_session':
-            cid = request.POST.get('classroom_id')
-            room_obj = Classroom.objects.filter(pk=cid).first() if cid else None
-            fp = _parse_lotto_filter_params(request.POST)
-            sess = LottoSession.objects.create(
-                title=(request.POST.get('title') or 'ID LOTTO').strip(),
-                academic_year=get_current_academic_year(),
-                classroom=room_obj,
-                group_filter=(request.POST.get('group_filter') or '').strip(),
-                winner_count=int(request.POST.get('winner_count') or 5),
-                only_never_picked_in_session=(request.POST.get('only_never_picked') == '1'),
-                bonus_points=float(request.POST.get('bonus_points') or 1.0),
-                filter_submitted_activity=fp['filter_submitted_activity'],
-                filter_activity_id=fp['filter_activity_id'],
-                filter_exclude_last_x=fp['filter_exclude_last_x'],
-                filter_last_x_count=fp['filter_last_x_count'],
-                filter_material_checked=fp['filter_material_checked'],
-                filter_presented_activity=fp['filter_presented_activity'],
-                filter_check_date=fp['filter_check_date'],
-                is_open=True,
-                created_by=request.user,
-            )
-            messages.success(request, f'สร้างรอบการสุ่ม "{sess.title}" เรียบร้อยแล้ว')
-            return redirect(f'/teacher/lotto/?session_id={sess.id}')
-
-        elif action == 'update_filters':
-            sess = get_object_or_404(LottoSession, pk=request.POST.get('session_id'))
-            fp = _parse_lotto_filter_params(request.POST, sess)
-            for k, v in fp.items():
-                setattr(sess, k, v)
-            sess.save(update_fields=list(fp.keys()))
-            messages.success(request, 'อัปเดตเงื่อนไขตัวกรองการสุ่ม ID LOTTO เรียบร้อยแล้ว')
-            return redirect(f'/teacher/lotto/?session_id={sess.id}')
-
-        elif action == 'finalize_scores':
-            sess = get_object_or_404(LottoSession, pk=request.POST.get('session_id'))
-            try:
-                awarded, pts_each = finalize_lotto_session_scores(sess, teacher_user=request.user)
-                if not awarded:
-                    messages.info(request, 'ไม่มีรายชื่อรอสรุปคะแนนเพิ่มเติมในรอบนี้ (ผู้ที่ถูกลบออกจะไม่ได้รับคะแนน)')
-                else:
-                    messages.success(
-                        request,
-                        f'สรุปคะแนน ID LOTTO "{sess.title}" สำเร็จ! มอบ +{pts_each:g} คะแนน ให้นักเรียนที่คงเหลือ {len(awarded)} คนเรียบร้อยแล้ว'
-                    )
-            except ValueError as e:
-                messages.error(request, str(e))
-            return redirect(f'/teacher/lotto/?session_id={sess.id}')
-
-    cur_yr = get_current_academic_year()
-    sessions = LottoSession.objects.filter(academic_year=cur_yr).select_related('classroom', 'filter_activity').all()
-    sel_id = request.GET.get('session_id')
-    current_session = sessions.filter(pk=sel_id).first() if sel_id else sessions.first()
-
-    results = []
-    removed_results = []
-    candidate_count = 0
-    pending_count = 0
-    awarded_count = 0
-    effective_bonus_points = 1.0
-    if current_session:
-        results = current_session.results.filter(removed=False).select_related('student').order_by('-order_index')
-        removed_results = current_session.results.filter(removed=True).select_related('student').order_by('-created_at')
-        pending_count = current_session.results.filter(removed=False, is_awarded=False).count()
-        awarded_count = current_session.results.filter(removed=False, is_awarded=True).count()
-        effective_bonus_points = _get_lotto_pending_points(current_session)
-        candidate_count = get_lotto_eligible_students_qs(current_session).count()
-
-    return render(request, 'teacher/lotto_manage.html', {
-        'classrooms': classrooms,
-        'activities': LearningActivity.objects.filter(academic_year=cur_yr).order_by('id'),
-        'today_str': timezone.localdate().strftime('%Y-%m-%d'),
-        'sessions': sessions,
-        'current_session': current_session,
-        'results': results,
-        'removed_results': removed_results,
-        'candidate_count': candidate_count,
-        'pending_count': pending_count,
-        'awarded_count': awarded_count,
-        'effective_bonus_points': effective_bonus_points,
-    })
-
-
-@teacher_required
-@require_POST
-def api_lotto_draw(request, session_id):
-    """
-    สุ่มนักเรียน ID LOTTO จากรายชื่อตามเงื่อนไข (ห้อง/กลุ่ม/ยังไม่เคยถูกสุ่ม + ตัวกรองส่งงาน/ไม่ใช่ X คนสุดท้าย/ตรวจสอบแล้ว/นำเสนอแล้ว)
-    - สร้างผลสุ่มในสถานะรอสรุป (is_awarded=False, ยังไม่บวกคะแนน จนกว่าครูจะกดปุ่มสรุปเพื่อให้คะแนน)
-    """
-    session = get_object_or_404(LottoSession, pk=session_id)
-    if 'filters_present' in request.POST:
-        fp = _parse_lotto_filter_params(request.POST, session)
-        for k, v in fp.items():
-            setattr(session, k, v)
-        session.save(update_fields=list(fp.keys()))
-
-    cand_qs = get_lotto_eligible_students_qs(session)
-
-    pool = list(cand_qs)
-    if not pool:
-        return JsonResponse({'ok': False, 'error': 'ไม่มีรายชื่อนักเรียนที่ตรงตามเงื่อนไขคงเหลือให้สุ่มแล้ว'}, status=400)
-
-    lucky_student = random.choice(pool)
-    next_order = session.results.count() + 1
-    pending_points = _get_lotto_pending_points(session)
-
-    res = LottoResult.objects.create(
-        session=session,
-        student=lucky_student,
-        order_index=next_order,
-        points_awarded=0.0,
-        is_awarded=False,
-    )
-
-    pending_count = session.results.filter(removed=False, is_awarded=False).count()
-    awarded_count = session.results.filter(removed=False, is_awarded=True).count()
-    sid_5 = (lucky_student.student_id or '00000').zfill(5)
-    return JsonResponse({
-        'ok': True,
-        'result_id': res.id,
-        'order_index': res.order_index,
-        'student_id': sid_5,
-        'digits_6': sid_5.zfill(6),
-        'full_name': lucky_student.get_full_name(),
-        'room_display': lucky_student.room_display,
-        'class_number': lucky_student.class_number,
-        'group_name': lucky_student.group_name,
-        'avatar_url': lucky_student.avatar_url,
-        'avatar_initial': lucky_student.avatar_initial,
-        'points_awarded': 0.0,
-        'pending_points': pending_points,
-        'is_awarded': False,
-        'pending_count': pending_count,
-        'awarded_count': awarded_count,
-        'total_score': lucky_student.total_score,
-        'remaining_candidates': len(pool) - 1,
-        'created_at': res.created_at.strftime('%H:%M:%S'),
-    })
-
-
-@teacher_required
-@require_POST
-def api_lotto_remove_result(request, session_id):
-    """
-    ลบชื่อนักเรียนออกจากรายการสุ่ม (เช่น นักเรียนไม่อยู่ในห้อง / ลาป่วย)
-    - ถ้ายังไม่ได้สรุปคะแนน -> ลบออกโดยไม่เคยบวกคะแนน
-    - ถ้าสรุปคะแนนไปแล้ว -> ดึงคะแนนคืน
-    """
-    session = get_object_or_404(LottoSession, pk=session_id)
-    result_id = request.POST.get('result_id')
-    reason = (request.POST.get('reason') or 'ไม่อยู่ในห้องเรียน / สละสิทธิ์').strip()
-
-    res = get_object_or_404(LottoResult, pk=result_id, session=session)
-    if not res.removed:
-        res.removed = True
-        res.removed_reason = reason
-        if res.is_awarded and res.points_awarded:
-            rev_pts = -abs(res.points_awarded)
-            ScoreLog.objects.create(
-                student=res.student,
-                academic_year=session.academic_year or get_current_academic_year(),
-                points=rev_pts,
-                reason=f'ยกเลิกผลสุ่ม ID LOTTO รอบ "{session.title}" เหตุผล: {reason}',
-                source_module='lotto',
-                awarded_by=request.user,
-            )
-            res.is_awarded = False
-            res.points_awarded = 0.0
-        res.save(update_fields=['removed', 'removed_reason', 'is_awarded', 'points_awarded'])
-    return JsonResponse({
-        'ok': True,
-        'result_id': res.id,
-        'student_name': res.student.get_full_name(),
-        'reason': res.removed_reason,
-        'pending_count': session.results.filter(removed=False, is_awarded=False).count(),
-        'awarded_count': session.results.filter(removed=False, is_awarded=True).count(),
-    })
-
-
-@teacher_required
-@require_POST
-def api_lotto_finalize(request, session_id):
-    """ปุ่มสรุปเพื่อให้คะแนนนักเรียนที่สุ่มได้ทั้งหมดในรอบนี้ (ไม่นับรายชื่อที่ถูกลบออก)"""
-    session = get_object_or_404(LottoSession, pk=session_id)
-    try:
-        awarded, pts_each = finalize_lotto_session_scores(session, teacher_user=request.user)
-    except ValueError as e:
-        return JsonResponse({'ok': False, 'error': str(e)}, status=400)
-    total_awarded = session.results.filter(removed=False, is_awarded=True).count()
-    return JsonResponse({
-        'ok': True,
-        'awarded_count': len(awarded),
-        'total_awarded_in_session': total_awarded,
-        'pending_count': 0,
-        'points_each': pts_each,
-        'awarded_result_ids': [r.id for r in awarded],
-        'message': (
-            f'สรุปคะแนน ID LOTTO สำเร็จ! มอบ +{pts_each:g} คะแนน ให้ผู้โชคดี {len(awarded)} คน'
-            if awarded else 'ไม่มีรายชื่อรอสรุปคะแนนเพิ่มเติม'
-        ),
-    })
-
-
-@login_required
-def api_lotto_state(request, session_id):
-    session = get_object_or_404(LottoSession, pk=session_id)
-    pending_points = _get_lotto_pending_points(session)
-    override_filters = None
-    if request.GET.get('filters_present') == '1':
-        override_filters = _parse_lotto_filter_params(request.GET, session)
-    cand_count = get_lotto_eligible_students_qs(session, override_filters=override_filters).count()
-    active_results = [
-        {
-            'id': r.id,
-            'order_index': r.order_index,
-            'student_id': (r.student.student_id or '').zfill(5),
-            'full_name': r.student.get_full_name(),
-            'room_display': r.student.room_display,
-            'class_number': r.student.class_number,
-            'avatar_url': r.student.avatar_url,
-            'avatar_initial': r.student.avatar_initial,
-            'points_awarded': r.points_awarded,
-            'pending_points': pending_points,
-            'is_awarded': r.is_awarded,
-            'time': r.created_at.strftime('%H:%M:%S'),
-        }
-        for r in session.results.filter(removed=False).select_related('student').order_by('-order_index')
-    ]
-    return JsonResponse({
-        'ok': True,
-        'session_title': session.title,
-        'candidate_count': cand_count,
-        'results': active_results,
-    })
 
 
 # =============================================================================
@@ -6328,10 +7508,11 @@ def api_lotto_state(request, session_id):
 @admin_required
 def admin_manage_staff_view(request):
     """
-    A.2 จัดการ Admin/ผู้ดูแล:
+    A.2 จัดการผู้ดูแล (รวมตั้งค่า 1-Session ต่อบัญชี และ Session ออนไลน์):
     - เพิ่มบัญชีด้วย username/password หรือระบุเป็นอีเมลโรงเรียน @debsirin.ac.th
-    - กรณีเพิ่มด้วยอีเมลโรงเรียน ผู้ใช้สามารถล็อกอินผ่าน Google OAuth ได้ในภายหลัง
+    - ตั้งค่านโยบายจำกัด 1 Session ต่อบัญชี และตัดการเชื่อมต่อ Session ที่ออนไลน์อยู่
     """
+    setting = SystemSetting.get()
     if request.method == 'POST':
         action = request.POST.get('action')
         if action == 'create_staff':
@@ -6376,9 +7557,29 @@ def admin_manage_staff_view(request):
                 messages.info(request, 'ลบบัญชีผู้ดูแลเรียบร้อยแล้ว')
             return redirect('core:admin_manage_staff')
 
+        elif action == 'save_policy':
+            setting.enforce_single_session_student = (request.POST.get('enforce_single_session_student') == '1')
+            setting.enforce_single_session_staff = (request.POST.get('enforce_single_session_staff') == '1')
+            setting.save(update_fields=['enforce_single_session_student', 'enforce_single_session_staff'])
+            messages.success(request, 'บันทึกนโยบายจำกัด 1 Session ต่อบัญชีเรียบร้อยแล้ว')
+            return redirect('core:admin_manage_staff')
+
+        elif action == 'revoke_session':
+            sess = get_object_or_404(UserSession, pk=request.POST.get('session_id'))
+            sess.is_active = False
+            sess.save(update_fields=['is_active'])
+            User.objects.filter(pk=sess.user_id, current_session_key=sess.session_token).update(
+                current_session_key='', current_device_info=''
+            )
+            messages.info(request, f'ตัดการเชื่อมต่อ Session ของ {sess.user.get_full_name()} เรียบร้อยแล้ว')
+            return redirect('core:admin_manage_staff')
+
     staff_users = User.objects.filter(role__in=[User.ROLE_ADMIN, User.ROLE_TEACHER]).order_by('role', 'username')
+    active_sessions = UserSession.objects.filter(is_active=True).select_related('user').order_by('-last_active')[:60]
     return render(request, 'admin_panel/manage_staff.html', {
         'staff_users': staff_users,
+        'setting': setting,
+        'active_sessions': active_sessions,
     })
 
 
@@ -6388,11 +7589,70 @@ def admin_oauth_settings_view(request):
     ensure_academic_year_exists()
     setting = SystemSetting.get()
     if request.method == 'POST':
+        prev_sem = (setting.current_semester or SystemSetting.SEMESTER_2).strip()
         action = (request.POST.get('action') or 'save_all').strip()
+
+        def _save_eduprint_from_post(clear_key=False):
+            return update_eduprint_env_config(
+                base_url=request.POST.get('eduprint_api_base_url'),
+                new_api_key=request.POST.get('eduprint_api_key_new'),
+                clear_api_key=clear_key,
+                ttl_seconds=request.POST.get('eduprint_meta_ttl_seconds'),
+                timeout_seconds=request.POST.get('eduprint_api_timeout_seconds'),
+            )
+
+        if action == 'save_eduprint_api':
+            try:
+                _save_eduprint_from_post()
+                messages.success(request, 'บันทึกการตั้งค่า EDUPRINT API ลงไฟล์ .env และโหลดค่าใหม่เรียบร้อยแล้ว')
+            except ValueError as exc:
+                messages.error(request, str(exc))
+            return redirect(f"{reverse('core:admin_oauth_settings')}#setTabEduprint")
+
+        if action == 'clear_eduprint_key':
+            try:
+                _save_eduprint_from_post(clear_key=True)
+                messages.info(request, 'ล้างค่า EDUPRINT_API_KEY ในไฟล์ .env เรียบร้อยแล้ว')
+            except ValueError as exc:
+                messages.error(request, str(exc))
+            return redirect(f"{reverse('core:admin_oauth_settings')}#setTabEduprint")
+
+        if action == 'test_eduprint_api':
+            try:
+                _save_eduprint_from_post()
+            except ValueError as exc:
+                messages.error(request, str(exc))
+                return redirect(f"{reverse('core:admin_oauth_settings')}#setTabEduprint")
+            res = get_eduprint_client().sync(force=True)
+            if not res.get('ok'):
+                messages.error(request, f"ทดสอบเชื่อมต่อ EDUPRINT ไม่สำเร็จ: {res.get('error') or 'เชื่อมต่อไม่ได้'}")
+            elif res.get('is_offline_fallback'):
+                messages.warning(
+                    request,
+                    f"เชื่อมต่อ EDUPRINT ไม่ได้ ({res.get('warning') or 'โหมดออฟไลน์'}) — ใช้แคชสำรองในเครื่องแทน",
+                )
+            elif res.get('not_modified'):
+                messages.info(
+                    request,
+                    f"เชื่อมต่อ EDUPRINT สำเร็จ (304 Not Modified · data_version: {res.get('data_version') or '-'})",
+                )
+            else:
+                messages.success(
+                    request,
+                    f"เชื่อมต่อและซิงก์ EDUPRINT สำเร็จ: นักเรียน {res.get('student_count', 0)} คน, "
+                    f"ห้อง {res.get('room_count', 0)} ห้อง (data_version: {res.get('data_version') or '-'})",
+                )
+            return redirect(f"{reverse('core:admin_oauth_settings')}#setTabEduprint")
+
         if action == 'reset_theme_colors':
-            setting.theme_colors_json = '{}'
-            setting.save(update_fields=['theme_colors_json', 'updated_at'])
-            messages.success(request, 'รีเซ็ตชุดสีธีมของระบบกลับสู่สีมาตรฐานเรียบร้อยแล้ว')
+            target_sem = (request.POST.get('theme_editing_semester') or prev_sem).strip()
+            if target_sem == SystemSetting.SEMESTER_1:
+                setting.semester1_theme_colors_json = '{}'
+                setting.save(update_fields=['semester1_theme_colors_json', 'updated_at'])
+            else:
+                setting.theme_colors_json = '{}'
+                setting.save(update_fields=['theme_colors_json', 'updated_at'])
+            messages.success(request, f'รีเซ็ตชุดสีธีมภาคเรียนที่ {target_sem} กลับสู่สีมาตรฐานเรียบร้อยแล้ว')
             return redirect('core:admin_oauth_settings')
 
         if action == 'verify_default_gdrive':
@@ -6441,6 +7701,8 @@ def admin_oauth_settings_view(request):
         setting.gemini_api_key = (request.POST.get('gemini_api_key') or '').strip()
         setting.claude_api_key = (request.POST.get('claude_api_key') or '').strip()
         setting.attendance_check_ip_prefix = (request.POST.get('attendance_check_ip_prefix') or '').strip()
+        if 'allow_multi_room_attendance' in request.POST:
+            setting.allow_multi_room_attendance = (request.POST.get('allow_multi_room_attendance') == '1')
 
         raw_ay = (request.POST.get('current_academic_year') or '').strip()[:20]
         ay_error_msg = ''
@@ -6451,6 +7713,19 @@ def admin_oauth_settings_view(request):
             else:
                 ay_error_msg = f'ยังไม่ได้สร้างปีการศึกษา "{raw_ay}" กรุณากดปุ่ม "ขึ้นปีการศึกษาใหม่" เพื่อสร้างก่อนใช้งาน'
 
+        if request.POST.get('semester_config_present') == '1':
+            new_sem = (request.POST.get('current_semester') or '2').strip()
+            if new_sem not in (SystemSetting.SEMESTER_1, SystemSetting.SEMESTER_2):
+                new_sem = SystemSetting.SEMESTER_2
+            setting.current_semester = new_sem
+            setting.set_semester_rooms(SystemSetting.SEMESTER_1, request.POST.getlist('semester1_rooms'))
+            setting.set_semester_rooms(SystemSetting.SEMESTER_2, request.POST.getlist('semester2_rooms'))
+            raw_hr = (request.POST.get('homeroom_class_code') or '').strip()[:20]
+            setting.homeroom_class_code = raw_hr.zfill(2) if raw_hr.isdigit() and len(raw_hr) < 2 else raw_hr
+        elif 'homeroom_class_code' in request.POST:
+            raw_hr = (request.POST.get('homeroom_class_code') or '').strip()[:20]
+            setting.homeroom_class_code = raw_hr.zfill(2) if raw_hr.isdigit() and len(raw_hr) < 2 else raw_hr
+
         if 'gdrive_service_account_json' in request.POST:
             setting.gdrive_service_account_json = (request.POST.get('gdrive_service_account_json') or '').strip()
         if 'gdrive_default_folder_url' in request.POST:
@@ -6459,27 +7734,57 @@ def admin_oauth_settings_view(request):
                 setting.gdrive_default_folder_verified = False
             setting.gdrive_default_folder_url = new_gd_url
 
-        theme_data = setting.get_theme_colors()
-        for key in SystemSetting.DEFAULT_THEME_COLORS:
-            raw_hex = (request.POST.get(f'theme_{key}') or '').strip()
-            if re.match(r'^#[0-9a-fA-F]{6}$', raw_hex):
-                theme_data[key] = raw_hex
-        setting.theme_colors_json = json.dumps(theme_data, ensure_ascii=False)
+        theme_sem = (request.POST.get('theme_editing_semester') or prev_sem).strip()
+        if any(f'theme_{k}' in request.POST for k in SystemSetting.DEFAULT_THEME_COLORS):
+            theme_data = setting.get_theme_colors(theme_sem)
+            for key in SystemSetting.DEFAULT_THEME_COLORS:
+                raw_hex = (request.POST.get(f'theme_{key}') or '').strip()
+                if re.match(r'^#[0-9a-fA-F]{6}$', raw_hex):
+                    theme_data[key] = raw_hex
+            if theme_sem == SystemSetting.SEMESTER_1:
+                setting.semester1_theme_colors_json = json.dumps(theme_data, ensure_ascii=False)
+            else:
+                setting.theme_colors_json = json.dumps(theme_data, ensure_ascii=False)
         setting.save()
+        if setting.current_semester == SystemSetting.SEMESTER_1:
+            ensure_default_clang_lessons(academic_year=setting.current_academic_year, created_by=request.user)
+            ensure_video_worksheets_from_lessons(
+                academic_year=setting.current_academic_year,
+                semester=SystemSetting.SEMESTER_1,
+                created_by=request.user,
+            )
+        eduprint_err_msg = ''
+        if request.POST.get('eduprint_config_present') == '1':
+            try:
+                _save_eduprint_from_post()
+            except ValueError as exc:
+                eduprint_err_msg = str(exc)
+
         if ay_error_msg:
             messages.error(request, ay_error_msg)
+        elif eduprint_err_msg:
+            messages.error(request, eduprint_err_msg)
         else:
-            messages.success(request, 'บันทึกการตั้งค่าระบบ สีธีม Google OAuth AI API และ Google Drive เรียบร้อยแล้ว')
+            messages.success(request, 'บันทึกการตั้งค่าระบบ ปีการศึกษา ภาคเรียน สีธีม Google OAuth AI API และ Google Drive เรียบร้อยแล้ว')
         return redirect('core:admin_oauth_settings')
 
     cur_yr = (setting.current_academic_year or '2569').strip()
     academic_years = list(AcademicYear.objects.order_by('-year', '-created_at'))
     suggested_next_year = str(int(cur_yr) + 1) if cur_yr.isdigit() else f'{cur_yr}_new'
+    oauth_cfg = get_google_oauth_config(setting)
+    classrooms_all = list(Classroom.objects.all().order_by('grade_level', 'code'))
     return render(request, 'admin_panel/oauth_settings.html', {
         'setting': setting,
-        'theme_colors': setting.get_theme_colors(),
+        'theme_colors': setting.get_theme_colors(setting.current_semester),
         'academic_years': academic_years,
         'suggested_next_year': suggested_next_year,
+        'google_oauth_config': oauth_cfg,
+        'google_oauth_redirect_uri': build_google_oauth_redirect_uri(request),
+        'classrooms_all': classrooms_all,
+        'semester1_rooms': set(setting.get_semester_rooms(SystemSetting.SEMESTER_1)),
+        'semester2_rooms': set(setting.get_semester_rooms(SystemSetting.SEMESTER_2)),
+        'eduprint_config': get_eduprint_config_summary(),
+        'eduprint_status': get_eduprint_client().get_status(),
     })
 
 
@@ -6549,8 +7854,12 @@ def admin_rank_settings_view(request):
         messages.success(request, 'บันทึกการตั้งค่าระดับตามช่วงคะแนน (%) และรูปถ้วยรางวัลเรียบร้อยแล้ว')
         return redirect('core:admin_rank_settings')
 
-    periods = list(ScorePeriod.objects.filter(academic_year=get_current_academic_year()).order_by('order_no', 'id'))
-    overall_max = round(sum(float(p.max_score or 0.0) for p in periods), 2)
+    periods = list(
+        ScorePeriod.objects.filter(academic_year=get_current_academic_year(), semester=get_current_semester()).order_by('order_no', 'id')
+    )
+    for p in periods:
+        p.effective_max = get_effective_period_max_score(p)
+    overall_max = round(sum(float(p.effective_max or 0.0) for p in periods), 2)
     return render(request, 'admin_panel/rank_settings.html', {
         'tiers': tiers,
         'periods': periods,
@@ -6617,6 +7926,17 @@ def admin_data_files_view(request):
             try:
                 ay = switch_current_academic_year(tgt_y)
                 messages.success(request, f'สลับปีการศึกษาปัจจุบันเป็น "{ay.year}" เรียบร้อยแล้ว')
+            except ValueError as ex:
+                messages.error(request, str(ex))
+            return redirect('core:admin_data_files')
+
+        if action == 'edit_academic_year':
+            tgt_y = (request.POST.get('target_year') or '').strip()
+            new_title = (request.POST.get('new_title') or '').strip()
+            new_year_code = (request.POST.get('new_year_code') or '').strip()
+            try:
+                ay = update_academic_year_info(tgt_y, new_title=new_title, new_year_code=new_year_code)
+                messages.success(request, f'อัปเดตข้อมูลปีการศึกษา "{ay.year}" ({ay.title}) เรียบร้อยแล้ว')
             except ValueError as ex:
                 messages.error(request, str(ex))
             return redirect('core:admin_data_files')
@@ -6691,7 +8011,7 @@ def admin_data_files_view(request):
         for l_obj in source_lessons:
             l_obj.already_copied = (l_obj.id in copied_lesson_ids)
         source_activities = list(
-            LearningActivity.objects.filter(academic_year=copy_source_year).select_related('score_period').order_by('id')
+            LearningActivity.objects.filter(academic_year=copy_source_year).select_related('score_period').order_by('order_no', 'id')
         )
         for a_obj in source_activities:
             a_obj.already_copied = (a_obj.id in copied_activity_ids)
@@ -6708,3 +8028,387 @@ def admin_data_files_view(request):
         'source_activities': source_activities,
         **summary,
     })
+
+
+# =============================================================================
+# เมนูการทำงาน (ครู / Admin): สร้างสรุปการลงคะแนนจาก Google Form & Sheet
+# =============================================================================
+def _apply_vote_sheet_data(report, headers, rows, auto_populate_questions=True):
+    """อัปเดตข้อมูลจาก Sheet/CSV/Excel ลง VoteSummaryReport และตรวจจับคำถามอัตโนมัติ (ถ้ายังไม่มี)"""
+    report.cached_headers_json = json.dumps(headers, ensure_ascii=False)
+    report.cached_rows_json = json.dumps(rows, ensure_ascii=False)
+    report.last_synced_at = timezone.now()
+
+    schema = auto_detect_vote_schema(headers, rows)
+    norm_headers = {normalize_header_text(h): h for h in headers}
+    for attr, schema_key in (
+        ('id_column_name', 'id_column_name'),
+        ('room_column_name', 'room_column_name'),
+        ('number_column_name', 'number_column_name'),
+        ('email_column_name', 'email_column_name'),
+    ):
+        cur_col = getattr(report, attr, '') or ''
+        cur_norm = normalize_header_text(cur_col)
+        if cur_col and cur_col in headers:
+            continue
+        if cur_col and cur_norm in norm_headers:
+            setattr(report, attr, norm_headers[cur_norm])
+        elif schema[schema_key]:
+            setattr(report, attr, schema[schema_key])
+    report.save()
+
+    if auto_populate_questions and not report.questions.exists():
+        for idx, q_meta in enumerate(schema['questions'], start=1):
+            VoteSummaryQuestion.objects.create(
+                report=report,
+                order_no=idx,
+                title=q_meta['title'][:300],
+                sheet_column_name=q_meta['sheet_column_name'][:250],
+                question_type=q_meta['question_type'],
+                options_json=json.dumps(q_meta.get('options') or [], ensure_ascii=False),
+                include_in_report=True,
+            )
+
+
+@teacher_required
+def teacher_vote_summary_template_view(request, report_id=None):
+    """ดาวน์โหลด Template สำหรับนำเข้าข้อมูลสรุปการลงคะแนน (.xlsx / .csv)"""
+    report = get_object_or_404(VoteSummaryReport, pk=report_id) if report_id else None
+    fmt = (request.GET.get('fmt') or 'xlsx').strip().lower()
+    suffix = f'_{report.id}' if report else '_standard'
+    if fmt == 'csv':
+        headers, rows = build_vote_summary_template_data(report=report)
+        return csv_template_response(headers, rows, f'template_vote_summary{suffix}.csv')
+    wb = build_vote_summary_template_workbook(report=report)
+    return workbook_response(wb, f'template_vote_summary{suffix}.xlsx')
+
+
+@teacher_required
+def teacher_vote_summary_list_view(request):
+    """หน้ารายการและสร้างสรุปการลงคะแนน (เมนู การทำงาน -> สร้างสรุปการลงคะแนน)"""
+    cur_yr = get_current_academic_year()
+    cur_sem = get_current_semester()
+
+    if request.method == 'POST':
+        action = (request.POST.get('action') or 'create_report').strip()
+        if action == 'delete_report':
+            rep = get_object_or_404(VoteSummaryReport, pk=_safe_int(request.POST.get('report_id'), 0))
+            t_name = rep.title
+            rep.delete()
+            messages.info(request, f'ลบสรุปการลงคะแนน "{t_name}" เรียบร้อยแล้ว')
+            return redirect('core:teacher_vote_summary_list')
+
+        title = (request.POST.get('title') or '').strip()
+        if not title:
+            messages.error(request, 'กรุณาระบุชื่อรายงาน / โครงการ')
+            return redirect('core:teacher_vote_summary_list')
+
+        rep = VoteSummaryReport.objects.create(
+            title=title[:250],
+            subtitle=(request.POST.get('subtitle') or '').strip()[:250],
+            event_date_text=(request.POST.get('event_date_text') or '').strip()[:150],
+            organization_name=(request.POST.get('organization_name') or 'โรงเรียนเทพศิรินทร์').strip()[:200],
+            prepared_by=(request.POST.get('prepared_by') or 'ศูนย์คอมพิวเตอร์โรงเรียนเทพศิรินทร์').strip()[:200],
+            academic_year=(request.POST.get('academic_year') or cur_yr).strip()[:20] or cur_yr,
+            semester=cur_sem,
+            google_form_url=(request.POST.get('google_form_url') or '').strip()[:500],
+            google_sheet_url=(request.POST.get('google_sheet_url') or '').strip()[:500],
+            chart_color_hex=(request.POST.get('chart_color_hex') or '#b45349').strip()[:20],
+            logo_image=request.FILES.get('logo_image'),
+            uploaded_data_file=request.FILES.get('uploaded_data_file'),
+            created_by=request.user,
+        )
+
+        for idx, img_f in enumerate(request.FILES.getlist('cover_images'), start=1):
+            VoteSummaryCoverImage.objects.create(report=rep, image=img_f, order_no=idx)
+
+        if rep.uploaded_data_file:
+            try:
+                headers, rows = parse_uploaded_vote_file(rep.uploaded_data_file)
+                _apply_vote_sheet_data(rep, headers, rows, auto_populate_questions=True)
+                messages.success(request, f'สร้างรายงาน "{rep.title}" และนำเข้าข้อมูลจากไฟล์ {len(rows)} แถวเรียบร้อยแล้ว')
+            except Exception as ex:
+                messages.warning(request, f'สร้างรายงานแล้ว แต่ไม่สามารถอ่านไฟล์ข้อมูลได้: {ex}')
+        elif rep.google_sheet_url:
+            try:
+                headers, rows = fetch_google_sheet_rows(rep.google_sheet_url)
+                _apply_vote_sheet_data(rep, headers, rows, auto_populate_questions=True)
+                messages.success(request, f'สร้างรายงาน "{rep.title}" และดึงข้อมูลจาก Google Sheet จำนวน {len(rows)} แถวเรียบร้อยแล้ว')
+            except Exception as ex:
+                messages.warning(request, f'สร้างรายงาน "{rep.title}" แล้ว แต่ดึงข้อมูล Google Sheet ยังไม่สำเร็จ: {ex}')
+        else:
+            messages.success(request, f'สร้างสรุปการลงคะแนน "{rep.title}" เรียบร้อยแล้ว สามารถเพิ่มหัวข้อและลิงก์ Sheet ต่อได้ทันที')
+
+        return redirect('core:teacher_vote_summary_detail', report_id=rep.id)
+
+    reports = list(
+        VoteSummaryReport.objects.prefetch_related('cover_images', 'questions').order_by('-updated_at', '-id')
+    )
+    academic_years = sorted(
+        {cur_yr} | set(AcademicYear.objects.values_list('year', flat=True)),
+        reverse=True,
+    )
+    return render(request, 'teacher/vote_summary_list.html', {
+        'reports': reports,
+        'cur_yr': cur_yr,
+        'academic_years': academic_years,
+    })
+
+
+@teacher_required
+def teacher_vote_summary_detail_view(request, report_id):
+    """หน้าตั้งค่ารายงาน สรุปผลกราฟ/ค่าเฉลี่ย เช็ครายชื่อ DB (รายห้อง/รายระดับ/ทั้งหมด) และดาวน์โหลด Word/PDF"""
+    report = get_object_or_404(VoteSummaryReport, pk=report_id)
+    scope = (request.GET.get('scope') or request.POST.get('scope') or 'all').strip().lower()
+    grade_level = (request.GET.get('grade') or request.POST.get('grade') or '').strip()
+    room_code = (request.GET.get('room') or request.POST.get('room') or '').strip()
+
+    def _detail_redir():
+        params = [f'scope={scope}']
+        if grade_level:
+            params.append(f'grade={grade_level}')
+        if room_code:
+            params.append(f'room={room_code}')
+        return redirect(reverse('core:teacher_vote_summary_detail', args=[report.id]) + '?' + '&'.join(params))
+
+    if request.method == 'POST':
+        action = (request.POST.get('action') or '').strip()
+
+        if action == 'save_report_meta':
+            new_title = (request.POST.get('title') or '').strip()
+            if new_title:
+                report.title = new_title[:250]
+            report.subtitle = (request.POST.get('subtitle') or '').strip()[:250]
+            report.event_date_text = (request.POST.get('event_date_text') or '').strip()[:150]
+            report.organization_name = (request.POST.get('organization_name') or '').strip()[:200]
+            report.prepared_by = (request.POST.get('prepared_by') or '').strip()[:200]
+            report.academic_year = (request.POST.get('academic_year') or report.academic_year).strip()[:20]
+            report.google_form_url = (request.POST.get('google_form_url') or '').strip()[:500]
+            report.google_sheet_url = (request.POST.get('google_sheet_url') or '').strip()[:500]
+            c_hex = (request.POST.get('chart_color_hex') or '').strip()
+            if re.match(r'^#[0-9a-fA-F]{6}$', c_hex):
+                report.chart_color_hex = c_hex
+            if request.POST.get('clear_logo') == '1' and report.logo_image:
+                report.logo_image.delete(save=False)
+                report.logo_image = None
+            if request.FILES.get('logo_image'):
+                report.logo_image = request.FILES['logo_image']
+            report.save()
+            messages.success(request, 'บันทึกข้อมูลหน้าปกและลิงก์ฟอร์มเรียบร้อยแล้ว')
+            return _detail_redir()
+
+        elif action == 'upload_cover_images':
+            files = request.FILES.getlist('cover_images')
+            if not files:
+                messages.warning(request, 'กรุณาเลือกรูปภาพอย่างน้อย 1 รูป')
+                return _detail_redir()
+            max_ord = report.cover_images.aggregate(m=Max('order_no'))['m'] or 0
+            for idx, img_f in enumerate(files, start=1):
+                VoteSummaryCoverImage.objects.create(report=report, image=img_f, order_no=max_ord + idx)
+            messages.success(request, f'เพิ่มรูปภาพหน้าปกจำนวน {len(files)} รูปเรียบร้อยแล้ว (จัดเรียงอัตโนมัติตามจำนวนภาพ)')
+            return _detail_redir()
+
+        elif action == 'delete_cover_image':
+            ci = get_object_or_404(VoteSummaryCoverImage, pk=_safe_int(request.POST.get('cover_id'), 0), report=report)
+            if ci.image:
+                ci.image.delete(save=False)
+            ci.delete()
+            for idx, item in enumerate(report.cover_images.order_by('order_no', 'id'), start=1):
+                if item.order_no != idx:
+                    VoteSummaryCoverImage.objects.filter(pk=item.pk).update(order_no=idx)
+            messages.info(request, 'ลบรูปภาพหน้าปกเรียบร้อยแล้ว')
+            return _detail_redir()
+
+        elif action == 'move_cover_image':
+            ci = get_object_or_404(VoteSummaryCoverImage, pk=_safe_int(request.POST.get('cover_id'), 0), report=report)
+            direction = (request.POST.get('direction') or '').strip().lower()
+            items = list(report.cover_images.order_by('order_no', 'id'))
+            pos = next((i for i, x in enumerate(items) if x.id == ci.id), None)
+            if pos is not None:
+                if direction == 'up' and pos > 0:
+                    items[pos - 1], items[pos] = items[pos], items[pos - 1]
+                elif direction == 'down' and pos < len(items) - 1:
+                    items[pos + 1], items[pos] = items[pos], items[pos + 1]
+                for idx, x in enumerate(items, start=1):
+                    VoteSummaryCoverImage.objects.filter(pk=x.pk).update(order_no=idx)
+            return _detail_redir()
+
+        elif action == 'sync_sheet':
+            if 'google_sheet_url' in request.POST:
+                report.google_sheet_url = (request.POST.get('google_sheet_url') or '').strip()[:500]
+                report.save(update_fields=['google_sheet_url'])
+            up_file = request.FILES.get('uploaded_data_file')
+            replace_q = (request.POST.get('replace_questions') == '1')
+            try:
+                if up_file:
+                    report.uploaded_data_file = up_file
+                    headers, rows = parse_uploaded_vote_file(up_file)
+                else:
+                    headers, rows = fetch_google_sheet_rows(report.google_sheet_url)
+                if replace_q:
+                    report.questions.all().delete()
+                _apply_vote_sheet_data(report, headers, rows, auto_populate_questions=(replace_q or not report.questions.exists()))
+                messages.success(request, f'ดึงข้อมูลผลลัพธ์สำเร็จ ({len(headers)} คอลัมน์, {len(rows)} รายการ)')
+            except Exception as ex:
+                messages.error(request, str(ex))
+            return _detail_redir()
+
+        elif action == 'auto_detect_questions':
+            headers = report.get_cached_headers()
+            rows = report.get_cached_rows()
+            if not headers:
+                messages.warning(request, 'ยังไม่มีข้อมูลคอลัมน์ กรุณาดึงข้อมูลจาก Google Sheet หรืออัปโหลดไฟล์ CSV/Excel ก่อน')
+                return _detail_redir()
+            if request.POST.get('replace_questions') == '1':
+                report.questions.all().delete()
+            existing_cols = set(report.questions.values_list('sheet_column_name', flat=True))
+            schema = auto_detect_vote_schema(headers, rows)
+            max_ord = report.questions.aggregate(m=Max('order_no'))['m'] or 0
+            added = 0
+            for q_meta in schema['questions']:
+                if q_meta['sheet_column_name'] in existing_cols:
+                    continue
+                max_ord += 1
+                VoteSummaryQuestion.objects.create(
+                    report=report,
+                    order_no=max_ord,
+                    title=q_meta['title'][:300],
+                    sheet_column_name=q_meta['sheet_column_name'][:250],
+                    question_type=q_meta['question_type'],
+                    options_json=json.dumps(q_meta.get('options') or [], ensure_ascii=False),
+                    include_in_report=True,
+                )
+                added += 1
+            messages.success(request, f'ตรวจจับและเพิ่มหัวข้อคำถามให้อัตโนมัติ {added} ข้อเรียบร้อยแล้ว')
+            return _detail_redir()
+
+        elif action == 'save_db_columns':
+            report.id_column_name = (request.POST.get('id_column_name') or '').strip()[:200]
+            report.room_column_name = (request.POST.get('room_column_name') or '').strip()[:200]
+            report.number_column_name = (request.POST.get('number_column_name') or '').strip()[:200]
+            report.email_column_name = (request.POST.get('email_column_name') or '').strip()[:200]
+            report.save(update_fields=['id_column_name', 'room_column_name', 'number_column_name', 'email_column_name', 'updated_at'])
+            messages.success(request, 'บันทึกการจับคู่คอลัมน์ตรวจสอบรายชื่อกับฐานข้อมูลนักเรียนเรียบร้อยแล้ว')
+            return _detail_redir()
+
+        elif action == 'add_question':
+            q_title = (request.POST.get('title') or '').strip()
+            if not q_title:
+                messages.warning(request, 'กรุณาระบุชื่อหัวข้อคำถาม')
+                return _detail_redir()
+            q_type = (request.POST.get('question_type') or VoteSummaryQuestion.TYPE_RATING).strip()
+            if q_type not in dict(VoteSummaryQuestion.TYPE_CHOICES):
+                q_type = VoteSummaryQuestion.TYPE_RATING
+            raw_opts = (request.POST.get('options_text') or '').strip()
+            opts = [x.strip() for x in raw_opts.splitlines() if x.strip()] if raw_opts else []
+            max_ord = report.questions.aggregate(m=Max('order_no'))['m'] or 0
+            VoteSummaryQuestion.objects.create(
+                report=report,
+                order_no=_safe_int(request.POST.get('order_no'), max_ord + 1, min_val=1),
+                title=q_title[:300],
+                sheet_column_name=((request.POST.get('sheet_column_name') or q_title).strip())[:250],
+                question_type=q_type,
+                options_json=json.dumps(opts, ensure_ascii=False),
+                include_in_report=True,
+            )
+            messages.success(request, f'เพิ่มหัวข้อ "{q_title}" เรียบร้อยแล้ว')
+            return _detail_redir()
+
+        elif action == 'update_question':
+            q_obj = get_object_or_404(VoteSummaryQuestion, pk=_safe_int(request.POST.get('question_id'), 0), report=report)
+            new_t = (request.POST.get('title') or '').strip()
+            if new_t:
+                q_obj.title = new_t[:300]
+            q_obj.order_no = _safe_int(request.POST.get('order_no'), q_obj.order_no, min_val=1)
+            q_obj.sheet_column_name = (request.POST.get('sheet_column_name') or q_obj.sheet_column_name).strip()[:250]
+            q_type = (request.POST.get('question_type') or q_obj.question_type).strip()
+            if q_type in dict(VoteSummaryQuestion.TYPE_CHOICES):
+                q_obj.question_type = q_type
+            raw_opts = (request.POST.get('options_text') or '').strip()
+            if 'options_text' in request.POST:
+                opts = [x.strip() for x in raw_opts.splitlines() if x.strip()]
+                q_obj.options_json = json.dumps(opts, ensure_ascii=False)
+            q_obj.include_in_report = (request.POST.get('include_in_report') == '1')
+            q_obj.save()
+            messages.success(request, f'อัปเดตหัวข้อ "{q_obj.title}" เรียบร้อยแล้ว')
+            return _detail_redir()
+
+        elif action == 'delete_question':
+            q_obj = get_object_or_404(VoteSummaryQuestion, pk=_safe_int(request.POST.get('question_id'), 0), report=report)
+            q_title = q_obj.title
+            q_obj.delete()
+            messages.info(request, f'ลบหัวข้อ "{q_title}" เรียบร้อยแล้ว')
+            return _detail_redir()
+
+        elif action == 'save_qualitative_summary':
+            report.qualitative_summary_text = (request.POST.get('qualitative_summary_text') or '').strip()
+            report.save(update_fields=['qualitative_summary_text', 'updated_at'])
+            messages.success(request, 'บันทึกสรุปคำชื่นชม ข้อเสนอแนะ อุปสรรค และปัญหาเรียบร้อยแล้ว')
+            return _detail_redir()
+
+        elif action == 'generate_qualitative_summary':
+            analysis_cur = analyze_vote_summary_report(report, scope=scope, grade_level=grade_level, room_code=room_code)
+            summary_txt = generate_qualitative_summary_text(report, analysis_cur)
+            if summary_txt:
+                report.qualitative_summary_text = summary_txt
+                report.save(update_fields=['qualitative_summary_text', 'updated_at'])
+                messages.success(request, 'สังเคราะห์สรุปคำชื่นชม ข้อเสนอแนะ อุปสรรค และปัญหาอัตโนมัติเรียบร้อยแล้ว')
+            else:
+                messages.warning(request, 'ไม่พบคำตอบข้อความ/ข้อเสนอแนะสำหรับนำมาสรุป')
+            return _detail_redir()
+
+    analysis = analyze_vote_summary_report(report, scope=scope, grade_level=grade_level, room_code=room_code)
+    questions = list(report.questions.order_by('order_no', 'id'))
+    for qm in questions:
+        qm.options_text = '\n'.join(qm.get_options_list())
+    cover_images = list(report.cover_images.order_by('order_no', 'id'))
+    classrooms = list(Classroom.objects.all().order_by('grade_level', 'code'))
+    grade_levels = sorted({str(c.grade_level) for c in classrooms if c.grade_level})
+    academic_years = sorted(
+        {get_current_academic_year(), report.academic_year} | set(AcademicYear.objects.values_list('year', flat=True)),
+        reverse=True,
+    )
+    return render(request, 'teacher/vote_summary_detail.html', {
+        'report': report,
+        'analysis': analysis,
+        'questions': questions,
+        'question_types': VoteSummaryQuestion.TYPE_CHOICES,
+        'cover_images': cover_images,
+        'sheet_headers': report.get_cached_headers(),
+        'classrooms': classrooms,
+        'grade_levels': grade_levels,
+        'academic_years': academic_years,
+        'scope': scope,
+        'grade_level': grade_level,
+        'room_code': room_code,
+    })
+
+
+@teacher_required
+def teacher_vote_summary_export_view(request, report_id, fmt):
+    """ส่งออกรายงานสรุปผลการลงคะแนนเป็น Word (.docx) หรือ PDF (.pdf)"""
+    report = get_object_or_404(VoteSummaryReport, pk=report_id)
+    scope = (request.GET.get('scope') or 'all').strip().lower()
+    grade_level = (request.GET.get('grade') or '').strip()
+    room_code = (request.GET.get('room') or '').strip()
+    analysis = analyze_vote_summary_report(report, scope=scope, grade_level=grade_level, room_code=room_code)
+
+    fmt_clean = (fmt or 'docx').strip().lower()
+    safe_base = re.sub(r'[\\/:*?"<>|]+', '_', report.title or 'vote_summary').strip() or 'vote_summary'
+    from urllib.parse import quote
+    if fmt_clean == 'pdf':
+        buf = build_vote_summary_pdf(report, analysis)
+        resp = HttpResponse(buf.getvalue(), content_type='application/pdf')
+        fname = f'{safe_base}.pdf'
+        resp['Content-Disposition'] = f"attachment; filename=\"vote_summary.pdf\"; filename*=UTF-8''{quote(fname)}"
+        return resp
+
+    buf = build_vote_summary_docx(report, analysis)
+    resp = HttpResponse(
+        buf.getvalue(),
+        content_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    )
+    fname = f'{safe_base}.docx'
+    resp['Content-Disposition'] = f"attachment; filename=\"vote_summary.docx\"; filename*=UTF-8''{quote(fname)}"
+    return resp
+

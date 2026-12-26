@@ -1,8 +1,7 @@
 {% extends 'base.html' %}
-{% block title %}ตั้งค่าระบบ · ระบบคะแนน & กฎคะแนน - COMSC4{% endblock %}
-{% block page_header %}ตั้งค่าระบบ · ระบบช่วงคะแนน (บวก/ลบ &amp; สรุปคะแนนล็อก) และตารางกฎคะแนน{% endblock %}
+{% block title %}ระบบคะแนน &amp; กฎคะแนน - {{ effective_site_title|default:site_setting.site_title }}{% endblock %}
+{% block page_header %}ระบบคะแนน &amp; กฎคะแนน{% endblock %}
 {% block content %}
-{% include 'admin_panel/_settings_nav.html' %}
 <!-- 1. แผงจัดการช่วงคะแนน (ทุกช่วงมีกิจกรรม + คะแนนบวก/ลบ + กดสรุปคะแนนแล้วล็อก) -->
 <div class="card mb-3 border-start border-4 border-primary">
   <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
@@ -155,18 +154,23 @@
   <div class="col-lg-5">
     <div class="card mb-3">
       <div class="card-header d-flex justify-content-between align-items-center">
-        <span><i class="bi bi-journal-check text-primary me-2"></i>ตารางกฎคะแนน (รวมกฎอัตโนมัติจากระบบเกม)</span>
+        <span><i class="bi bi-journal-check text-primary me-2"></i>ตารางกฎคะแนน</span>
         <span class="badge bg-secondary">{{ rules|length }} กฎ</span>
       </div>
       <div class="card-body p-0">
+        <!-- กลุ่ม 1: กฎเชื่อมโยงอัตโนมัติ -->
+        <div class="px-3 py-2 bg-info-subtle border-bottom d-flex justify-content-between align-items-center">
+          <span class="small fw-bold text-dark"><i class="bi bi-link-45deg me-1"></i>1. กฎเชื่อมโยงอัตโนมัติ</span>
+          <span class="badge bg-info text-dark">{{ auto_rules|length }} กฎ</span>
+        </div>
         <div class="table-responsive">
           <table class="table table-sm table-hover align-middle mb-0">
             <thead class="table-light">
-              <tr><th>ประเภท</th><th>ชื่อกฎคะแนน</th><th>คะแนน</th><th class="text-end">จัดการ (แก้ไข/ลบ)</th></tr>
+              <tr><th>ประเภท</th><th>ชื่อกฎ / การเชื่อมโยงระบบ</th><th>คะแนน</th><th class="text-end">จัดการ</th></tr>
             </thead>
             <tbody>
-              {% for r in rules %}
-              <tr class="{% if not r.is_active %}opacity-50{% endif %}">
+              {% for r in auto_rules %}
+              <tr class="{% if not r.is_active %}opacity-50{% endif %}" {% if r.code == 'attendance_material_fail' %}style="background:#fffbeb;"{% elif r.code == 'attendance_last_x' %}style="background:#eef2ff;"{% elif r.code == 'attendance_absent' %}style="background:#fef2f2;"{% endif %}>
                 <td>
                   {% if r.rule_type == 'plus' %}
                     <span class="badge bg-success">บวก</span>
@@ -177,7 +181,17 @@
                 <td>
                   <div class="fw-semibold small">
                     {{ r.name }}
-                    {% if r.is_auto %}<span class="badge bg-info text-dark" style="font-size:0.65rem;">อัตโนมัติ</span>{% endif %}
+                    {% if r.code == 'attendance_material_fail' %}
+                      <span class="badge text-dark border" style="background:#fde68a; border-color:#f59e0b !important; font-size:0.65rem;">เช็คชื่อ: ตรวจสอบ</span>
+                    {% elif r.code == 'attendance_last_x' %}
+                      <span class="badge text-white" style="background:#6366f1; font-size:0.65rem;">เช็คชื่อ: X คนสุดท้าย</span>
+                    {% elif r.code == 'attendance_absent' %}
+                      <span class="badge text-white" style="background:#ef4444; font-size:0.65rem;">เช็คชื่อ: ขาดเรียน</span>
+                    {% elif r.linked_label %}
+                      <span class="badge bg-info text-dark" style="font-size:0.65rem;">{{ r.linked_label }}</span>
+                    {% else %}
+                      <span class="badge bg-info text-dark" style="font-size:0.65rem;">อัตโนมัติ</span>
+                    {% endif %}
                   </div>
                   <div class="text-muted" style="font-size:0.7rem;">{{ r.note }}</div>
                 </td>
@@ -186,7 +200,7 @@
                 </td>
                 <td class="text-end text-nowrap">
                   <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2"
-                          onclick="openEditRuleModal({{ r.id }}, '{{ r.name|escapejs }}', '{{ r.rule_type }}', {{ r.points }}, '{{ r.note|escapejs }}', {{ r.is_auto|yesno:'true,false' }}, {{ r.is_active|yesno:'true,false' }})">
+                          onclick="openEditRuleModal({{ r.id }}, '{{ r.name|escapejs }}', '{{ r.rule_type }}', {{ r.points }}, '{{ r.note|escapejs }}', true, {{ r.is_active|yesno:'true,false' }}, '{{ r.code|escapejs }}')">
                     <i class="bi bi-pencil-square"></i> แก้ไข
                   </button>
                   <form method="post" class="d-inline" onsubmit="return confirm('ยืนยันลบกฎคะแนน \"{{ r.name|escapejs }}\"?')">
@@ -199,6 +213,57 @@
                   </form>
                 </td>
               </tr>
+              {% empty %}
+              <tr><td colspan="4" class="text-center text-muted small py-2">ยังไม่มีกฎเชื่อมโยงอัตโนมัติ</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+
+        <!-- กลุ่ม 2: กฎสร้างใหม่ -->
+        <div class="px-3 py-2 bg-success-subtle border-top border-bottom d-flex justify-content-between align-items-center">
+          <span class="small fw-bold text-dark"><i class="bi bi-pencil me-1"></i>2. กฎสร้างใหม่</span>
+          <span class="badge bg-success">{{ manual_rules|length }} กฎ</span>
+        </div>
+        <div class="table-responsive">
+          <table class="table table-sm table-hover align-middle mb-0">
+            <thead class="table-light">
+              <tr><th>ประเภท</th><th>ชื่อกฎคะแนน</th><th>คะแนน</th><th class="text-end">จัดการ</th></tr>
+            </thead>
+            <tbody>
+              {% for r in manual_rules %}
+              <tr class="{% if not r.is_active %}opacity-50{% endif %}">
+                <td>
+                  {% if r.rule_type == 'plus' %}
+                    <span class="badge bg-success">บวก</span>
+                  {% else %}
+                    <span class="badge bg-danger">ลบ</span>
+                  {% endif %}
+                </td>
+                <td>
+                  <div class="fw-semibold small">{{ r.name }}</div>
+                  <div class="text-muted" style="font-size:0.7rem;">{{ r.note }}</div>
+                </td>
+                <td class="fw-bold {% if r.rule_type == 'plus' %}text-success{% else %}text-danger{% endif %}">
+                  {% if r.rule_type == 'plus' %}+{% else %}-{% endif %}{{ r.points|floatformat:1 }}
+                </td>
+                <td class="text-end text-nowrap">
+                  <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2"
+                          onclick="openEditRuleModal({{ r.id }}, '{{ r.name|escapejs }}', '{{ r.rule_type }}', {{ r.points }}, '{{ r.note|escapejs }}', false, {{ r.is_active|yesno:'true,false' }}, '{{ r.code|escapejs }}')">
+                    <i class="bi bi-pencil-square"></i> แก้ไข
+                  </button>
+                  <form method="post" class="d-inline" onsubmit="return confirm('ยืนยันลบกฎคะแนน \"{{ r.name|escapejs }}\"?')">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="delete_rule">
+                    <input type="hidden" name="room" value="{{ selected_room }}">
+                    <input type="hidden" name="period_id" value="{{ selected_period.id }}">
+                    <input type="hidden" name="rule_id" value="{{ r.id }}">
+                    <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2"><i class="bi bi-trash"></i> ลบ</button>
+                  </form>
+                </td>
+              </tr>
+              {% empty %}
+              <tr><td colspan="4" class="text-center text-muted small py-2">ยังไม่มีกฎสร้างใหม่</td></tr>
               {% endfor %}
             </tbody>
           </table>
@@ -228,12 +293,20 @@
           </div>
           <div class="col-2 d-flex align-items-center">
             <div class="form-check mb-0">
-              <input class="form-check-input" type="checkbox" name="is_auto" value="1" id="newRuleAuto">
-              <label class="form-check-label small" for="newRuleAuto">Auto</label>
+              <input class="form-check-input" type="checkbox" name="is_auto" value="1" id="newRuleAuto" onchange="document.getElementById('newRuleLinkWrap').classList.toggle('d-none', !this.checked)">
+              <label class="form-check-label small" for="newRuleAuto">เชื่อมระบบ</label>
             </div>
           </div>
           <div class="col-3">
             <button type="submit" class="btn btn-sm btn-primary w-100 fw-bold">เพิ่มกฎ</button>
+          </div>
+          <div class="col-12 d-none" id="newRuleLinkWrap">
+            <select name="link_code" class="form-select form-select-sm">
+              <option value="">-- เลือกการทำงานในระบบที่ต้องการเชื่อมโยง --</option>
+              {% for code_val, code_lbl in system_rule_link_choices %}
+              <option value="{{ code_val }}">{{ code_lbl }}</option>
+              {% endfor %}
+            </select>
           </div>
         </form>
       </div>
@@ -432,15 +505,24 @@
             <label class="form-label small fw-bold">หมายเหตุ</label>
             <input type="text" name="note" id="editRuleNote" class="form-control">
           </div>
-          <div class="d-flex gap-3">
+          <div class="d-flex gap-3 mb-2">
             <div class="form-check">
-              <input class="form-check-input" type="checkbox" name="is_auto" value="1" id="editRuleAuto">
-              <label class="form-check-label small fw-bold" for="editRuleAuto">ระบบให้อัตโนมัติ (เกม/กิจกรรม)</label>
+              <input class="form-check-input" type="checkbox" name="is_auto" value="1" id="editRuleAuto" onchange="document.getElementById('editRuleLinkWrap').classList.toggle('d-none', !this.checked)">
+              <label class="form-check-label small fw-bold" for="editRuleAuto">กฎเชื่อมโยงอัตโนมัติ</label>
             </div>
             <div class="form-check">
               <input class="form-check-input" type="checkbox" name="is_active" value="1" id="editRuleActive" checked>
               <label class="form-check-label small fw-bold" for="editRuleActive">เปิดใช้งานกฎนี้</label>
             </div>
+          </div>
+          <div class="mb-2 d-none" id="editRuleLinkWrap">
+            <label class="form-label small fw-bold">เชื่อมโยงกับการทำงานในระบบ</label>
+            <select name="link_code" id="editRuleLinkCode" class="form-select form-select-sm">
+              <option value="">-- ไม่ระบุ / ใช้รหัสเดิม --</option>
+              {% for code_val, code_lbl in system_rule_link_choices %}
+              <option value="{{ code_val }}">{{ code_lbl }}</option>
+              {% endfor %}
+            </select>
           </div>
         </div>
         <div class="modal-footer">
@@ -455,7 +537,7 @@
 {% block extra_js %}
 <script>
 let editRuleModalInst = null;
-function openEditRuleModal(id, name, rtype, pts, note, isAuto, isActive) {
+function openEditRuleModal(id, name, rtype, pts, note, isAuto, isActive, code = '') {
   document.getElementById('editRuleId').value = id;
   document.getElementById('editRuleName').value = name;
   document.getElementById('editRuleType').value = rtype;
@@ -463,6 +545,10 @@ function openEditRuleModal(id, name, rtype, pts, note, isAuto, isActive) {
   document.getElementById('editRuleNote').value = note;
   document.getElementById('editRuleAuto').checked = !!isAuto;
   document.getElementById('editRuleActive').checked = !!isActive;
+  const linkWrap = document.getElementById('editRuleLinkWrap');
+  const linkSel = document.getElementById('editRuleLinkCode');
+  if (linkWrap) linkWrap.classList.toggle('d-none', !isAuto);
+  if (linkSel) linkSel.value = code || '';
   if (!editRuleModalInst) editRuleModalInst = new bootstrap.Modal(document.getElementById('editRuleModal'));
   editRuleModalInst.show();
 }

@@ -1,20 +1,21 @@
 {% extends 'base.html' %}
-{% block title %}แดชบอร์ดผู้ดูแล / ครูผู้สอน - COMSC4{% endblock %}
-{% block page_header %}แดชบอร์ดผู้ดูแล / ครูผู้สอน ({{ user.get_full_name }}){% endblock %}
+{% block title %}แดชบอร์ด - {{ effective_site_title|default:site_setting.site_title }}{% endblock %}
+{% block page_header %}แดชบอร์ด ({{ user.get_full_name }}){% endblock %}
 {% block content %}
 <div class="row g-3 mb-4">
   <div class="col-md-3">
-    <div class="stat-card" style="background:linear-gradient(135deg,#0f4c5c,#1a759f);">
+    <div class="stat-card" style="background:linear-gradient(135deg, var(--sidebar-bg-1), var(--sidebar-bg-2));{% if sidebar_is_light %} color: var(--topbar-text); border: 1px solid rgba(15,23,42,0.08);{% endif %}">
       <div class="small opacity-75">นักเรียนทั้งหมดในระบบ</div>
       <div class="fs-2 fw-bold">{{ total_students }} คน</div>
-      <div class="small mt-1">{{ total_classrooms }} ห้องเรียน (ม.4/1 – ม.4/14)</div>
+      <div class="small mt-1">{{ total_classrooms }} ห้องเรียน</div>
     </div>
   </div>
+  {% if games_enabled %}
   <div class="col-md-3">
     <div class="stat-card" style="background:linear-gradient(135deg,#1d4ed8,#1e3a8a);">
       <div class="small opacity-75">กิจกรรมเรียงลำดับ</div>
       <div class="fs-2 fw-bold">{{ active_sorting }} รอบ</div>
-      <a href="{% url 'core:teacher_sorting_manage' %}" class="text-white small text-decoration-underline">จัดการ DSBasicSorting →</a>
+      <a href="{% url 'core:teacher_sorting_manage' %}" class="text-white small text-decoration-underline">จัดการเรียงลำดับ →</a>
     </div>
   </div>
   <div class="col-md-3">
@@ -31,6 +32,29 @@
       <a href="{% url 'core:teacher_lotto_manage' %}" class="text-white small text-decoration-underline">เปิดสล็อตสุ่มนักเรียน →</a>
     </div>
   </div>
+  {% else %}
+  <div class="col-md-3">
+    <div class="stat-card" style="background:linear-gradient(135deg,#fef9c3,#fef08a); color:#111827; border:1px solid #fde047;">
+      <div class="small opacity-75">บทเรียน {{ effective_site_title|default:site_setting.site_title }}</div>
+      <div class="fs-2 fw-bold">{{ total_lessons_count|default:0 }} บท</div>
+      <a href="{% url 'core:teacher_lessons_quizzes' %}" class="small text-decoration-underline fw-semibold" style="color:#0284c7;">จัดการบทเรียน →</a>
+    </div>
+  </div>
+  <div class="col-md-3">
+    <div class="stat-card" style="background:linear-gradient(135deg,#ffedd5,#fed7aa); color:#111827; border:1px solid #fdba74;">
+      <div class="small opacity-75">ใบงาน / กิจกรรม</div>
+      <div class="fs-2 fw-bold">{{ total_activities_count|default:0 }} รายการ</div>
+      <a href="{% url 'core:teacher_activities' %}" class="small text-decoration-underline fw-semibold" style="color:#0284c7;">จัดการใบงาน / กิจกรรม →</a>
+    </div>
+  </div>
+  <div class="col-md-3">
+    <div class="stat-card" style="background:linear-gradient(135deg,#e0f2fe,#bae6fd); color:#111827; border:1px solid #7dd3fc;">
+      <div class="small opacity-75">นักเรียนออนไลน์ขณะนี้</div>
+      <div class="fs-2 fw-bold">{{ online_students_count }} คน</div>
+      <a href="{% url 'core:teacher_attendance' %}" class="small text-decoration-underline fw-semibold" style="color:#0284c7;">ดูแผนผังห้องเรียน →</a>
+    </div>
+  </div>
+  {% endif %}
 </div>
 
 <!-- แสดงนักเรียนที่ Login เข้าสู่ระบบอยู่ขณะนี้แบบชัดเจน -->

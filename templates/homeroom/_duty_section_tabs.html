@@ -1,0 +1,19 @@
+{% with uname=request.resolver_match.url_name %}
+<ul class="nav nav-tabs mb-3 no-print" id="hrDutySectionTabs" role="tablist">
+  <li class="nav-item" role="presentation">
+    <a class="nav-link {% if uname == 'homeroom_duty' %}active{% endif %}" href="{% url 'core:homeroom_duty' %}">
+      <i class="bi bi-calendar-week-fill me-1"></i>หน้าที่รับผิดชอบ
+    </a>
+  </li>
+  <li class="nav-item" role="presentation">
+    <a class="nav-link {% if uname == 'homeroom_waitlist' %}active{% endif %}" href="{% url 'core:homeroom_waitlist' %}">
+      <i class="bi bi-list-ol me-1"></i>ว่าที่
+    </a>
+  </li>
+  <li class="nav-item" role="presentation">
+    <a class="nav-link {% if uname == 'homeroom_groups' %}active{% endif %}" href="{% url 'core:homeroom_groups' %}">
+      <i class="bi bi-diagram-3-fill me-1"></i>กลุ่มงาน
+    </a>
+  </li>
+</ul>
+{% endwith %}

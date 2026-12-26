@@ -1,0 +1,632 @@
+{% extends "base.html" %}
+{% block title %}กลุ่มงาน (ห้องของฉัน){% endblock %}
+{% block extra_css %}
+<style>
+  .wg-set-header {
+    cursor: pointer;
+    transition: background-color .15s ease, border-color .15s ease;
+  }
+  .wg-set-card.is-open {
+    border: 1.5px solid #2563eb !important;
+  }
+  .wg-set-card.is-open > .wg-set-header {
+    background-color: #dbeafe !important;
+  }
+  .wg-chevron {
+    transition: transform .15s ease;
+    display: inline-block;
+  }
+  .wg-set-header[aria-expanded="true"] .wg-chevron {
+    transform: rotate(180deg);
+  }
+  .wg-group-card {
+    border: 1.5px solid #cbd5e1;
+    border-radius: .55rem;
+    transition: box-shadow .15s ease;
+  }
+  .wg-group-card.is-over {
+    border: 2px solid #dc2626 !important;
+  }
+  .wg-dropzone {
+    min-height: 70px;
+    border: 2px dashed rgba(51, 65, 85, 0.35);
+    border-radius: .5rem;
+    padding: .5rem;
+    background: rgba(255, 255, 255, 0.68);
+    transition: background-color .15s ease, border-color .15s ease;
+  }
+  .wg-dropzone.drag-over {
+    background-color: #e0f2fe !important;
+    border-color: #0284c7 !important;
+  }
+  .wg-stu-chip {
+    cursor: grab;
+    user-select: none;
+    display: inline-flex;
+    align-items: center;
+    gap: .3rem;
+    padding: .22rem .55rem;
+    border-radius: 999px;
+    font-size: .78rem;
+    background: #fff;
+    border: 1px solid #cbd5e1;
+  }
+  .wg-stu-chip:active { cursor: grabbing; }
+</style>
+{% endblock %}
+{% block content %}
+{% include 'homeroom/_duty_section_tabs.html' %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <h3 class="mb-0"><i class="bi bi-diagram-3 me-2 text-success"></i>กลุ่มงาน (ห้องของฉัน)</h3>
+    {% if hr_cls %}<small class="text-muted">ห้อง: <strong>{{ hr_cls.name }} ({{ hr_cls.code }})</strong> · คลิกเลือกชุดกลุ่มงานเพื่อเปิด dropdown · แก้ไขชื่อกลุ่ม/จำนวนคนบันทึกอัตโนมัติ · ลากวางเพื่อจัดกลุ่ม</small>{% endif %}
+  </div>
+  <div class="d-flex gap-2">
+    {% if hr_code %}
+      <button type="button" class="btn btn-success btn-sm" data-bs-toggle="collapse" data-bs-target="#createWorkGroupCollapse" aria-expanded="{% if not group_sets_data %}true{% else %}false{% endif %}">
+        <i class="bi bi-plus-circle me-1"></i>สร้างชุดกลุ่มงานใหม่
+      </button>
+    {% endif %}
+    <a href="{% url 'core:homeroom_waitlist' %}" class="btn btn-outline-warning btn-sm"><i class="bi bi-list-check me-1"></i>ดูตารางว่าที่</a>
+  </div>
+</div>
+
+{% if not hr_code %}
+<div class="alert alert-warning">ยังไม่ได้กำหนด ชั้น/ห้อง ประจำชั้น ใน <a href="{% url 'core:admin_oauth_settings' %}">ตั้งค่าระบบ</a></div>
+{% else %}
+
+<!-- สร้างชุดกลุ่มงาน (ยุบ/ขยายได้) -->
+<div class="collapse {% if not group_sets_data %}show{% endif %} mb-3" id="createWorkGroupCollapse">
+  <div class="card shadow-sm">
+    <div class="card-header bg-white fw-bold d-flex justify-content-between align-items-center">
+      <span><i class="bi bi-plus-circle me-1 text-success"></i>สร้างชุดกลุ่มงานใหม่</span>
+      <button type="button" class="btn-close btn-sm" data-bs-toggle="collapse" data-bs-target="#createWorkGroupCollapse" aria-label="Close"></button>
+    </div>
+    <div class="card-body">
+      <form method="post" class="row g-3 align-items-end">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="create_group_set">
+        <div class="col-md-5">
+          <label class="form-label small fw-semibold">ชื่อชุดกลุ่มงาน *</label>
+          <input type="text" name="title" class="form-control" required placeholder="เช่น กลุ่มทำความสะอาด / กลุ่มโครงงานห้อง">
+        </div>
+        <div class="col-md-4">
+          <label class="form-label small fw-semibold">คำอธิบาย</label>
+          <input type="text" name="description" class="form-control" placeholder="รายละเอียดเพิ่มเติม">
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small fw-semibold">จำนวนกลุ่ม</label>
+          <input type="number" name="group_count" id="createWgGroupCount" class="form-control" value="6" min="1" max="30">
+        </div>
+        <div class="col-md-1">
+          <div class="form-check mb-2">
+            <input class="form-check-input" type="checkbox" name="selection_open" value="1" id="selOpenChk" checked>
+            <label class="form-check-label small" for="selOpenChk">เปิดเลือก</label>
+          </div>
+        </div>
+        <div class="col-12 d-flex flex-wrap justify-content-between align-items-center gap-2">
+          <div id="createGroupSeatSummary" class="small text-muted" data-total-students="{{ students|length }}">
+            นักเรียนในห้อง <strong>{{ students|length }}</strong> คน · แบ่งเป็น <strong class="wg-create-groups">6</strong> กลุ่ม (<span class="wg-create-avg">เฉลี่ยเท่ากันอัตโนมัติ</span>) <span class="badge bg-success wg-create-diff"></span>
+          </div>
+          <button type="submit" class="btn btn-success"><i class="bi bi-save me-1"></i>สร้างชุดกลุ่มงาน</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- รายการชุดกลุ่มงาน (แบบ Dropdown ลดการใช้พื้นที่หน้าจอ) -->
+{% for row in group_sets_data %}
+{% with is_open_set=open_set_id|default:0 %}
+<div class="card shadow-sm mb-3 wg-set-card {% if open_set_id == row.group_set.id %}is-open{% endif %}" data-group-set-id="{{ row.group_set.id }}">
+  <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2 wg-set-header"
+       data-bs-toggle="collapse"
+       data-bs-target="#wgBody_{{ row.group_set.id }}"
+       aria-expanded="{% if open_set_id == row.group_set.id %}true{% else %}false{% endif %}">
+    <div class="d-flex flex-wrap align-items-center gap-1">
+      <i class="bi bi-chevron-down text-primary wg-chevron me-1"></i>
+      <span class="fw-bold fs-6">{{ row.group_set.title }}</span>
+      <span class="badge bg-light text-dark border">{{ row.groups|length }} กลุ่ม · เข้ากลุ่ม {{ row.total_assigned }}/{{ row.total_students }} คน</span>
+      {% if row.group_set.selection_open %}
+        <span class="badge bg-success">เปิดเลือกเอง</span>
+      {% else %}
+        <span class="badge bg-secondary">ปิดเลือก</span>
+      {% endif %}
+      {% if row.group_set.is_set %}
+        <span class="badge bg-primary"><i class="bi bi-check-circle me-1"></i>SET แล้ว</span>
+      {% else %}
+        <span class="badge bg-warning text-dark">โหมดแก้ไข</span>
+      {% endif %}
+      {% if row.capacity_overflow > 0 %}
+        <span class="badge bg-warning text-dark">ที่นั่งเกิน +{{ row.capacity_overflow }}</span>
+      {% elif row.capacity_shortage > 0 %}
+        <span class="badge bg-danger">ที่นั่งขาด {{ row.capacity_shortage }}</span>
+      {% else %}
+        <span class="badge bg-success">ที่นั่งพอดี</span>
+      {% endif %}
+    </div>
+    <div class="d-flex flex-wrap gap-1 align-items-center wg-header-actions" onclick="event.stopPropagation();">
+      <textarea id="wgLineText_{{ row.group_set.id }}" class="d-none">{{ row.line_summary_text }}</textarea>
+      <button type="button" class="btn btn-sm btn-outline-success" onclick="copyWgLineText('wgLineText_{{ row.group_set.id }}', this)" title="คัดลอกสรุปส่ง LINE">
+        <i class="bi bi-chat-dots me-1"></i>คัดลอก LINE
+      </button>
+      {% if row.ungrouped %}
+      <form method="post" class="d-inline">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="push_ungrouped_waitlist">
+        <input type="hidden" name="group_set_id" value="{{ row.group_set.id }}">
+        <button type="submit" class="btn-waitlist-star" title="ส่งคนยังไม่มีกลุ่มเข้าว่าที่"><span>✪</span><span class="wl-star-label">ยังไม่มีกลุ่ม ({{ row.ungrouped|length }})</span></button>
+      </form>
+      {% if not row.group_set.is_set %}
+      <form method="post" class="d-inline">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="auto_fill_work_groups">
+        <input type="hidden" name="group_set_id" value="{{ row.group_set.id }}">
+        <button type="submit" class="btn btn-sm btn-outline-success"><i class="bi bi-magic me-1"></i>จัดกลุ่มอัตโนมัติ</button>
+      </form>
+      {% endif %}
+      {% endif %}
+      <form method="post" class="d-inline-flex align-items-center m-0 px-2 border rounded py-1 bg-light">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="toggle_group_open">
+        <input type="hidden" name="group_set_id" value="{{ row.group_set.id }}">
+        <div class="form-check form-switch mb-0 d-inline-flex align-items-center">
+          <input class="form-check-input" type="checkbox" role="switch" id="wgOpenToggle{{ row.group_set.id }}" {% if row.group_set.selection_open %}checked{% endif %} {% if row.group_set.is_set %}disabled{% else %}onchange="this.form.submit()"{% endif %} title="เปิด/ปิด ให้นักเรียนเลือกเอง">
+          <label class="form-check-label small fw-semibold ms-1" for="wgOpenToggle{{ row.group_set.id }}">เลือกเอง: {% if row.group_set.selection_open %}เปิด{% else %}ปิด{% endif %}</label>
+        </div>
+      </form>
+      {% if not row.group_set.is_set %}
+      <button type="submit" form="wgCapForm{{ row.group_set.id }}" name="action" value="set_group_set" class="btn btn-sm btn-primary fw-bold px-3" title="ยืนยันการจัดกลุ่มและล็อกการแก้ไข">
+        <i class="bi bi-check2-circle me-1"></i>SET
+      </button>
+      <form method="post" class="d-inline" onsubmit="return confirm('ยืนยันลบชุดกลุ่มงานนี้?')">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="delete_group_set">
+        <input type="hidden" name="group_set_id" value="{{ row.group_set.id }}">
+        <button type="submit" class="btn btn-sm btn-outline-danger" title="ลบชุดกลุ่มงาน" aria-label="ลบ"><i class="bi bi-trash-fill"></i></button>
+      </form>
+      {% else %}
+      <form method="post" class="d-inline">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="edit_group_set">
+        <input type="hidden" name="group_set_id" value="{{ row.group_set.id }}">
+        <button type="submit" class="btn btn-sm btn-outline-primary fw-bold px-3" title="ปลดล็อกเพื่อแก้ไขชุดกลุ่มงาน">
+          <i class="bi bi-pencil-fill me-1"></i>EDIT
+        </button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="collapse {% if open_set_id == row.group_set.id %}show{% endif %}" id="wgBody_{{ row.group_set.id }}">
+    <div class="card-body">
+      {% if row.group_set.description %}<p class="text-muted mb-2">{{ row.group_set.description }}</p>{% endif %}
+
+      <!-- สรุปยอดรวมที่นั่ง + เลือกจำนวนกลุ่มในบรรทัดเดียวกัน -->
+      {% if not row.group_set.is_set %}
+      <form id="wgCapForm{{ row.group_set.id }}" method="post"
+            class="d-flex flex-wrap align-items-center gap-2 p-2 rounded border bg-light mb-3 small wg-summary-bar"
+            data-group-set-id="{{ row.group_set.id }}"
+            data-total-students="{{ row.total_students }}">
+        {% csrf_token %}
+        <input type="hidden" name="group_set_id" value="{{ row.group_set.id }}">
+        <input type="hidden" name="auto_balance" value="1">
+        <label class="fw-semibold mb-0">จำนวนกลุ่ม:</label>
+        <input type="number" name="group_count" class="form-control form-control-sm d-inline-block text-center wg-group-count-input" value="{{ row.groups|length }}" min="1" max="30" style="width:68px;" aria-label="จำนวนกลุ่ม">
+        <button type="submit" name="action" value="update_group_capacities" class="btn btn-sm btn-success py-0 px-2" title="สร้าง/ปรับจำนวนกลุ่มและเฉลี่ยจำนวนคนอัตโนมัติ">สร้าง</button>
+        <span class="text-muted">·</span>
+        <span>นักเรียนในห้อง: <strong>{{ row.total_students }}</strong> คน</span>
+        <span class="text-muted">·</span>
+        <span>ยอดรวมที่นั่งทุกกลุ่ม: <strong class="wg-total-cap">{{ row.total_capacity }}</strong> คน</span>
+        <span class="text-muted">·</span>
+        <span>จัดเข้ากลุ่มแล้ว: <strong>{{ row.total_assigned }}</strong> คน</span>
+        {% if row.capacity_overflow > 0 %}
+          <span class="badge bg-warning text-dark wg-cap-diff-badge">เกินจากสมาชิกในห้อง +{{ row.capacity_overflow }} คน</span>
+        {% elif row.capacity_shortage > 0 %}
+          <span class="badge bg-danger wg-cap-diff-badge">ขาดอีก {{ row.capacity_shortage }} คน</span>
+        {% else %}
+          <span class="badge bg-success wg-cap-diff-badge">พอดีกับสมาชิกในห้อง</span>
+        {% endif %}
+        <span class="badge bg-danger wg-total-mem-over-badge {% if row.total_member_overflow == 0 %}d-none{% endif %}">สมาชิกในกลุ่มเกินกำหนดรวม {{ row.total_member_overflow }} คน</span>
+        <span class="wg-autosave-status small text-success ms-auto fw-semibold" data-group-set-id="{{ row.group_set.id }}"></span>
+      </form>
+      {% else %}
+      <div class="d-flex flex-wrap align-items-center gap-2 p-2 rounded border bg-white mb-3 small wg-summary-bar"
+           data-group-set-id="{{ row.group_set.id }}"
+           data-total-students="{{ row.total_students }}">
+        <span>จำนวนกลุ่ม: <strong>{{ row.groups|length }}</strong> กลุ่ม</span>
+        <span class="text-muted">·</span>
+        <span>นักเรียนในห้อง: <strong>{{ row.total_students }}</strong> คน</span>
+        <span class="text-muted">·</span>
+        <span>ยอดรวมที่นั่งทุกกลุ่ม: <strong class="wg-total-cap">{{ row.total_capacity }}</strong> คน</span>
+        <span class="text-muted">·</span>
+        <span>จัดเข้ากลุ่มแล้ว: <strong>{{ row.total_assigned }}</strong> คน</span>
+        {% if row.capacity_overflow > 0 %}
+          <span class="badge bg-warning text-dark wg-cap-diff-badge">เกินจากสมาชิกในห้อง +{{ row.capacity_overflow }} คน</span>
+        {% elif row.capacity_shortage > 0 %}
+          <span class="badge bg-danger wg-cap-diff-badge">ขาดอีก {{ row.capacity_shortage }} คน</span>
+        {% else %}
+          <span class="badge bg-success wg-cap-diff-badge">พอดีกับสมาชิกในห้อง</span>
+        {% endif %}
+        <span class="badge bg-danger wg-total-mem-over-badge {% if row.total_member_overflow == 0 %}d-none{% endif %}">สมาชิกในกลุ่มเกินกำหนดรวม {{ row.total_member_overflow }} คน</span>
+        <span class="badge bg-primary ms-auto"><i class="bi bi-lock-fill me-1"></i>ล็อกแล้ว (กด EDIT เพื่อแก้ไข)</span>
+      </div>
+      {% endif %}
+
+      <!-- Unassigned Drag & Drop Pool -->
+      <div class="mb-3">
+        <div class="small fw-semibold text-secondary mb-1">
+          <i class="bi bi-inbox me-1"></i>นักเรียนที่ยังไม่มีกลุ่ม ({{ row.ungrouped|length }} คน)
+          {% if row.group_set.is_set %}— ล็อกแล้ว กด <strong>EDIT</strong> เพื่อแก้ไขหรือย้ายสมาชิก{% else %}— ลากวางลงกลุ่มหรือลากออกจากกลุ่มมาวางที่นี่{% endif %}
+        </div>
+        <div class="wg-dropzone bg-light d-flex flex-wrap gap-1 align-items-start"
+             data-group-set-id="{{ row.group_set.id }}"
+             data-group-id="0"
+             data-locked="{% if row.group_set.is_set %}1{% else %}0{% endif %}">
+          {% for st in row.ungrouped %}
+            <span class="wg-stu-chip shadow-sm"
+                  draggable="{% if row.group_set.is_set %}false{% else %}true{% endif %}"
+                  data-group-set-id="{{ row.group_set.id }}"
+                  data-student-id="{{ st.id }}">
+              <strong>{{ st.class_number }}.</strong> {{ st.first_name }} <small class="text-muted">({{ st.student_id }})</small>
+              {% if not row.group_set.is_set and row.groups %}
+              <select class="form-select form-select-sm py-0 px-1 ms-1 wg-mobile-move" style="width:auto; font-size:.7rem;" data-group-set-id="{{ row.group_set.id }}" data-student-id="{{ st.id }}" aria-label="ย้ายกลุ่ม">
+                <option value="">ย้ายไป...</option>
+                {% for tg in row.groups %}<option value="{{ tg.id }}">{{ tg.name }}</option>{% endfor %}
+              </select>
+              {% endif %}
+            </span>
+          {% empty %}
+            <span class="text-success small">นักเรียนทุกคนเข้ากลุ่มงานครบแล้ว</span>
+          {% endfor %}
+        </div>
+      </div>
+
+      <!-- การ์ดแต่ละกลุ่ม (สีพาสเทลสุ่มไม่ซ้ำ + แก้ชื่อกลุ่ม + ลากวาง ไม่ใช้ combobox) -->
+      <div class="row g-3">
+        {% for grp in row.groups %}
+        <div class="col-md-6 col-lg-4">
+          <div class="p-2 h-100 d-flex flex-column justify-content-between wg-group-card {% if grp.over_count > 0 %}is-over{% endif %}"
+               data-group-id="{{ grp.id }}"
+               data-member-count="{{ grp.member_count }}"
+               style="background-color: {{ grp.bg_color|default:'#dbeafe' }};">
+            <div>
+              <div class="d-flex justify-content-between align-items-center gap-1 mb-2">
+                <div class="d-flex flex-wrap align-items-center gap-1 flex-grow-1">
+                  {% if not row.group_set.is_set %}
+                    <input type="text"
+                           form="wgCapForm{{ row.group_set.id }}"
+                           name="group_name_{{ grp.id }}"
+                           value="{{ grp.name }}"
+                           maxlength="120"
+                           class="form-control form-control-sm fw-bold wg-name-input"
+                           style="max-width:135px; background:rgba(255,255,255,0.88);"
+                           data-group-id="{{ grp.id }}"
+                           data-group-set-id="{{ row.group_set.id }}"
+                           aria-label="ชื่อกลุ่ม {{ grp.name }}">
+                    <span class="small text-dark fw-semibold">({{ grp.member_count }} /</span>
+                    <input type="number"
+                           form="wgCapForm{{ row.group_set.id }}"
+                           name="group_max_{{ grp.id }}"
+                           value="{{ grp.capacity }}"
+                           min="1"
+                           max="50"
+                           class="form-control form-control-sm d-inline-block text-center px-1 wg-cap-input"
+                           style="width:56px; background:rgba(255,255,255,0.88);"
+                           data-group-id="{{ grp.id }}"
+                           data-group-set-id="{{ row.group_set.id }}"
+                           aria-label="จำนวนคนสูงสุด {{ grp.name }}">
+                    <span class="small text-dark fw-semibold">คน)</span>
+                  {% else %}
+                    <strong>{{ grp.name }} ({{ grp.member_count }}/{{ grp.capacity }})</strong>
+                  {% endif %}
+                  <span class="badge bg-danger ms-1 wg-over-badge {% if grp.over_count == 0 %}d-none{% endif %}" data-group-id="{{ grp.id }}">เกิน {{ grp.over_count }} คน</span>
+                </div>
+                {% if row.group_set.is_set and grp.members_list %}
+                <form method="post" class="flex-shrink-0">
+                  {% csrf_token %}
+                  <input type="hidden" name="action" value="push_whole_group_waitlist">
+                  <input type="hidden" name="group_id" value="{{ grp.id }}">
+                  <button type="submit" class="btn-waitlist-star" title="ส่งทั้งกลุ่มเข้าว่าที่"><span>✪</span><span class="wl-star-label">ทั้งกลุ่ม</span></button>
+                </form>
+                {% endif %}
+              </div>
+              <div class="wg-dropzone d-flex flex-column gap-1"
+                   data-group-set-id="{{ row.group_set.id }}"
+                   data-group-id="{{ grp.id }}"
+                   data-locked="{% if row.group_set.is_set %}1{% else %}0{% endif %}">
+                {% for m in grp.members_list %}
+                <div class="wg-stu-chip justify-content-between w-100"
+                     draggable="{% if row.group_set.is_set %}false{% else %}true{% endif %}"
+                     data-group-set-id="{{ row.group_set.id }}"
+                     data-student-id="{{ m.student.id }}">
+                  <span class="text-truncate">{{ m.student.class_number }}. {{ m.student.get_full_name }}</span>
+                  <div class="d-inline-flex align-items-center gap-1 flex-shrink-0">
+                    {% if row.group_set.is_set %}
+                    <form method="post" class="d-inline m-0">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="push_group_member_waitlist">
+                      <input type="hidden" name="member_id" value="{{ m.id }}">
+                      <button type="submit" class="btn-waitlist-star py-0 px-2" title="ส่งรายบุคคลเข้าว่าที่" aria-label="เข้าว่าที่">✪</button>
+                    </form>
+                    {% else %}
+                    <select class="form-select form-select-sm py-0 px-1 wg-mobile-move" style="width:auto; font-size:.7rem;" data-group-set-id="{{ row.group_set.id }}" data-student-id="{{ m.student.id }}" aria-label="ย้ายกลุ่ม">
+                      <option value="">ย้าย...</option>
+                      <option value="0">นำออก</option>
+                      {% for tg in row.groups %}{% if tg.id != grp.id %}<option value="{{ tg.id }}">{{ tg.name }}</option>{% endif %}{% endfor %}
+                    </select>
+                    <form method="post" class="d-inline m-0">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="remove_member_from_group">
+                      <input type="hidden" name="member_id" value="{{ m.id }}">
+                      <button type="submit" class="btn btn-link btn-sm p-0 px-1 text-danger text-decoration-none" title="นำออกจากกลุ่ม">&times;</button>
+                    </form>
+                    {% endif %}
+                  </div>
+                </div>
+                {% empty %}
+                <span class="text-muted small text-center my-auto">{% if row.group_set.is_set %}ไม่มีสมาชิก{% else %}ลากนักเรียนมาวางที่นี่{% endif %}</span>
+                {% endfor %}
+              </div>
+            </div>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endwith %}
+{% empty %}
+  <div class="alert alert-info">ยังไม่มีชุดกลุ่มงานในห้อง</div>
+{% endfor %}
+{% endif %}
+{% endblock %}
+{% block extra_js %}
+<script>
+const WG_CSRF = document.querySelector('input[name="csrfmiddlewaretoken"]')?.value || '';
+
+// Highlight expanded dropdown card header
+document.querySelectorAll('.wg-set-card .collapse').forEach(colEl => {
+  colEl.addEventListener('show.bs.collapse', () => {
+    colEl.closest('.wg-set-card')?.classList.add('is-open');
+  });
+  colEl.addEventListener('hide.bs.collapse', () => {
+    colEl.closest('.wg-set-card')?.classList.remove('is-open');
+  });
+});
+
+function updateCreateSeatSummary() {
+  const wrap = document.getElementById('createGroupSeatSummary');
+  if (!wrap) return;
+  const totalStudents = parseInt(wrap.getAttribute('data-total-students') || '0', 10);
+  const gCnt = Math.max(1, parseInt(document.getElementById('createWgGroupCount')?.value || '1', 10));
+  const groupsEl = wrap.querySelector('.wg-create-groups');
+  const avgEl = wrap.querySelector('.wg-create-avg');
+  const diffEl = wrap.querySelector('.wg-create-diff');
+  if (groupsEl) groupsEl.textContent = gCnt;
+  let totalSeats = gCnt;
+  let avgText = 'เฉลี่ยกลุ่มละ 1 คน';
+  if (totalStudents > 0) {
+    const base = Math.floor(totalStudents / gCnt);
+    const rem = totalStudents % gCnt;
+    if (base === 0) {
+      totalSeats = gCnt;
+      avgText = `กลุ่มละ 1 คน`;
+    } else {
+      totalSeats = totalStudents;
+      avgText = rem > 0 ? `เฉลี่ยกลุ่มละ ${base}–${base + 1} คน (${rem} กลุ่มแรก ${base + 1} คน)` : `เฉลี่ยกลุ่มละ ${base} คน เท่ากันทุกกลุ่ม`;
+    }
+  }
+  if (avgEl) avgEl.textContent = avgText;
+  if (diffEl) {
+    const diff = totalSeats - totalStudents;
+    diffEl.className = 'badge wg-create-diff ';
+    if (diff > 0) {
+      diffEl.className += 'bg-warning text-dark';
+      diffEl.textContent = `ที่นั่งรวม ${totalSeats} (+${diff})`;
+    } else {
+      diffEl.className += 'bg-success';
+      diffEl.textContent = `พอดี ${totalStudents} คน`;
+    }
+  }
+}
+document.getElementById('createWgGroupCount')?.addEventListener('input', updateCreateSeatSummary);
+updateCreateSeatSummary();
+
+function updateGroupSetSummary(setId) {
+  const bar = document.querySelector(`.wg-summary-bar[data-group-set-id="${setId}"]`);
+  if (!bar) return;
+  const totalStudents = parseInt(bar.getAttribute('data-total-students') || '0', 10);
+  let totalCap = 0;
+  document.querySelectorAll(`.wg-cap-input[data-group-set-id="${setId}"]`).forEach(inp => {
+    totalCap += Math.max(1, parseInt(inp.value || '1', 10));
+  });
+  const totalCapEl = bar.querySelector('.wg-total-cap');
+  if (totalCapEl) totalCapEl.textContent = totalCap;
+  const diffBadge = bar.querySelector('.wg-cap-diff-badge');
+  if (diffBadge) {
+    const diff = totalCap - totalStudents;
+    diffBadge.className = 'badge wg-cap-diff-badge ';
+    if (diff > 0) {
+      diffBadge.className += 'bg-warning text-dark';
+      diffBadge.textContent = 'เกินจากสมาชิกในห้อง +' + diff + ' คน';
+    } else if (diff < 0) {
+      diffBadge.className += 'bg-danger';
+      diffBadge.textContent = 'ขาดอีก ' + Math.abs(diff) + ' คน';
+    } else {
+      diffBadge.className += 'bg-success';
+      diffBadge.textContent = 'พอดีกับสมาชิกในห้อง';
+    }
+  }
+}
+
+function showWgAutosaveStatus(setId, text) {
+  const el = document.querySelector(`.wg-autosave-status[data-group-set-id="${setId}"]`);
+  if (!el) return;
+  el.textContent = text;
+  clearTimeout(el._timer);
+  el._timer = setTimeout(() => { el.textContent = ''; }, 2200);
+}
+
+function autosaveWorkGroupMeta(payload) {
+  const fd = new FormData();
+  fd.append('csrfmiddlewaretoken', WG_CSRF);
+  fd.append('action', 'autosave_work_group_meta');
+  Object.entries(payload).forEach(([k, v]) => fd.append(k, String(v)));
+  return fetch(window.location.pathname, { method: 'POST', body: fd })
+    .then(r => r.json())
+    .then(data => {
+      if (!data.ok) return;
+      const setId = data.group_set_id;
+      const bar = document.querySelector(`.wg-summary-bar[data-group-set-id="${setId}"]`);
+      if (bar) {
+        const capEl = bar.querySelector('.wg-total-cap');
+        if (capEl) capEl.textContent = data.total_capacity;
+        const memOverBadge = bar.querySelector('.wg-total-mem-over-badge');
+        if (memOverBadge) {
+          memOverBadge.textContent = `สมาชิกในกลุ่มเกินกำหนดรวม ${data.total_member_overflow} คน`;
+          memOverBadge.classList.toggle('d-none', data.total_member_overflow <= 0);
+        }
+      }
+      if (data.group_id) {
+        const card = document.querySelector(`.wg-group-card[data-group-id="${data.group_id}"]`);
+        const overBadge = document.querySelector(`.wg-over-badge[data-group-id="${data.group_id}"]`);
+        if (card) card.classList.toggle('is-over', data.over_count > 0);
+        if (overBadge) {
+          overBadge.textContent = `เกิน ${data.over_count} คน`;
+          overBadge.classList.toggle('d-none', data.over_count <= 0);
+        }
+      }
+      showWgAutosaveStatus(setId, 'บันทึกอัตโนมัติแล้ว ✓');
+    })
+    .catch(() => {});
+}
+
+document.querySelectorAll('.wg-cap-input').forEach(inp => {
+  let capTimer = null;
+  inp.addEventListener('input', () => {
+    const setId = inp.getAttribute('data-group-set-id');
+    const gid = inp.getAttribute('data-group-id');
+    if (setId) updateGroupSetSummary(setId);
+    clearTimeout(capTimer);
+    capTimer = setTimeout(() => {
+      if (gid) autosaveWorkGroupMeta({ group_set_id: setId, group_id: gid, max_members: inp.value || 1 });
+    }, 350);
+  });
+  inp.addEventListener('change', () => {
+    const setId = inp.getAttribute('data-group-set-id');
+    const gid = inp.getAttribute('data-group-id');
+    if (gid) autosaveWorkGroupMeta({ group_set_id: setId, group_id: gid, max_members: inp.value || 1 });
+  });
+});
+
+document.querySelectorAll('.wg-name-input').forEach(inp => {
+  inp.addEventListener('change', () => {
+    const setId = inp.getAttribute('data-group-set-id');
+    const gid = inp.getAttribute('data-group-id');
+    const nm = (inp.value || '').trim();
+    if (gid && nm) {
+      autosaveWorkGroupMeta({ group_set_id: setId, group_id: gid, name: nm });
+    }
+  });
+});
+
+document.querySelectorAll('.wg-default-cap-input').forEach(inp => {
+  inp.addEventListener('change', () => {
+    const setId = inp.getAttribute('data-group-set-id');
+    if (setId) autosaveWorkGroupMeta({ group_set_id: setId, max_members: inp.value || 1 });
+  });
+});
+
+let draggedWgStudentId = null;
+let draggedWgSetId = null;
+document.querySelectorAll('.wg-stu-chip[draggable="true"]').forEach(chip => {
+  chip.addEventListener('dragstart', e => {
+    draggedWgStudentId = chip.getAttribute('data-student-id');
+    draggedWgSetId = chip.getAttribute('data-group-set-id');
+    e.dataTransfer.setData('text/plain', draggedWgStudentId || '');
+  });
+});
+document.querySelectorAll('.wg-dropzone').forEach(zone => {
+  zone.addEventListener('dragover', e => {
+    if (zone.getAttribute('data-locked') === '1') return;
+    const zSetId = zone.getAttribute('data-group-set-id');
+    if (draggedWgSetId && zSetId !== draggedWgSetId) return;
+    e.preventDefault();
+    zone.classList.add('drag-over');
+  });
+  zone.addEventListener('dragleave', () => zone.classList.remove('drag-over'));
+  zone.addEventListener('drop', e => {
+    e.preventDefault();
+    zone.classList.remove('drag-over');
+    if (zone.getAttribute('data-locked') === '1') return;
+    const sid = e.dataTransfer.getData('text/plain') || draggedWgStudentId;
+    const zSetId = zone.getAttribute('data-group-set-id');
+    const gid = zone.getAttribute('data-group-id');
+    if (!sid || !zSetId || gid === null) return;
+    if (draggedWgSetId && zSetId !== draggedWgSetId) return;
+    const fd = new FormData();
+    fd.append('csrfmiddlewaretoken', WG_CSRF);
+    fd.append('action', 'move_work_group_member');
+    fd.append('ajax', '1');
+    fd.append('group_set_id', zSetId);
+    fd.append('student_id', sid);
+    fd.append('target_group_id', gid);
+    fetch(window.location.pathname, { method: 'POST', body: fd })
+      .then(r => r.json().then(d => ({ ok: r.ok, data: d })))
+      .then(({ ok, data }) => {
+        if (!ok || !data.ok) {
+          alert(data.error || 'ไม่สามารถย้ายกลุ่มได้');
+          return;
+        }
+        window.location.href = window.location.pathname + '?open_set=' + encodeURIComponent(zSetId);
+      })
+      .catch(() => alert('เกิดข้อผิดพลาดในการเชื่อมต่อ'));
+  });
+});
+
+function copyWgLineText(elId, btn) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  const text = el.value || '';
+  const done = () => {
+    const orig = btn.innerHTML;
+    btn.innerHTML = '<i class="bi bi-check2 me-1"></i>คัดลอกแล้ว';
+    setTimeout(() => { btn.innerHTML = orig; }, 1400);
+  };
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(done).catch(() => {});
+  } else {
+    el.classList.remove('d-none'); el.select(); document.execCommand('copy'); el.classList.add('d-none'); done();
+  }
+}
+
+document.querySelectorAll('.wg-mobile-move').forEach(sel => {
+  sel.addEventListener('change', () => {
+    const gid = sel.value;
+    const zSetId = sel.getAttribute('data-group-set-id');
+    const sid = sel.getAttribute('data-student-id');
+    if (gid === '' || !zSetId || !sid) return;
+    const fd = new FormData();
+    fd.append('csrfmiddlewaretoken', WG_CSRF);
+    fd.append('action', 'move_work_group_member');
+    fd.append('ajax', '1');
+    fd.append('group_set_id', zSetId);
+    fd.append('student_id', sid);
+    fd.append('target_group_id', gid);
+    fetch(window.location.pathname, { method: 'POST', body: fd })
+      .then(r => r.json().then(d => ({ ok: r.ok, data: d })))
+      .then(({ ok, data }) => {
+        if (!ok || !data.ok) {
+          alert(data.error || 'ไม่สามารถย้ายกลุ่มได้');
+          sel.value = '';
+          return;
+        }
+        window.location.href = window.location.pathname + '?open_set=' + encodeURIComponent(zSetId);
+      })
+      .catch(() => { sel.value = ''; });
+  });
+});
+</script>
+{% endblock %}

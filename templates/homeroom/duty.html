@@ -1,0 +1,1289 @@
+{% extends "base.html" %}
+{% block title %}หน้าที่รับผิดชอบ{% endblock %}
+{% block extra_css %}
+<style>
+  .hr-cal-table th { text-align: center; background: #f8fafc; font-size: .78rem; padding: .35rem !important; }
+  .hr-cal-cell { width: 14.28%; vertical-align: top; min-height: 78px; height: 78px; padding: .3rem !important; font-size: .78rem; }
+  .hr-cal-weekend { background: #f1f5f9 !important; }
+  .hr-cal-holiday { background: #fff7ed; }
+  .hr-cal-today {
+    background: #fef9c3 !important;
+    border: 3px solid #2563eb !important;
+    box-shadow: inset 0 0 0 2px #2563eb, 0 0 8px rgba(37, 99, 235, 0.28) !important;
+  }
+  .hr-cal-cell.hr-cal-selectable { cursor: pointer; user-select: none; }
+  .hr-cal-cell.hr-cal-selected {
+    outline: 2.5px solid #2563eb !important;
+    outline-offset: -2px;
+    background-color: #dbeafe !important;
+  }
+  .hr-dropzone {
+    min-height: 76px;
+    border: 2px dashed #cbd5e1;
+    border-radius: .5rem;
+    padding: .5rem;
+    transition: background-color .15s ease, border-color .15s ease;
+  }
+  .hr-dropzone.drag-over {
+    background-color: #e0f2fe !important;
+    border-color: #0284c7 !important;
+  }
+  .hr-stu-chip {
+    cursor: grab;
+    user-select: none;
+    display: inline-flex;
+    align-items: center;
+    gap: .25rem;
+    padding: .22rem .5rem;
+    border-radius: 999px;
+    font-size: .78rem;
+    background: #fff;
+    border: 1px solid #cbd5e1;
+  }
+  .hr-stu-chip:active { cursor: grabbing; }
+  .hr-cal-day-num {
+    font-size: calc(0.78rem + 4px);
+    line-height: 1.1;
+  }
+  .hr-group-mark-btn {
+    font-size: .7rem;
+    line-height: 1.2;
+    padding: .12rem .42rem;
+    font-weight: 600;
+  }
+  .hr-btn-defer {
+    color: #000000 !important;
+    border-color: #000000 !important;
+    background-color: #ffffff;
+  }
+  .hr-btn-defer:hover, .hr-btn-defer.active {
+    color: #ffffff !important;
+    background-color: #000000 !important;
+    border-color: #000000 !important;
+  }
+  .hr-btn-defer-solid {
+    color: #ffffff !important;
+    background-color: #000000 !important;
+    border-color: #000000 !important;
+  }
+  .hr-btn-defer-solid:hover {
+    color: #ffffff !important;
+    background-color: #1f2937 !important;
+    border-color: #000000 !important;
+  }
+</style>
+{% endblock %}
+{% block content %}
+{% include 'homeroom/_duty_section_tabs.html' %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <h3 class="mb-0"><i class="bi bi-calendar-week me-2 text-success"></i>หน้าที่รับผิดชอบ</h3>
+    {% if hr_cls %}<small class="text-muted">ห้อง: <strong>{{ hr_cls.name }} ({{ hr_cls.code }})</strong> · จัดกลุ่มเวรประจำวัน และบริหารปฏิทินรายเดือน</small>{% endif %}
+  </div>
+  {% if cal %}
+  <div class="btn-group">
+    <a href="?year={{ cal.prev_year }}&month={{ cal.prev_month }}&tab={{ active_tab }}" class="btn btn-outline-secondary btn-sm">&laquo; เดือนก่อน</a>
+    <span class="btn btn-light btn-sm disabled fw-bold text-dark">{{ cal.month_label }}</span>
+    <a href="?year={{ cal.next_year }}&month={{ cal.next_month }}&tab={{ active_tab }}" class="btn btn-outline-secondary btn-sm">เดือนถัดไป &raquo;</a>
+  </div>
+  {% endif %}
+</div>
+
+{% if not hr_code %}
+<div class="alert alert-warning">ยังไม่ได้กำหนด ชั้น/ห้อง ประจำชั้น ใน <a href="{% url 'core:admin_oauth_settings' %}">ตั้งค่าระบบ</a></div>
+{% else %}
+
+<!-- ตำแหน่งทั้งหมดในห้อง (ตำแหน่งล่าสุด) แสดงด้านบนก่อนเวรประจำวัน -->
+<div class="card shadow-sm mb-3 border-primary border-opacity-25">
+  <div class="card-header bg-primary bg-opacity-10 py-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <strong class="small text-primary"><i class="bi bi-award-fill me-1"></i>ตำแหน่งและหน้าที่รับผิดชอบประจำห้อง (ตำแหน่งล่าสุด)</strong>
+    <a href="{% url 'core:homeroom_waitlist' %}" class="btn btn-outline-primary btn-sm py-0">จัดการตำแหน่งในตารางว่าที่</a>
+  </div>
+  <div class="card-body py-2">
+    <div class="row g-2">
+      {% for item in positions_summary %}
+      <div class="col-6 col-md-4 col-lg-3">
+        <div class="border rounded p-2 h-100 bg-light">
+          <div class="d-flex justify-content-between align-items-start gap-1 mb-1">
+            <span class="fw-semibold small">{{ item.duty.name }}</span>
+            <span class="badge bg-info text-dark" style="font-size:.66rem;">ใช้ {{ item.duty.waitlist_cost }} ว่าที่</span>
+          </div>
+          <div class="d-flex flex-wrap gap-1">
+            {% for h in item.holders %}
+              <span class="badge bg-primary">{{ h.student.class_number }}. {{ h.student.get_full_name }}</span>
+            {% empty %}
+              <span class="text-muted small">ยังไม่ได้กำหนด</span>
+            {% endfor %}
+          </div>
+        </div>
+      </div>
+      {% empty %}
+      <div class="col-12"><span class="text-muted small">ยังไม่ได้ตั้งค่าตำแหน่ง/หน้าที่ในว่าที่</span></div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+
+<!-- Nav Tabs -->
+<ul class="nav nav-tabs mb-3">
+  <li class="nav-item">
+    <a class="nav-link {% if active_tab == 'groups' %}active fw-bold{% endif %}"
+       href="?year={{ cal.year }}&month={{ cal.month }}&tab=groups">
+      <i class="bi bi-people-fill me-1"></i>1. กลุ่มเวรประจำวัน (กลุ่มละ {{ slots_per_day }} คน · Drag &amp; Drop)
+    </a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link {% if active_tab == 'calendar' %}active fw-bold{% endif %}"
+       href="?year={{ cal.year }}&month={{ cal.month }}&tab=calendar">
+      <i class="bi bi-calendar3 me-1"></i>2. ปฏิทินเวรประจำวัน ({{ cal.month_label }})
+      {% if month_cfg.is_published %}
+        <span class="badge bg-success ms-1">แสดงผลที่สมาชิกแล้ว</span>
+      {% else %}
+        <span class="badge bg-secondary ms-1">ยังไม่แสดงผล</span>
+      {% endif %}
+    </a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link {% if active_tab == 'stats' %}active fw-bold{% endif %}"
+       href="?year={{ cal.year }}&month={{ cal.month }}&tab=stats">
+      <i class="bi bi-bar-chart-line me-1"></i>3. สถิติการทำเวร
+    </a>
+  </li>
+</ul>
+
+{% if active_tab == 'groups' %}
+<!-- ======================= TAB 1: จัดกลุ่มเวร + Drag & Drop ======================= -->
+<div class="card shadow-sm mb-3">
+  <div class="card-body py-2">
+    <div class="row g-2 align-items-end">
+      <div class="col-lg-5">
+        <form method="post" class="row g-2 align-items-end">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="setup_duty_groups">
+          <input type="hidden" name="tab" value="groups">
+          <input type="hidden" name="year" value="{{ cal.year }}">
+          <input type="hidden" name="month" value="{{ cal.month }}">
+          <div class="col-4">
+            <label class="form-label small fw-semibold mb-1">คน/กลุ่ม (X)</label>
+            <input type="number" name="slots_per_day" id="dutySlotsInput" data-total-students="{{ students|length }}" value="{{ slots_per_day }}" min="1" max="20" class="form-control form-control-sm">
+          </div>
+          <div class="col-4">
+            <label class="form-label small fw-semibold mb-1">จำนวนกลุ่ม</label>
+            <input type="number" name="group_count" id="dutyGroupCountInput" value="{% if duty_groups %}{{ duty_groups|length }}{% else %}{{ default_group_count }}{% endif %}" min="1" max="40" class="form-control form-control-sm">
+          </div>
+          <div class="col-4">
+            <button type="submit" class="btn btn-primary btn-sm w-100">สร้าง/ปรับกลุ่ม</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="col-lg-4">
+        <form method="post" class="d-flex gap-2 align-items-center">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="auto_fill_duty_groups">
+          <input type="hidden" name="tab" value="groups">
+          <input type="hidden" name="year" value="{{ cal.year }}">
+          <input type="hidden" name="month" value="{{ cal.month }}">
+          <input type="hidden" name="slots_per_day" value="{{ slots_per_day }}">
+          <div class="form-check form-check-sm">
+            <input class="form-check-input" type="checkbox" name="clear_existing" value="1" id="clearGrpFill" checked>
+            <label class="form-check-label small" for="clearGrpFill">ล้างกลุ่มเดิมก่อนจัด</label>
+          </div>
+          <button type="submit" class="btn btn-success btn-sm text-nowrap"><i class="bi bi-magic me-1"></i>จัดกลุ่มอัตโนมัติ</button>
+        </form>
+      </div>
+
+      <div class="col-lg-3 text-lg-end">
+        <form method="post" class="d-inline-flex align-items-center m-0 px-2 border rounded py-1 bg-light">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="toggle_duty_group_open">
+          <input type="hidden" name="tab" value="groups">
+          <input type="hidden" name="year" value="{{ cal.year }}">
+          <input type="hidden" name="month" value="{{ cal.month }}">
+          <div class="form-check form-switch mb-0 d-inline-flex align-items-center">
+            <input class="form-check-input" type="checkbox" role="switch" id="dutyGrpOpenToggle" {% if duty_group_open %}checked{% endif %} onchange="this.form.submit()" title="เปิด/ปิด ให้นักเรียนลากเลือกเอง">
+            <label class="form-check-label small fw-semibold ms-1" for="dutyGrpOpenToggle">ลากเลือกเอง: {% if duty_group_open %}เปิด{% else %}ปิด{% endif %}</label>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Unassigned pool -->
+<div class="card shadow-sm mb-3">
+  <div class="card-header bg-white py-2 d-flex justify-content-between align-items-center">
+    <strong class="small"><i class="bi bi-inbox me-1 text-secondary"></i>นักเรียนที่ยังไม่มีกลุ่ม ({{ unassigned_students|length }} คน) — ลากวางลงกลุ่มที่ต้องการ</strong>
+    <span class="small text-muted">ครูลากย้ายได้ทุกคน</span>
+  </div>
+  <div class="card-body py-2">
+    <div class="hr-dropzone bg-light d-flex flex-wrap gap-1 align-items-start" data-group-id="0" id="unassignedDropzone">
+      {% for st in unassigned_students %}
+        <span class="hr-stu-chip shadow-sm" draggable="true" data-student-id="{{ st.id }}">
+          <strong>{{ st.class_number }}.</strong> {{ st.first_name }} <small class="text-muted">({{ st.student_id }})</small>
+        </span>
+      {% empty %}
+        <span class="text-success small">นักเรียนทุกคนถูกจัดเข้ากลุ่มเวรครบแล้ว</span>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+
+<!-- Groups Grid -->
+<div class="row g-2">
+  {% for grp in duty_groups %}
+  <div class="col-sm-6 col-md-4 col-lg-3">
+    <div class="card shadow-sm h-100">
+      <div class="card-header bg-white py-2 d-flex justify-content-between align-items-center">
+        <strong class="small text-primary">{{ grp }}</strong>
+        <span class="badge {% if grp.members_list|length >= slots_per_day %}bg-success{% else %}bg-secondary{% endif %}">
+          {{ grp.members_list|length }}/{{ slots_per_day }} คน
+        </span>
+      </div>
+      <div class="card-body p-2">
+        <div class="hr-dropzone d-flex flex-column gap-1" data-group-id="{{ grp.id }}">
+          {% for m in grp.members_list %}
+          <div class="hr-stu-chip justify-content-between w-100" draggable="true" data-student-id="{{ m.student.id }}">
+            <span class="text-truncate">{{ m.student.class_number }}. {{ m.student.get_full_name }}</span>
+            <form method="post" class="d-inline m-0">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="move_duty_group_member">
+              <input type="hidden" name="tab" value="groups">
+              <input type="hidden" name="year" value="{{ cal.year }}">
+              <input type="hidden" name="month" value="{{ cal.month }}">
+              <input type="hidden" name="student_id" value="{{ m.student.id }}">
+              <input type="hidden" name="target_group_id" value="0">
+              <button type="submit" class="btn btn-link btn-sm p-0 text-danger text-decoration-none" title="นำออกจากกลุ่ม">&times;</button>
+            </form>
+          </div>
+          {% empty %}
+            <span class="text-muted small text-center my-auto">ลากนักเรียนมาวางที่นี่</span>
+          {% endfor %}
+        </div>
+        {% if unassigned_students %}
+        <form method="post" class="input-group input-group-sm mt-2">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="move_duty_group_member">
+          <input type="hidden" name="tab" value="groups">
+          <input type="hidden" name="year" value="{{ cal.year }}">
+          <input type="hidden" name="month" value="{{ cal.month }}">
+          <input type="hidden" name="target_group_id" value="{{ grp.id }}">
+          <select name="student_id" class="form-select form-select-sm" required>
+            <option value="">+ เลือกนักเรียน...</option>
+            {% for st in unassigned_students %}
+              <option value="{{ st.id }}">{{ st.class_number }}. {{ st.get_full_name }}</option>
+            {% endfor %}
+          </select>
+          <button type="submit" class="btn btn-outline-primary">ใส่</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  {% empty %}
+    <div class="col-12"><div class="alert alert-info">ยังไม่มีกลุ่มเวร กดปุ่ม <b>สร้าง/ปรับกลุ่ม</b> หรือ <b>จัดกลุ่มอัตโนมัติ</b> ด้านบน</div></div>
+  {% endfor %}
+</div>
+
+{% elif active_tab == 'stats' %}
+<!-- ======================= TAB 3: สถิติการทำเวรรายกลุ่ม / รายบุคคล ======================= -->
+<div class="row g-3">
+  <div class="col-lg-5">
+    <div class="card shadow-sm h-100">
+      <div class="card-header bg-white fw-bold"><i class="bi bi-people me-1 text-primary"></i>สถิติเวรประจำวันรายกลุ่ม (ทั้งปี {{ cur_yr }})</div>
+      <div class="table-responsive">
+        <table class="table table-sm table-bordered align-middle mb-0">
+          <thead class="table-light text-center">
+            <tr><th>กลุ่ม</th><th>จำนวนวัน</th><th class="text-success">เสร็จ</th><th class="text-danger">ไม่ทำ</th><th class="text-dark">เลื่อน</th></tr>
+          </thead>
+          <tbody>
+            {% for gs in duty_group_stats %}
+            <tr>
+              <td class="fw-semibold">{{ gs.name }}</td>
+              <td class="text-center">{{ gs.days_count }}</td>
+              <td class="text-center text-success fw-semibold">{{ gs.done_count }}</td>
+              <td class="text-center text-danger fw-semibold">{{ gs.not_done_count }}</td>
+              <td class="text-center text-dark fw-semibold">{{ gs.defer_count }}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="5" class="text-center text-muted py-3">ยังไม่มีสถิติรายกลุ่ม</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-7">
+    <div class="card shadow-sm h-100">
+      <div class="card-header bg-white fw-bold"><i class="bi bi-person-check me-1 text-success"></i>สถิติการทำเวรรายบุคคล (ทั้งปี)</div>
+      <div class="table-responsive" style="max-height:460px; overflow-y:auto;">
+        <table class="table table-sm table-bordered align-middle mb-0">
+          <thead class="table-light sticky-top text-center">
+            <tr><th>เลขที่</th><th>ชื่อ-นามสกุล</th><th>รวม</th><th class="text-success">ทำเรียบร้อย</th><th class="text-danger">ไม่ทำ</th><th class="text-dark">ครั้งหน้า</th><th>รอตรวจ</th></tr>
+          </thead>
+          <tbody>
+            {% for ss in duty_student_stats %}
+            <tr>
+              <td class="text-center">{{ ss.student.class_number }}</td>
+              <td>{{ ss.student.get_full_name }}</td>
+              <td class="text-center fw-bold">{{ ss.total }}</td>
+              <td class="text-center text-success fw-semibold">{{ ss.done }}</td>
+              <td class="text-center text-danger fw-semibold">{{ ss.not_done }}</td>
+              <td class="text-center text-dark fw-semibold">{{ ss.defer_next }}</td>
+              <td class="text-center text-muted">{{ ss.pending }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+{% else %}
+<!-- ======================= TAB 2: ปฏิทินเวรรายเดือน (Compact + Auto-Run + 3 สถานะ) ======================= -->
+<div class="card shadow-sm mb-3">
+  <div class="card-body py-2">
+    <div class="row g-2 align-items-center">
+      <div class="col-lg-7">
+        <form method="post" id="autoRunDutyForm" class="d-flex flex-wrap gap-2 align-items-center">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="auto_run_duty_month">
+          <input type="hidden" name="tab" value="calendar">
+          <input type="hidden" name="year" value="{{ cal.year }}">
+          <input type="hidden" name="month" value="{{ cal.month }}">
+          {% if carryover_batches %}
+          <input type="hidden" name="carryover_selection_mode" value="explicit">
+          {% endif %}
+          <span class="small fw-semibold">รันเลขกลุ่มอัตโนมัติ เริ่มจากกลุ่มที่:</span>
+          <input type="number" name="start_group_no" id="startGroupNoInput" value="{{ form_start_group_no|default:1 }}" min="1" max="99" class="form-control form-control-sm" style="width:70px;" data-auto-next="{{ suggested_next_group_no|default:1 }}">
+          <div class="form-check form-check-sm">
+            <input class="form-check-input" type="checkbox" name="use_auto_next_group" value="1" id="useAutoNextGroupChk" {% if last_group_no and not month_has_duties %}checked{% endif %}>
+            <label class="form-check-label small" for="useAutoNextGroupChk">ต่อจากครั้งล่าสุดอัตโนมัติ</label>
+          </div>
+          <div class="form-check form-check-sm">
+            <input class="form-check-input" type="checkbox" name="clear_existing" value="1" id="calClearChk" checked>
+            <label class="form-check-label small" for="calClearChk">ล้างเดือนนี้จัดใหม่</label>
+          </div>
+          {% if last_group_no %}
+          <span class="badge bg-info text-dark">ครั้งล่าสุด: กลุ่ม {{ last_group_no }} ({{ last_duty_date|date:"d/m/Y" }}) &rarr; ต่อด้วยกลุ่ม {{ suggested_next_group_no }}</span>
+          {% endif %}
+          {% if carryover_batches %}
+          <span class="badge bg-warning text-dark" id="carrySelectedCountBadge">เลือกค้างเวร 0 กลุ่ม</span>
+          {% endif %}
+          <button type="submit" class="btn btn-success btn-sm"><i class="bi bi-play-fill me-1"></i>รันเลขกลุ่มลงปฏิทิน</button>
+        </form>
+      </div>
+
+      <div class="col-lg-5 text-lg-end d-flex flex-wrap justify-content-lg-end gap-1">
+        <button type="button" class="btn btn-sm btn-outline-warning text-dark" data-bs-toggle="modal" data-bs-target="#swapDutyDatesModal">
+          <i class="bi bi-arrow-left-right me-1"></i>สลับเวร 2 วัน
+        </button>
+        <div class="btn-group btn-group-sm">
+          <button type="button" class="btn btn-outline-success dropdown-toggle" data-bs-toggle="dropdown">
+            <i class="bi bi-chat-dots me-1"></i>คัดลอก LINE
+          </button>
+          <ul class="dropdown-menu dropdown-menu-end">
+            <li><button type="button" class="dropdown-item" onclick="copyDutyLineText('dutyLineToday')">เวรวันนี้</button></li>
+            <li><button type="button" class="dropdown-item" onclick="copyDutyLineText('dutyLineTomorrow')">เวรพรุ่งนี้</button></li>
+            <li><button type="button" class="dropdown-item" onclick="copyDutyLineText('dutyLineMonth')">ตารางเวรทั้งเดือนนี้</button></li>
+          </ul>
+        </div>
+        <form method="post" class="d-inline">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="toggle_month_publish">
+          <input type="hidden" name="tab" value="calendar">
+          <input type="hidden" name="year" value="{{ cal.year }}">
+          <input type="hidden" name="month" value="{{ cal.month }}">
+          <button type="submit" class="btn btn-sm {% if month_cfg.is_published %}btn-danger{% else %}btn-primary{% endif %} fw-semibold">
+            <i class="bi {% if month_cfg.is_published %}bi-eye-slash-fill{% else %}bi-eye-fill{% endif %} me-1"></i>
+            {% if month_cfg.is_published %}ยกเลิกการแสดงผลที่สมาชิก{% else %}แสดงผลที่สมาชิก{% endif %}
+          </button>
+        </form>
+        <a href="?year={{ cal.year }}&month={{ cal.month }}&tab=groups" class="btn btn-sm btn-outline-secondary">แก้ไขกลุ่ม ({{ duty_groups|length }})</a>
+      </div>
+    </div>
+    <textarea id="dutyLineToday" class="d-none">{{ line_today_text }}</textarea>
+    <textarea id="dutyLineTomorrow" class="d-none">{{ line_tomorrow_text }}</textarea>
+    <textarea id="dutyLineMonth" class="d-none">{{ line_month_text }}</textarea>
+  </div>
+</div>
+
+{% if carryover_batches %}
+<!-- รายการกลุ่มค้างเวร (ไม่ทำ / ไปทำครั้งต่อไป) ให้เลือกทำเครื่องหมายก่อนนำมารวมใส่ปฏิทิน -->
+<div class="card shadow-sm mb-3 border-warning">
+  <div class="card-header bg-warning bg-opacity-25 py-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <strong class="small"><i class="bi bi-hourglass-split me-1"></i>รายการกลุ่มค้างเวร (ครั้งหน้า / ไม่ทำ) — ทำเครื่องหมายเพื่อนำมารวมใส่ในปฏิทินก่อน ({{ carryover_batches|length }} กลุ่ม)</strong>
+    <div class="form-check form-check-sm mb-0">
+      <input class="form-check-input" type="checkbox" id="selectAllCarryoverBatches">
+      <label class="form-check-label small fw-semibold" for="selectAllCarryoverBatches">เลือกทั้งหมด</label>
+    </div>
+  </div>
+  <div class="card-body py-2" style="max-height:230px; overflow-y:auto;">
+    <div class="row g-2">
+      {% for b in carryover_batches %}
+      <div class="col-md-6">
+        <div class="border rounded p-2 bg-white d-flex flex-wrap justify-content-between align-items-center gap-2 small">
+          <div class="form-check mb-0">
+            <input class="form-check-input carryover-batch-chk" type="checkbox" name="selected_carryover_batches" value="{{ b.key }}" form="autoRunDutyForm" id="carryBatchChk{{ forloop.counter }}">
+            <label class="form-check-label" for="carryBatchChk{{ forloop.counter }}">
+              {% if b.has_not_done %}<span class="badge bg-danger">ไม่ทำ</span>{% endif %}
+              {% if b.has_defer_next %}<span class="badge bg-dark">ครั้งหน้า</span>{% endif %}
+              <strong>{{ b.group_label }}</strong>
+              <span class="text-muted">({{ b.duty_date|date:"d/m/Y" }})</span>
+              <div class="text-muted" style="font-size:.75rem;">
+                {% for ca in b.assignments %}{{ ca.student.class_number }}.{{ ca.student.first_name }}{% if not forloop.last %}, {% endif %}{% endfor %}
+              </div>
+            </label>
+          </div>
+          <div class="d-flex gap-1 align-items-center">
+            <form method="post" class="d-flex gap-1 m-0">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="schedule_carryover_batch">
+              <input type="hidden" name="tab" value="calendar">
+              <input type="hidden" name="year" value="{{ cal.year }}">
+              <input type="hidden" name="month" value="{{ cal.month }}">
+              <input type="hidden" name="batch_key" value="{{ b.key }}">
+              <input type="date" name="target_date" class="form-control form-control-sm py-0" style="width:130px;" required>
+              <button type="submit" class="btn btn-outline-primary btn-sm py-0 px-2">จัดลงวันนี้</button>
+            </form>
+            <form method="post" class="m-0">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="dismiss_carryover_batch">
+              <input type="hidden" name="tab" value="calendar">
+              <input type="hidden" name="year" value="{{ cal.year }}">
+              <input type="hidden" name="month" value="{{ cal.month }}">
+              <input type="hidden" name="batch_key" value="{{ b.key }}">
+              <button type="submit" class="btn btn-outline-secondary btn-sm py-0 px-1" title="นำกลุ่มนี้ออกจากคิว">&times;</button>
+            </form>
+          </div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<!-- สัญลักษณ์สีพื้นหลังวันหยุด + ปุ่มตั้งค่าสี + แถบตั้งค่าวันหยุดหลายวันพร้อมกัน -->
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2 px-1">
+  <div class="d-flex flex-wrap align-items-center gap-2 small">
+    <span class="text-muted fw-semibold">สีพื้นวันหยุด:</span>
+    {% for ht in holiday_types %}
+      <span class="d-inline-flex align-items-center gap-1 border rounded px-2 py-0" style="background-color: {{ ht.bg_color_hex|default:'#fff7ed' }};">
+        <span class="badge" style="background:{{ ht.color_hex }}; font-size:.66rem;">{{ ht.name }}</span>
+      </span>
+    {% endfor %}
+  </div>
+  <div class="d-flex align-items-center gap-2">
+    <span class="small text-muted"><i class="bi bi-mouse me-1"></i>ลากคลุมหลายวัน หรือกด <b>Shift+คลิก</b> / <b>Ctrl+คลิก</b> เพื่อตั้งค่าวันหยุดพร้อมกัน</span>
+    <button type="button" class="btn btn-outline-secondary btn-sm py-0" data-bs-toggle="modal" data-bs-target="#holidayColorModal">
+      <i class="bi bi-palette me-1"></i>ตั้งค่าสีพื้นวันหยุด
+    </button>
+  </div>
+</div>
+
+<!-- แถบตั้งค่าวันหยุดหลายวันพร้อมกัน (ปรากฏเมื่อเลือกวันที่ในปฏิทิน) -->
+<div id="bulkHolidayBar" class="card shadow-sm mb-2 border-primary d-none">
+  <div class="card-body py-2 bg-primary bg-opacity-10">
+    <form method="post" id="bulkHolidayForm" class="d-flex flex-wrap align-items-center gap-2">
+      {% csrf_token %}
+      <input type="hidden" name="tab" value="calendar">
+      <input type="hidden" name="year" value="{{ cal.year }}">
+      <input type="hidden" name="month" value="{{ cal.month }}">
+      <input type="hidden" name="clear_duties" value="1">
+      <input type="hidden" name="holiday_dates" id="bulkHolidayDatesInput" value="">
+      <span class="badge bg-primary fs-6" id="bulkHolidayCountBadge">เลือก 0 วัน</span>
+      <select name="holiday_type_id" id="bulkHolidayTypeSelect" class="form-select form-select-sm" style="width:auto;">
+        {% for ht in holiday_types %}
+          <option value="{{ ht.id }}" {% if selected_holiday_type_id == ht.id %}selected{% endif %}>{{ ht.name }}</option>
+        {% endfor %}
+      </select>
+      <input type="text" name="title" class="form-control form-control-sm" style="width:190px;" placeholder="ชื่อวันหยุด (เว้น=ใช้ชื่อประเภท)">
+      <button type="submit" name="action" value="add_holiday_dates_batch" class="btn btn-warning btn-sm fw-semibold">
+        <i class="bi bi-calendar-plus me-1"></i>ตั้งเป็นวันหยุดพร้อมกัน
+      </button>
+      <button type="submit" name="action" value="remove_holiday_dates_batch" class="btn btn-outline-danger btn-sm">
+        <i class="bi bi-calendar-x me-1"></i>ยกเลิกวันหยุดที่เลือก
+      </button>
+      <button type="button" class="btn btn-outline-secondary btn-sm ms-auto" onclick="clearCalDateSelection()">ล้างที่เลือก</button>
+    </form>
+  </div>
+</div>
+
+<!-- ปฏิทินรายเดือนขนาดกะทัดรัด -->
+<div class="card shadow-sm">
+  <div class="table-responsive">
+    <table class="table table-bordered hr-cal-table mb-0" id="hrDutyCalendarTable">
+      <thead>
+        <tr>
+          <th class="text-danger">อา.</th>
+          <th>จ.</th>
+          <th>อ.</th>
+          <th>พ.</th>
+          <th>พฤ.</th>
+          <th>ศ.</th>
+          <th class="text-primary">ส.</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for week in cal.weeks %}
+        <tr>
+          {% for cell in week %}
+          <td class="hr-cal-cell {% if cell.in_month %}hr-cal-selectable{% endif %} {% if not cell.in_month %}text-muted bg-light{% elif cell.is_off_day %}hr-cal-holiday{% endif %} {% if cell.is_today %}hr-cal-today{% endif %}"
+              {% if cell.in_month %}data-in-month="1" data-iso="{{ cell.iso }}" data-weekend="{% if cell.is_weekend %}1{% else %}0{% endif %}" data-has-holiday="{% if cell.is_off_day %}1{% else %}0{% endif %}"{% endif %}
+              {% if cell.in_month and cell.is_off_day %}style="background-color: {{ cell.off_bg_color_hex|default:'#e2e8f0' }};"{% endif %}>
+            {% if cell.in_month %}
+            <div class="d-flex justify-content-between align-items-center gap-1 mb-1">
+              <div class="d-flex align-items-center gap-1">
+                <span class="fw-bold hr-cal-day-num">{{ cell.day }}</span>
+                {% if cell.duties %}
+                  <button type="button"
+                          class="btn btn-primary btn-sm hr-group-mark-btn"
+                          title="กดเพื่อทำเครื่องหมาย ทำ / ไม่ทำ / ครั้งหน้า"
+                          onclick="openMarkDutyModal('{{ cell.iso }}', '{% if cell.group_no %}กลุ่ม {{ cell.group_no }}{% else %}เวรวันนี้{% endif %}', '{{ cell.day_status }}', '{{ cell.date|date:"d/m/Y" }}')">
+                    {% if cell.group_no %}กลุ่ม {{ cell.group_no }}{% else %}เวรวันนี้{% endif %}
+                  </button>
+                {% elif cell.group_no %}
+                  <span class="badge bg-primary" style="font-size:.66rem;">กลุ่ม {{ cell.group_no }}</span>
+                {% endif %}
+              </div>
+              <div class="d-flex gap-1">
+                {% if cell.is_off_day %}
+                  <form method="post" class="m-0">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="remove_holiday_date">
+                    <input type="hidden" name="tab" value="calendar">
+                    {% if cell.holiday %}<input type="hidden" name="holiday_id" value="{{ cell.holiday.id }}">{% endif %}
+                    <input type="hidden" name="holiday_date" value="{{ cell.iso }}">
+                    <input type="hidden" name="year" value="{{ cal.year }}">
+                    <input type="hidden" name="month" value="{{ cal.month }}">
+                    <button type="submit" class="btn btn-outline-danger btn-sm py-0 px-1" style="font-size:.66rem;" title="เปลี่ยนกลับเป็นวันธรรมดา">ยกเลิกหยุด</button>
+                  </form>
+                {% else %}
+                  <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-1" style="font-size:.66rem;" title="แก้ไขเวรวันนี้" aria-label="แก้ไขเวรวันนี้"
+                          onclick="openEditDayModal('{{ cell.iso }}')"><i class="bi bi-pencil-fill"></i></button>
+                  <button type="button" class="btn btn-outline-dark btn-sm py-0 px-1" style="font-size:.66rem;" title="ตั้งเป็นวันหยุด"
+                          onclick="openSetHolidayModal('{{ cell.iso }}')">หยุด</button>
+                {% endif %}
+              </div>
+            </div>
+
+            {% if cell.is_off_day %}
+              <span class="badge w-100 text-wrap mb-1" style="background:{{ cell.off_color_hex|default:'#64748b' }}; font-size:.68rem;">
+                {{ cell.off_title }}
+              </span>
+            {% endif %}
+
+            {% for d in cell.duties %}
+              <div class="hr-cal-duty-item border rounded px-1 py-0 mb-1 d-flex justify-content-between align-items-center {% if d.status == 'done' or d.is_completed %}bg-success-subtle border-success{% elif d.status == 'not_done' %}bg-danger-subtle border-danger{% elif d.status == 'defer_next' %}bg-dark-subtle border-dark text-dark{% else %}bg-white{% endif %}"
+                   style="font-size:.72rem;"
+                   data-duty-id="{{ d.id }}"
+                   data-student-name="{{ d.student.class_number }}. {{ d.student.get_full_name|escape }}"
+                   data-status="{% if d.status == 'done' or d.is_completed %}done{% elif d.status == 'not_done' %}not_done{% elif d.status == 'defer_next' %}defer_next{% else %}pending{% endif %}"
+                   data-status-label="{{ d.get_status_display|escape }}">
+                <span class="text-truncate" title="{{ d.student.get_full_name }} ({{ d.get_status_display }})">
+                  {{ d.student.class_number }}.{{ d.student.first_name }}
+                </span>
+                {% if d.status == 'done' or d.is_completed %}
+                  <span class="text-success fw-bold flex-shrink-0 ms-1" title="ทำเรียบร้อย">&check;</span>
+                {% elif d.status == 'not_done' %}
+                  <span class="text-danger fw-bold flex-shrink-0 ms-1" title="ไม่ทำ">&times;</span>
+                {% elif d.status == 'defer_next' %}
+                  <span class="text-dark fw-bold flex-shrink-0 ms-1" title="ครั้งหน้า">&#8635;</span>
+                {% endif %}
+              </div>
+            {% endfor %}
+            {% else %}
+              <span class="hr-cal-day-num opacity-50">{{ cell.day }}</span>
+            {% endif %}
+          </td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+<!-- Modal ทำเครื่องหมายสถานะเวร (กดจากปุ่มกลุ่ม X) -->
+<div class="modal fade" id="markDutyStatusModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h6 class="modal-title fw-bold">
+          <i class="bi bi-check2-square me-1 text-primary"></i>ทำเครื่องหมายเวร: <span id="markDutyGroupLabel"></span> (<span id="markDutyDateLabel"></span>)
+        </h6>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div id="markDutyAjaxFeedback" class="alert alert-success py-1 px-2 small d-none mb-2"></div>
+        <div class="mb-3 pb-3 border-bottom">
+          <div class="small fw-bold text-muted mb-2">ทำเครื่องหมายทั้งกลุ่มในวันนี้</div>
+          <div class="row g-2">
+            <div class="col-4">
+              <form method="post" class="m-0">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="mark_duty_day_status">
+                <input type="hidden" name="tab" value="calendar">
+                <input type="hidden" name="year" value="{{ cal.year }}">
+                <input type="hidden" name="month" value="{{ cal.month }}">
+                <input type="hidden" name="duty_date" class="mark-duty-day-date-input" value="">
+                <input type="hidden" name="new_status" value="done">
+                <button type="submit" class="btn btn-success w-100 fw-semibold">&check; ทำ</button>
+              </form>
+            </div>
+            <div class="col-4">
+              <form method="post" class="m-0">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="mark_duty_day_status">
+                <input type="hidden" name="tab" value="calendar">
+                <input type="hidden" name="year" value="{{ cal.year }}">
+                <input type="hidden" name="month" value="{{ cal.month }}">
+                <input type="hidden" name="duty_date" class="mark-duty-day-date-input" value="">
+                <input type="hidden" name="new_status" value="not_done">
+                <button type="submit" class="btn btn-danger w-100 fw-semibold">&times; ไม่ทำ</button>
+              </form>
+            </div>
+            <div class="col-4">
+              <form method="post" class="m-0">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="mark_duty_day_status">
+                <input type="hidden" name="tab" value="calendar">
+                <input type="hidden" name="year" value="{{ cal.year }}">
+                <input type="hidden" name="month" value="{{ cal.month }}">
+                <input type="hidden" name="duty_date" class="mark-duty-day-date-input" value="">
+                <input type="hidden" name="new_status" value="defer_next">
+                <button type="submit" class="btn hr-btn-defer-solid w-100 fw-semibold">&#8635; ครั้งหน้า</button>
+              </form>
+            </div>
+          </div>
+          <div class="text-muted mt-2" style="font-size:.76rem;">
+            ทำ = ทำเรียบร้อย · ไม่ทำ = เข้าว่าที่ + ค้างเวร · ครั้งหน้า = เลื่อนไปทำครั้งต่อไป
+          </div>
+          <form method="post" class="m-0">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="mark_duty_day_status">
+            <input type="hidden" name="tab" value="calendar">
+            <input type="hidden" name="year" value="{{ cal.year }}">
+            <input type="hidden" name="month" value="{{ cal.month }}">
+            <input type="hidden" name="duty_date" class="mark-duty-day-date-input" value="">
+            <input type="hidden" name="new_status" value="pending">
+            <button type="submit" class="btn btn-outline-secondary btn-sm w-100 mt-2">
+              <i class="bi bi-arrow-counterclockwise me-1"></i>รีเซ็ตทั้งกลุ่มกลับเป็น "รอตรวจ"
+            </button>
+          </form>
+        </div>
+        <div>
+          <div class="small fw-bold text-muted mb-2">ทำเครื่องหมายรายบุคคล</div>
+          <div id="markDutyStudentList" class="d-flex flex-column gap-2"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal แก้ไขเวรรายวัน -->
+<div class="modal fade" id="editDayModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h6 class="modal-title">แก้ไขเวรประจำวัน (<span id="editDayTitle"></span>)</h6>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        {% if duty_groups %}
+        <form method="post" class="mb-3 border-bottom pb-3">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="assign_duty_group_day">
+          <input type="hidden" name="tab" value="calendar">
+          <input type="hidden" name="year" value="{{ cal.year }}">
+          <input type="hidden" name="month" value="{{ cal.month }}">
+          <input type="hidden" name="duty_date" id="editDayGroupDate">
+          <input type="hidden" name="replace_day" value="1">
+          <label class="form-label small fw-bold">เปลี่ยนเป็นกลุ่มเวร (แทนของเดิมในวันนี้)</label>
+          <div class="input-group input-group-sm">
+            <select name="group_id" class="form-select" required>
+              {% for grp in duty_groups %}
+                <option value="{{ grp.id }}">{{ grp }} ({{ grp.members_list|length }} คน)</option>
+              {% endfor %}
+            </select>
+            <button type="submit" class="btn btn-primary">กำหนดกลุ่มนี้</button>
+          </div>
+        </form>
+        {% endif %}
+
+        <form method="post" class="mb-3">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="assign_duty">
+          <input type="hidden" name="tab" value="calendar">
+          <input type="hidden" name="year" value="{{ cal.year }}">
+          <input type="hidden" name="month" value="{{ cal.month }}">
+          <input type="hidden" name="duty_date" id="editDayStuDate">
+          <label class="form-label small fw-bold">เพิ่มนักเรียนรายบุคคลในวันนี้</label>
+          <select name="student_ids" class="form-select form-select-sm mb-2" multiple size="5" required>
+            {% for st in students %}
+              <option value="{{ st.id }}">{{ st.class_number }}. {{ st.get_full_name }}</option>
+            {% endfor %}
+          </select>
+          <input type="text" name="note" class="form-control form-control-sm mb-2" placeholder="หมายเหตุ (ถ้ามี)">
+          <button type="submit" class="btn btn-outline-primary btn-sm">เพิ่มนักเรียน</button>
+        </form>
+
+        <form method="post" class="text-end border-top pt-2">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="clear_duty_day">
+          <input type="hidden" name="tab" value="calendar">
+          <input type="hidden" name="year" value="{{ cal.year }}">
+          <input type="hidden" name="month" value="{{ cal.month }}">
+          <input type="hidden" name="duty_date" id="editDayClearDate">
+          <button type="submit" class="btn btn-outline-danger btn-sm">ล้างเวรวันนี้ทั้งหมด</button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal ตั้งวันธรรมดาเป็นวันหยุด -->
+<div class="modal fade" id="setHolidayModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-sm">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h6 class="modal-title">ตั้งเป็นวันหยุด (<span id="setHolidayTitle"></span>)</h6>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="add_holiday_date">
+          <input type="hidden" name="tab" value="calendar">
+          <input type="hidden" name="year" value="{{ cal.year }}">
+          <input type="hidden" name="month" value="{{ cal.month }}">
+          <input type="hidden" name="holiday_date" id="setHolidayDateInput">
+          <input type="hidden" name="clear_duties" value="1">
+          <div class="mb-2">
+            <label class="form-label small fw-bold">ประเภทวันหยุด</label>
+            <select name="holiday_type_id" id="setHolidayTypeSelect" class="form-select form-select-sm">
+              {% for ht in holiday_types %}
+                <option value="{{ ht.id }}" {% if selected_holiday_type_id == ht.id %}selected{% endif %}>{{ ht.name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-bold">ชื่อวันหยุด / หมายเหตุ</label>
+            <input type="text" name="title" class="form-control form-control-sm" placeholder="เว้นว่างใช้ชื่อประเภท">
+          </div>
+          <button type="submit" class="btn btn-warning btn-sm w-100 fw-semibold">บันทึกวันหยุด</button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal สลับเวรระหว่าง 2 วัน -->
+<div class="modal fade" id="swapDutyDatesModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-sm">
+    <form method="post" class="modal-content">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="swap_duty_dates">
+      <input type="hidden" name="tab" value="calendar">
+      <input type="hidden" name="year" value="{{ cal.year }}">
+      <input type="hidden" name="month" value="{{ cal.month }}">
+      <div class="modal-header">
+        <h6 class="modal-title"><i class="bi bi-arrow-left-right me-1"></i>สลับเวรประจำวัน (2 วัน)</h6>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="mb-2">
+          <label class="form-label small fw-bold">วันที่ 1</label>
+          <input type="date" name="date_a" class="form-control form-control-sm" required>
+        </div>
+        <div class="mb-2">
+          <label class="form-label small fw-bold">สลับกับวันที่ 2</label>
+          <input type="date" name="date_b" class="form-control form-control-sm" required>
+        </div>
+      </div>
+      <div class="modal-footer py-2">
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">ปิด</button>
+        <button type="submit" class="btn btn-warning btn-sm fw-semibold">ยืนยันสลับเวร</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Modal ตั้งค่าสีพื้นวันหยุด -->
+<div class="modal fade" id="holidayColorModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h6 class="modal-title"><i class="bi bi-palette me-1"></i>ตั้งค่าสีพื้นหลังและสีป้ายวันหยุด</h6>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="update_holiday_type_colors">
+        <input type="hidden" name="tab" value="calendar">
+        <input type="hidden" name="year" value="{{ cal.year }}">
+        <input type="hidden" name="month" value="{{ cal.month }}">
+        <div class="modal-body">
+          <table class="table table-sm align-middle mb-0">
+            <thead class="table-light">
+              <tr><th>ประเภทวันหยุด</th><th>สีป้าย</th><th>สีพื้นช่องปฏิทิน</th></tr>
+            </thead>
+            <tbody>
+              {% for ht in holiday_types %}
+              <tr>
+                <td class="fw-semibold small">{{ ht.name }}</td>
+                <td><input type="color" name="color_{{ ht.id }}" value="{{ ht.color_hex }}" class="form-control form-control-color form-control-sm"></td>
+                <td><input type="color" name="bg_color_{{ ht.id }}" value="{{ ht.bg_color_hex|default:'#fff7ed' }}" class="form-control form-control-color form-control-sm"></td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <div class="modal-footer py-2">
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">ปิด</button>
+          <button type="submit" class="btn btn-primary btn-sm">บันทึกสีวันหยุด</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+{% block extra_js %}
+<script>
+function copyDutyLineText(elId) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  const text = el.value || '';
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(() => alert('คัดลอกข้อความเวรประจำวันเรียบร้อยแล้ว')).catch(() => {});
+  } else {
+    el.classList.remove('d-none'); el.select(); document.execCommand('copy'); el.classList.add('d-none');
+    alert('คัดลอกข้อความเวรประจำวันเรียบร้อยแล้ว');
+  }
+}
+function openEditDayModal(iso) {
+  document.getElementById('editDayTitle').textContent = iso;
+  const gInp = document.getElementById('editDayGroupDate');
+  if (gInp) gInp.value = iso;
+  document.getElementById('editDayStuDate').value = iso;
+  document.getElementById('editDayClearDate').value = iso;
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('editDayModal')).show();
+}
+function openSetHolidayModal(iso) {
+  document.getElementById('setHolidayTitle').textContent = iso;
+  document.getElementById('setHolidayDateInput').value = iso;
+  applyRememberedHolidayType('setHolidayTypeSelect');
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('setHolidayModal')).show();
+}
+
+const HR_CAL_YEAR = "{{ cal.year|default:'' }}";
+const HR_CAL_MONTH = "{{ cal.month|default:'' }}";
+let markDutyModalDirty = false;
+let markDutyModalListenerAttached = false;
+
+function _syncCalDutyItemUI(dutyId, newStatus, statusLabel) {
+  const item = document.querySelector(`#hrDutyCalendarTable .hr-cal-duty-item[data-duty-id="${dutyId}"]`);
+  if (!item) return;
+  item.setAttribute('data-status', newStatus);
+  item.setAttribute('data-status-label', statusLabel || newStatus);
+  item.classList.remove(
+    'bg-success-subtle', 'border-success',
+    'bg-danger-subtle', 'border-danger',
+    'bg-dark-subtle', 'border-dark', 'text-dark',
+    'bg-white'
+  );
+  const clsMap = {
+    done: ['bg-success-subtle', 'border-success'],
+    not_done: ['bg-danger-subtle', 'border-danger'],
+    defer_next: ['bg-dark-subtle', 'border-dark', 'text-dark'],
+    pending: ['bg-white'],
+  };
+  (clsMap[newStatus] || ['bg-white']).forEach(c => item.classList.add(c));
+
+  const oldIcon = item.querySelector(':scope > span:not(.text-truncate)');
+  if (oldIcon) oldIcon.remove();
+  const iconCfg = {
+    done: { cls: 'text-success', text: '\u2713', title: 'ทำเรียบร้อย' },
+    not_done: { cls: 'text-danger', text: '\u00d7', title: 'ไม่ทำ' },
+    defer_next: { cls: 'text-dark', text: '\u21bb', title: 'ครั้งหน้า' },
+  }[newStatus];
+  if (iconCfg) {
+    const ic = document.createElement('span');
+    ic.className = `${iconCfg.cls} fw-bold flex-shrink-0 ms-1`;
+    ic.title = iconCfg.title;
+    ic.textContent = iconCfg.text;
+    item.appendChild(ic);
+  }
+}
+
+function openMarkDutyModal(iso, groupLabel, dayStatus, displayDate) {
+  const modalEl = document.getElementById('markDutyStatusModal');
+  if (!modalEl) return;
+  markDutyModalDirty = false;
+  const feedbackEl = document.getElementById('markDutyAjaxFeedback');
+  if (feedbackEl) {
+    feedbackEl.classList.add('d-none');
+    feedbackEl.textContent = '';
+  }
+  if (!markDutyModalListenerAttached) {
+    markDutyModalListenerAttached = true;
+    modalEl.addEventListener('hidden.bs.modal', () => {
+      if (markDutyModalDirty) {
+        window.location.reload();
+      }
+    });
+  }
+  document.getElementById('markDutyGroupLabel').textContent = groupLabel || 'เวรวันนี้';
+  document.getElementById('markDutyDateLabel').textContent = displayDate || iso;
+  modalEl.querySelectorAll('.mark-duty-day-date-input').forEach(inp => {
+    inp.value = iso;
+  });
+
+  const listEl = document.getElementById('markDutyStudentList');
+  listEl.innerHTML = '';
+  const csrf = modalEl.querySelector('input[name="csrfmiddlewaretoken"]')?.value || '';
+  const cell = document.querySelector(`#hrDutyCalendarTable td[data-iso="${iso}"]`);
+  const items = cell ? Array.from(cell.querySelectorAll('.hr-cal-duty-item')) : [];
+
+  if (items.length === 0) {
+    const emptyMsg = document.createElement('div');
+    emptyMsg.className = 'text-muted small';
+    emptyMsg.textContent = 'ไม่มีรายชื่อเวรในวันนี้';
+    listEl.appendChild(emptyMsg);
+  } else {
+    const badgeClassMap = {
+      done: 'bg-success',
+      not_done: 'bg-danger',
+      defer_next: 'bg-dark',
+      pending: 'bg-secondary',
+    };
+    const btnConfigs = [
+      { status: 'done', label: '\u2713 ทำ', activeCls: 'btn-success', idleCls: 'btn-outline-success' },
+      { status: 'not_done', label: '\u00d7 ไม่ทำ', activeCls: 'btn-danger', idleCls: 'btn-outline-danger' },
+      { status: 'defer_next', label: '\u21bb ครั้งหน้า', activeCls: 'hr-btn-defer active', idleCls: 'hr-btn-defer' },
+      { status: 'pending', label: 'รอตรวจ', activeCls: 'btn-secondary', idleCls: 'btn-outline-secondary' },
+    ];
+
+    items.forEach(item => {
+      const dutyId = item.getAttribute('data-duty-id') || '';
+      const stuName = item.getAttribute('data-student-name') || '';
+      let currentStatus = item.getAttribute('data-status') || 'pending';
+      const statusLabel = item.getAttribute('data-status-label') || '';
+
+      const row = document.createElement('div');
+      row.className = 'border rounded p-2 d-flex flex-wrap justify-content-between align-items-center gap-2 bg-light';
+
+      const info = document.createElement('div');
+      info.className = 'd-flex align-items-center gap-2';
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'fw-semibold small';
+      nameSpan.textContent = stuName;
+      info.appendChild(nameSpan);
+
+      const stBadge = document.createElement('span');
+      stBadge.className = `badge ${badgeClassMap[currentStatus] || 'bg-secondary'}`;
+      stBadge.style.fontSize = '.68rem';
+      stBadge.textContent = statusLabel;
+      info.appendChild(stBadge);
+      row.appendChild(info);
+
+      const btnWrap = document.createElement('div');
+      btnWrap.className = 'd-flex flex-wrap gap-1';
+      const rowButtons = [];
+
+      const refreshRowButtons = (activeSt) => {
+        rowButtons.forEach(({ btn, cfg }) => {
+          btn.className = `btn btn-sm py-0 px-2 ${activeSt === cfg.status ? cfg.activeCls : cfg.idleCls}`;
+        });
+      };
+
+      btnConfigs.forEach(cfg => {
+        const form = document.createElement('form');
+        form.method = 'post';
+        form.className = 'm-0';
+
+        const fields = [
+          ['csrfmiddlewaretoken', csrf],
+          ['action', 'mark_duty_student_status'],
+          ['tab', 'calendar'],
+          ['year', HR_CAL_YEAR],
+          ['month', HR_CAL_MONTH],
+          ['duty_id', dutyId],
+          ['new_status', cfg.status],
+        ];
+        fields.forEach(([k, v]) => {
+          const inp = document.createElement('input');
+          inp.type = 'hidden';
+          inp.name = k;
+          inp.value = v;
+          form.appendChild(inp);
+        });
+
+        const btn = document.createElement('button');
+        btn.type = 'submit';
+        btn.className = `btn btn-sm py-0 px-2 ${currentStatus === cfg.status ? cfg.activeCls : cfg.idleCls}`;
+        btn.textContent = cfg.label;
+        rowButtons.push({ btn, cfg });
+        form.appendChild(btn);
+
+        form.addEventListener('submit', e => {
+          e.preventDefault();
+          const fd = new FormData(form);
+          fd.append('ajax', '1');
+          fetch(window.location.href, { method: 'POST', body: fd })
+            .then(r => r.json().then(d => ({ ok: r.ok, data: d })))
+            .then(({ ok, data }) => {
+              if (!ok || !data.ok) {
+                alert(data.error || 'ไม่สามารถบันทึกสถานะได้');
+                return;
+              }
+              currentStatus = data.status || cfg.status;
+              stBadge.className = `badge ${badgeClassMap[currentStatus] || 'bg-secondary'}`;
+              stBadge.textContent = data.status_label || cfg.label;
+              refreshRowButtons(currentStatus);
+              _syncCalDutyItemUI(dutyId, currentStatus, data.status_label || cfg.label);
+              if (feedbackEl && data.message) {
+                feedbackEl.textContent = data.message;
+                feedbackEl.classList.remove('d-none');
+              }
+              markDutyModalDirty = true;
+            })
+            .catch(() => alert('เกิดข้อผิดพลาดในการเชื่อมต่อ'));
+        });
+
+        btnWrap.appendChild(form);
+      });
+
+      row.appendChild(btnWrap);
+      listEl.appendChild(row);
+    });
+  }
+
+  bootstrap.Modal.getOrCreateInstance(modalEl).show();
+}
+
+// จดจำการเลือกประเภทวันหยุดล่าสุด + เลือกหลายวันพร้อมกันด้วย Drag คลุม / Shift+Click / Ctrl+Click
+const HR_HOLIDAY_MEM_KEY = 'hr_last_holiday_type_id';
+const HR_SERVER_LAST_HOLIDAY = "{{ last_holiday_type_id|default:'' }}";
+
+function applyRememberedHolidayType(selectId) {
+  const sel = document.getElementById(selectId);
+  if (!sel) return;
+  const saved = HR_SERVER_LAST_HOLIDAY || localStorage.getItem(HR_HOLIDAY_MEM_KEY) || '';
+  if (saved && sel.querySelector(`option[value="${saved}"]`)) {
+    sel.value = saved;
+  }
+}
+
+function rememberHolidayType(val) {
+  if (!val) return;
+  localStorage.setItem(HR_HOLIDAY_MEM_KEY, String(val));
+  ['setHolidayTypeSelect', 'bulkHolidayTypeSelect'].forEach(id => {
+    const s = document.getElementById(id);
+    if (s && s.value !== String(val) && s.querySelector(`option[value="${val}"]`)) {
+      s.value = String(val);
+    }
+  });
+}
+
+(function() {
+  const singleSel = document.getElementById('setHolidayTypeSelect');
+  const bulkSel = document.getElementById('bulkHolidayTypeSelect');
+  if (HR_SERVER_LAST_HOLIDAY) {
+    localStorage.setItem(HR_HOLIDAY_MEM_KEY, HR_SERVER_LAST_HOLIDAY);
+  }
+  applyRememberedHolidayType('setHolidayTypeSelect');
+  applyRememberedHolidayType('bulkHolidayTypeSelect');
+  singleSel?.addEventListener('change', () => rememberHolidayType(singleSel.value));
+  bulkSel?.addEventListener('change', () => rememberHolidayType(bulkSel.value));
+  singleSel?.closest('form')?.addEventListener('submit', () => rememberHolidayType(singleSel.value));
+  document.getElementById('bulkHolidayForm')?.addEventListener('submit', () => {
+    if (bulkSel) rememberHolidayType(bulkSel.value);
+  });
+})();
+
+const selectedCalDates = new Set();
+let calLastAnchorIso = null;
+let calIsDragging = false;
+let calDragStartIso = null;
+let calDragMoved = false;
+
+function getSelectableCalCells() {
+  return Array.from(document.querySelectorAll('#hrDutyCalendarTable td.hr-cal-selectable[data-iso]'));
+}
+
+function syncCalSelectionUI() {
+  const arr = Array.from(selectedCalDates).sort();
+  document.querySelectorAll('#hrDutyCalendarTable td.hr-cal-selectable[data-iso]').forEach(td => {
+    td.classList.toggle('hr-cal-selected', selectedCalDates.has(td.getAttribute('data-iso')));
+  });
+  const bar = document.getElementById('bulkHolidayBar');
+  const badge = document.getElementById('bulkHolidayCountBadge');
+  const inp = document.getElementById('bulkHolidayDatesInput');
+  if (inp) inp.value = arr.join(',');
+  if (badge) badge.textContent = `เลือก ${arr.length} วัน`;
+  if (bar) bar.classList.toggle('d-none', arr.length === 0);
+}
+
+function selectCalDateRange(isoA, isoB, additive) {
+  const cells = getSelectableCalCells();
+  const isos = cells.map(c => c.getAttribute('data-iso'));
+  const i1 = isos.indexOf(isoA);
+  const i2 = isos.indexOf(isoB);
+  if (i1 === -1 || i2 === -1) return;
+  const lo = Math.min(i1, i2);
+  const hi = Math.max(i1, i2);
+  if (!additive) selectedCalDates.clear();
+  for (let k = lo; k <= hi; k++) {
+    selectedCalDates.add(isos[k]);
+  }
+  syncCalSelectionUI();
+}
+
+function clearCalDateSelection() {
+  selectedCalDates.clear();
+  calLastAnchorIso = null;
+  syncCalSelectionUI();
+}
+
+(function() {
+  const cells = getSelectableCalCells();
+  cells.forEach(td => {
+    td.addEventListener('mousedown', e => {
+      if (e.button !== 0) return;
+      if (e.target.closest('button, a, input, select, textarea, form')) return;
+      const iso = td.getAttribute('data-iso');
+      if (!iso) return;
+      if (e.shiftKey && calLastAnchorIso) {
+        selectCalDateRange(calLastAnchorIso, iso, true);
+        return;
+      }
+      calIsDragging = true;
+      calDragStartIso = iso;
+      calDragMoved = false;
+    });
+    td.addEventListener('mouseenter', () => {
+      if (!calIsDragging || !calDragStartIso) return;
+      const iso = td.getAttribute('data-iso');
+      if (!iso) return;
+      if (iso !== calDragStartIso) calDragMoved = true;
+      if (calDragMoved) {
+        selectCalDateRange(calDragStartIso, iso, false);
+      }
+    });
+    td.addEventListener('click', e => {
+      if (e.target.closest('button, a, input, select, textarea, form')) return;
+      if (calDragMoved) {
+        calDragMoved = false;
+        return;
+      }
+      const iso = td.getAttribute('data-iso');
+      if (!iso) return;
+      if (e.shiftKey && calLastAnchorIso) {
+        selectCalDateRange(calLastAnchorIso, iso, true);
+      } else {
+        if (selectedCalDates.has(iso)) selectedCalDates.delete(iso);
+        else selectedCalDates.add(iso);
+        calLastAnchorIso = iso;
+        syncCalSelectionUI();
+      }
+    });
+  });
+  document.addEventListener('mouseup', () => {
+    if (calIsDragging && calDragMoved && calDragStartIso) {
+      calLastAnchorIso = calDragStartIso;
+    }
+    calIsDragging = false;
+  });
+})();
+
+// Carryover batch checkboxes & Auto-next group sync
+(function() {
+  const chks = document.querySelectorAll('.carryover-batch-chk');
+  const selectAll = document.getElementById('selectAllCarryoverBatches');
+  const badge = document.getElementById('carrySelectedCountBadge');
+  function refreshCarryBadge() {
+    if (!badge) return;
+    const n = Array.from(chks).filter(c => c.checked).length;
+    badge.textContent = `เลือกค้างเวร ${n} กลุ่ม`;
+  }
+  chks.forEach(c => c.addEventListener('change', () => {
+    refreshCarryBadge();
+    if (selectAll) selectAll.checked = chks.length > 0 && Array.from(chks).every(x => x.checked);
+  }));
+  if (selectAll) {
+    selectAll.addEventListener('change', () => {
+      chks.forEach(c => { c.checked = selectAll.checked; });
+      refreshCarryBadge();
+    });
+  }
+  const startInp = document.getElementById('startGroupNoInput');
+  const autoChk = document.getElementById('useAutoNextGroupChk');
+  if (startInp && autoChk) {
+    startInp.addEventListener('input', () => { autoChk.checked = false; });
+    autoChk.addEventListener('change', () => {
+      if (autoChk.checked) startInp.value = startInp.getAttribute('data-auto-next') || '1';
+    });
+  }
+})();
+
+// คำนวณจำนวนกลุ่มแนะนำเมื่อเปลี่ยนจำนวนคน/กลุ่ม (ยังแก้จำนวนกลุ่มเองได้อิสระ)
+(function() {
+  const slotsInp = document.getElementById('dutySlotsInput');
+  const countInp = document.getElementById('dutyGroupCountInput');
+  if (slotsInp && countInp) {
+    slotsInp.addEventListener('change', () => {
+      const total = Math.max(0, parseInt(slotsInp.getAttribute('data-total-students') || '0', 10));
+      const slots = Math.max(1, parseInt(slotsInp.value || '1', 10));
+      if (total > 0) {
+        countInp.value = Math.max(1, Math.ceil(total / slots));
+      }
+    });
+  }
+})();
+
+// Drag & Drop (ฝั่งครูย้ายได้ทุกคน)
+let draggedStudentId = null;
+document.querySelectorAll('.hr-stu-chip[draggable="true"]').forEach(chip => {
+  chip.addEventListener('dragstart', e => {
+    draggedStudentId = chip.getAttribute('data-student-id');
+    e.dataTransfer.setData('text/plain', draggedStudentId || '');
+  });
+});
+document.querySelectorAll('.hr-dropzone').forEach(zone => {
+  zone.addEventListener('dragover', e => {
+    e.preventDefault();
+    zone.classList.add('drag-over');
+  });
+  zone.addEventListener('dragleave', () => zone.classList.remove('drag-over'));
+  zone.addEventListener('drop', e => {
+    e.preventDefault();
+    zone.classList.remove('drag-over');
+    const sid = e.dataTransfer.getData('text/plain') || draggedStudentId;
+    const gid = zone.getAttribute('data-group-id');
+    if (!sid || gid === null) return;
+    const csrf = document.querySelector('input[name="csrfmiddlewaretoken"]')?.value || '';
+    const fd = new FormData();
+    fd.append('csrfmiddlewaretoken', csrf);
+    fd.append('action', 'move_duty_group_member');
+    fd.append('ajax', '1');
+    fd.append('student_id', sid);
+    fd.append('target_group_id', gid);
+    fetch(window.location.href, { method: 'POST', body: fd })
+      .then(r => r.json().then(d => ({ ok: r.ok, data: d })))
+      .then(({ ok, data }) => {
+        if (!ok || !data.ok) {
+          alert(data.error || 'ไม่สามารถย้ายกลุ่มได้');
+          return;
+        }
+        window.location.reload();
+      })
+      .catch(() => alert('เกิดข้อผิดพลาดในการเชื่อมต่อ'));
+  });
+});
+</script>
+{% endblock %}

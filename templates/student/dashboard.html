@@ -1,15 +1,57 @@
 {% extends 'base.html' %}
-{% block title %}แดชบอร์ดนักเรียน - COMSC4{% endblock %}
+{% block title %}แดชบอร์ดนักเรียน - {{ effective_site_title|default:site_setting.site_title }}{% endblock %}
 {% block page_header %}หน้าแรกนักเรียน ({{ user.get_full_name }} - {{ user.room_display }}){% endblock %}
 {% block content %}
+{% if student_is_homeroom and homeroom_announcements %}
+<div class="card border-primary shadow-sm mb-3">
+  <div class="card-header bg-primary bg-opacity-10 d-flex justify-content-between align-items-center py-2">
+    <strong class="text-primary"><i class="bi bi-megaphone-fill me-2"></i>ประกาศประจำห้องจากครูที่ปรึกษา ({{ homeroom_classroom.name|default:homeroom_class_code }})</strong>
+    <span class="badge bg-primary">{{ homeroom_announcements|length }} ประกาศ</span>
+  </div>
+  <div class="card-body py-2">
+    {% for ann in homeroom_announcements %}
+      <div class="{% if not forloop.last %}border-bottom pb-2 mb-2{% endif %}">
+        <div class="d-flex flex-wrap align-items-center gap-2">
+          {% if ann.is_pinned %}<i class="bi bi-pin-angle-fill text-danger"></i>{% endif %}
+          <span class="badge bg-{{ ann.badge_color }}">{{ ann.get_badge_color_display }}</span>
+          <strong class="text-dark">{{ ann.title }}</strong>
+          <small class="text-muted ms-auto">{{ ann.created_at|date:"d/m/Y" }}</small>
+        </div>
+        {% if ann.body %}
+          <div class="small text-secondary mt-1">{{ ann.body }}</div>
+        {% endif %}
+      </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+{% if student_is_homeroom and homeroom_notifications %}
+<div class="card border-warning shadow-sm mb-4">
+  <div class="card-header bg-warning bg-opacity-25 d-flex justify-content-between align-items-center py-2">
+    <strong class="text-dark"><i class="bi bi-bell-fill text-danger me-2"></i>แจ้งเตือนภารกิจห้องของฉัน ({{ homeroom_classroom.name|default:homeroom_class_code }})</strong>
+    <span class="badge bg-danger">{{ homeroom_notifications|length }} รายการ</span>
+  </div>
+  <div class="card-body py-2">
+    <div class="d-flex flex-wrap gap-2">
+      {% for nt in homeroom_notifications %}
+        <a href="{{ nt.url }}" class="btn btn-sm btn-outline-{{ nt.variant }} fw-semibold">
+          <i class="bi {{ nt.icon }} me-1"></i>{{ nt.title }} &rarr;
+        </a>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endif %}
+
 <div class="row g-3 mb-4">
   <div class="col-md-3">
-    <div class="stat-card" style="background:linear-gradient(135deg,#15803d,#166534);">
+    <div class="stat-card" style="background:linear-gradient(135deg, var(--sidebar-bg-1), var(--sidebar-bg-2));{% if sidebar_is_light %} color: var(--topbar-text); border: 1px solid rgba(15,23,42,0.08);{% endif %}">
       <div class="small opacity-75">คะแนนสะสมรวมของคุณ</div>
       <div class="fs-2 fw-bold">{{ user.total_score|floatformat:1 }}</div>
       <div class="small mt-1"><i class="bi bi-trophy me-1"></i>ห้อง {{ user.room_display }} เลขที่ {{ user.class_number }}</div>
     </div>
   </div>
+  {% if games_enabled %}
   <div class="col-md-3">
     <div class="stat-card" style="background:linear-gradient(135deg,#1d4ed8,#1e3a8a);">
       <div class="small opacity-75">กิจกรรมเรียงลำดับที่เปิดอยู่</div>
@@ -31,6 +73,29 @@
       <div class="small mt-1"><i class="bi bi-dice-6-fill me-1"></i>คะแนนสะสม +{{ my_lotto_points|floatformat:1 }}</div>
     </div>
   </div>
+  {% else %}
+  <div class="col-md-3">
+    <div class="stat-card" style="background:linear-gradient(135deg,#dcfce7,#bbf7d0); color:#14532d; border:1px solid #86efac;">
+      <div class="small opacity-75">บทเรียน {{ effective_site_title|default:site_setting.site_title }}</div>
+      <div class="fs-2 fw-bold">{{ nav_lessons|length }} บท</div>
+      <a href="{% url 'core:student_lessons' %}" class="small text-decoration-underline fw-semibold" style="color:#15803d;">เข้าเรียนบทเรียน {{ effective_site_title|default:site_setting.site_title }} →</a>
+    </div>
+  </div>
+  <div class="col-md-3">
+    <div class="stat-card" style="background:linear-gradient(135deg,#fef9c3,#fef08a); color:#14532d; border:1px solid #fde047;">
+      <div class="small opacity-75">ใบงาน / กิจกรรมค้างส่ง</div>
+      <div class="fs-2 fw-bold">{{ student_pending_activities_count|default:0 }} รายการ</div>
+      <a href="{% url 'core:student_activities' %}" class="small text-decoration-underline fw-semibold" style="color:#be185d;">ดูใบงาน / กิจกรรม →</a>
+    </div>
+  </div>
+  <div class="col-md-3">
+    <div class="stat-card" style="background:linear-gradient(135deg,#fce7f3,#fbcfe8); color:#14532d; border:1px solid #f9a8d4;">
+      <div class="small opacity-75">รอบเช็คชื่อที่เปิดอยู่</div>
+      <div class="fs-2 fw-bold">{{ open_attendance|length }} รอบ</div>
+      <a href="{% url 'core:student_attendance' %}" class="small text-decoration-underline fw-semibold" style="color:#be185d;">เช็คชื่อเข้าเรียน →</a>
+    </div>
+  </div>
+  {% endif %}
 </div>
 
 {% if rank_overview and rank_overview.period_entries %}
@@ -54,7 +119,10 @@
             </span>
             {% endif %}
             <span class="fw-bold text-dark fs-4">{{ pe.percent|floatformat:1 }}%</span>
-            <span class="small text-muted">({{ pe.net_pts|floatformat:1 }} / {{ pe.max_score|floatformat:0 }} คะแนน)</span>
+            <span class="small text-muted">{{ pe.net_pts|floatformat:1 }} / {{ pe.max_score|floatformat:-1 }} คะแนน</span>
+          </div>
+          <div class="text-muted mt-1" style="font-size:0.74rem;">
+            ใบงาน {{ pe.activity_pts|floatformat:1 }} · พิเศษ <span class="text-success fw-semibold">+{{ pe.plus_pts|floatformat:1 }}</span> · ติดลบ <span class="text-danger fw-semibold">{{ pe.minus_pts|floatformat:1 }}</span>
           </div>
           <div class="progress mt-2" style="height:7px;">
             <div class="progress-bar" role="progressbar"
@@ -62,7 +130,7 @@
           </div>
           {% if pe.next_rank %}
           <div class="small text-muted mt-1" style="font-size:0.75rem;">
-            <i class="bi bi-arrow-up-circle text-primary me-1"></i>ระดับถัดไป: <b>{{ pe.next_rank.name }}</b> ({{ pe.next_rank.condition_display }})
+            <i class="bi bi-arrow-up-circle text-primary me-1"></i>ระดับถัดไป: <b>{{ pe.next_rank.name }}</b> · {{ pe.next_rank.condition_display }}
           </div>
           {% endif %}
         </div>
@@ -93,46 +161,23 @@
 
 <div class="row g-3">
   <div class="col-lg-7">
-    <div class="card mb-3">
-      <div class="card-header d-flex justify-content-between align-items-center">
-        <span><i class="bi bi-controller text-success me-2"></i>เกมและกิจกรรมในคาบเรียนวันนี้</span>
-        <a href="{% url 'core:student_attendance' %}" class="btn btn-sm btn-success"><i class="bi bi-qr-code me-1"></i>เช็คชื่อเข้าเรียน</a>
-      </div>
-      <div class="card-body">
-        <div class="row g-2">
-          <div class="col-md-6">
-            <a href="{% url 'core:student_sorting' %}" class="card border h-100 text-decoration-none p-3 text-center hover-shadow">
-              <i class="bi bi-bar-chart-steps fs-1 text-primary mb-2"></i>
-              <div class="fw-bold text-dark">เรียงลำดับ (Sorting)</div>
-              <div class="small text-muted">ฝึกและสอบเรียงลำดับข้อมูล ลุ้นคะแนนคนสูงสุด</div>
-            </a>
-          </div>
-          <div class="col-md-6">
-            <a href="{% url 'core:student_bingo_list' %}" class="card border h-100 text-decoration-none p-3 text-center">
-              <i class="bi bi-grid-3x3-gap-fill fs-1 text-warning mb-2"></i>
-              <div class="fw-bold text-dark">เกม Bingo ห้องเรียน</div>
-              <div class="small text-muted">จัดตาราง Bingo &amp; ออกเลขพร้อมรับคะแนนผู้ชนะ</div>
-            </a>
-          </div>
-        </div>
-      </div>
-    </div>
-
+    {% if games_enabled %}
     <div class="card mb-3">
       <div class="card-header d-flex justify-content-between align-items-center">
         <span><i class="bi bi-dice-6-fill text-danger me-2"></i>สถิติการสุ่ม ID LOTTO ของคุณ</span>
         <span class="badge bg-primary">ได้รับ {{ my_lotto_count|default:0 }} ครั้ง · +{{ my_lotto_points|floatformat:1 }} คะแนน</span>
       </div>
       <div class="card-body p-0">
-        <div class="table-responsive">
+        <div class="table-responsive" style="max-height:260px; overflow-y:auto;">
           <table class="table table-sm table-hover mb-0">
-            <thead class="table-light">
-              <tr><th>รอบการสุ่ม</th><th class="text-center">ลำดับ</th><th class="text-center">สถานะ</th><th class="text-end">คะแนน</th></tr>
+            <thead class="table-light sticky-top">
+              <tr><th>วันที่ / เวลา</th><th>รอบการสุ่ม</th><th class="text-center">ลำดับ</th><th class="text-center">สถานะ</th><th class="text-end">คะแนน</th></tr>
             </thead>
             <tbody>
-              {% for lw in my_lotto_wins|slice:":6" %}
+              {% for lw in my_lotto_wins %}
               <tr>
-                <td class="small fw-semibold">{{ lw.session.title }} <span class="text-muted">({{ lw.created_at|date:"d/m/Y H:i" }})</span></td>
+                <td class="small text-muted text-nowrap">{{ lw.created_at|date:"d/m/Y H:i" }}</td>
+                <td class="small fw-semibold">{{ lw.session.title }}</td>
                 <td class="text-center small">#{{ lw.order_index }}</td>
                 <td class="text-center small">
                   {% if lw.is_awarded %}
@@ -144,13 +189,14 @@
                 <td class="text-end fw-bold text-success">+{{ lw.points_awarded|floatformat:1 }}</td>
               </tr>
               {% empty %}
-              <tr><td colspan="4" class="text-center text-muted py-3 small">ยังไม่มีประวัติถูกสุ่ม ID LOTTO</td></tr>
+              <tr><td colspan="5" class="text-center text-muted py-3 small">ยังไม่มีประวัติถูกสุ่ม ID LOTTO</td></tr>
               {% endfor %}
             </tbody>
           </table>
         </div>
       </div>
     </div>
+    {% endif %}
 
     <div class="card">
       <div class="card-header"><i class="bi bi-clock-history text-primary me-2"></i>ประวัติคะแนนล่าสุดของคุณ</div>

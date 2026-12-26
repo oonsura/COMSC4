@@ -1,0 +1,762 @@
+{% extends "base.html" %}
+{% block title %}แดชบอร์ดห้องของฉัน{% endblock %}
+{% block extra_css %}
+<style>
+  .dash-task-header {
+    cursor: pointer;
+    transition: background-color .15s ease;
+  }
+  .dash-task-card.is-open {
+    border: 1.5px solid #2563eb !important;
+  }
+  .dash-task-card.is-open > .dash-task-header {
+    background-color: #dbeafe !important;
+  }
+</style>
+{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <h3 class="mb-0"><i class="bi bi-speedometer2 me-2 text-primary"></i>แดชบอร์ดห้องของฉัน</h3>
+    {% if hr_cls %}
+      <small class="text-muted">ห้องประจำชั้น: <strong>{{ hr_cls.name }} ({{ hr_cls.code }})</strong> · นักเรียนทั้งหมด {{ total_students }} คน</small>
+    {% endif %}
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    <a href="{% url 'core:homeroom_members' %}" class="btn btn-outline-primary btn-sm"><i class="bi bi-people me-1"></i>สมาชิก</a>
+    <a href="{% url 'core:homeroom_profile_summary' %}" class="btn btn-outline-info btn-sm"><i class="bi bi-pie-chart-fill me-1"></i>สรุปข้อมูล &amp; กราฟ</a>
+    <a href="{% url 'core:homeroom_waitlist' %}" class="btn btn-outline-warning btn-sm"><i class="bi bi-exclamation-triangle me-1"></i>ตารางว่าที่ ({{ pending_waitlist_count }})</a>
+    <a href="{% url 'core:homeroom_duty' %}" class="btn btn-outline-success btn-sm"><i class="bi bi-calendar-check me-1"></i>เวรประจำวัน</a>
+    <a href="{% url 'core:homeroom_settings' %}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-gear me-1"></i>ตั้งค่าห้อง</a>
+  </div>
+</div>
+
+{% if not hr_code %}
+<div class="alert alert-warning d-flex justify-content-between align-items-center">
+  <div><i class="bi bi-exclamation-circle me-2"></i>ยังไม่ได้กำหนด <strong>ชั้น/ห้อง ประจำชั้น</strong> ในการตั้งค่าระบบ</div>
+  <a href="{% url 'core:admin_oauth_settings' %}" class="btn btn-warning btn-sm">ไปตั้งค่าห้องประจำชั้น</a>
+</div>
+{% else %}
+
+<!-- สรุปภาพรวม -->
+<div class="row g-3 mb-4">
+  <div class="col-md-3">
+    <div class="card border-0 shadow-sm h-100">
+      <div class="card-body">
+        <div class="d-flex justify-content-between align-items-start gap-1">
+          <div class="text-muted small">ส่งรูปประจำตัว</div>
+          {% if missing_photo_students %}
+          <form method="post" class="d-inline">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="push_missing_photo_waitlist">
+            <button type="submit" class="btn-waitlist-star py-0 px-1" style="font-size:.72rem;" title="ส่งนักเรียนที่ยังไม่ส่งรูปเข้าว่าที่">
+              <span>✪</span><span class="wl-star-label">ค้างส่งรูป</span>
+            </button>
+          </form>
+          {% endif %}
+        </div>
+        <div class="fs-4 fw-bold text-primary">{{ total_students|add:0 }} - {{ missing_photo_students|length }} = ครบแล้ว</div>
+        <div class="small text-danger">ยังไม่ส่งรูป: <strong>{{ missing_photo_students|length }}</strong> คน</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-3">
+    <div class="card border-0 shadow-sm h-100">
+      <div class="card-body">
+        <div class="d-flex justify-content-between align-items-start gap-1">
+          <div class="text-muted small">กรอกรายละเอียดส่วนตัว</div>
+          {% if missing_profile_students %}
+          <form method="post" class="d-inline">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="push_missing_profile_waitlist">
+            <button type="submit" class="btn-waitlist-star py-0 px-1" style="font-size:.72rem;" title="ส่งนักเรียนที่กรอกข้อมูลส่วนตัวไม่ครบเข้าว่าที่">
+              <span>✪</span><span class="wl-star-label">ค้างกรอก</span>
+            </button>
+          </form>
+          {% endif %}
+        </div>
+        <div class="fs-4 fw-bold text-info">ค้างกรอก {{ missing_profile_students|length }} คน</div>
+        <div class="small text-muted">จากทั้งหมด {{ total_students }} คน</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-3">
+    <div class="card border-0 shadow-sm h-100">
+      <div class="card-body">
+        <div class="text-muted small">เวรประจำวันวันนี้ ({{ today|date:"d/m/Y" }})</div>
+        <div class="fs-4 fw-bold text-success">{{ today_duties|length }} คน</div>
+        <div class="small text-muted">เพิ่ม/ลบ/เช็คสถานะได้ที่ด้านล่าง</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-3">
+    <div class="card border-0 shadow-sm h-100">
+      <div class="card-body">
+        <div class="text-muted small">ค้างปฏิบัติหน้าที่ในว่าที่</div>
+        <div class="fs-4 fw-bold text-warning">{{ pending_waitlist_count }} รายการ</div>
+        <a href="{% url 'core:homeroom_waitlist' %}" class="small text-decoration-none">ดูตารางว่าที่ &rarr;</a>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- กระดานประกาศประจำห้อง (ปักหมุดแจ้งนักเรียนในห้อง) -->
+<div class="card shadow-sm mb-4 border-primary border-opacity-25">
+  <div class="card-header bg-primary bg-opacity-10 d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <strong class="text-primary"><i class="bi bi-megaphone-fill me-1"></i>กระดานประกาศประจำห้อง (แสดงบนแดชบอร์ดนักเรียน)</strong>
+    <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="collapse" data-bs-target="#addAnnouncementCollapse">
+      <i class="bi bi-plus-circle me-1"></i>สร้างประกาศใหม่
+    </button>
+  </div>
+  <div class="card-body py-2">
+    <div class="collapse {% if not announcements %}show{% endif %} mb-2" id="addAnnouncementCollapse">
+      <form method="post" class="row g-2 align-items-end p-2 rounded border bg-light">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="add_homeroom_announcement">
+        <div class="col-md-4">
+          <label class="form-label small fw-semibold mb-1">หัวข้อประกาศ *</label>
+          <input type="text" name="title" class="form-control form-control-sm" required placeholder="เช่น พรุ่งนี้แต่งชุดลูกเสือ / ส่งเอกสารทุน">
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small fw-semibold mb-1">ระดับความสำคัญ</label>
+          <select name="badge_color" class="form-select form-select-sm">
+            {% for val, lbl in announcement_badge_choices %}
+              <option value="{{ val }}">{{ lbl }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small fw-semibold mb-1">แสดงถึงวันที่ (ถ้ามี)</label>
+          <input type="date" name="expires_at" class="form-control form-control-sm">
+        </div>
+        <div class="col-md-3">
+          <label class="form-label small fw-semibold mb-1">รายละเอียดเพิ่มเติม</label>
+          <input type="text" name="body" class="form-control form-control-sm" placeholder="ระบุรายละเอียด...">
+        </div>
+        <div class="col-md-1 d-grid">
+          <button type="submit" class="btn btn-sm btn-success">โพสต์</button>
+        </div>
+      </form>
+    </div>
+
+    {% for ann in announcements %}
+    <div class="border rounded p-2 mb-2 d-flex flex-wrap justify-content-between align-items-start gap-2 {% if not ann.is_active %}bg-light opacity-75{% endif %}">
+      <div>
+        <div class="d-flex flex-wrap align-items-center gap-1">
+          {% if ann.is_pinned %}<i class="bi bi-pin-angle-fill text-danger" title="ปักหมุด"></i>{% endif %}
+          <span class="badge bg-{{ ann.badge_color }}">{{ ann.get_badge_color_display }}</span>
+          <strong class="{% if not ann.is_active %}text-decoration-line-through text-muted{% endif %}">{{ ann.title }}</strong>
+          {% if ann.expires_at %}<small class="text-muted">(ถึง {{ ann.expires_at|date:"d/m/Y" }})</small>{% endif %}
+          {% if not ann.is_active %}<span class="badge bg-secondary">ซ่อนอยู่</span>{% endif %}
+        </div>
+        {% if ann.body %}<div class="small text-muted mt-1">{{ ann.body }}</div>{% endif %}
+      </div>
+      <div class="d-flex flex-wrap gap-1 align-items-center">
+        <textarea id="annLineText_{{ ann.id }}" class="d-none">{{ ann.line_copy_text }}</textarea>
+        <button type="button" class="btn btn-outline-success btn-sm py-0 px-2" onclick="copyDashLineText('annLineText_{{ ann.id }}', this)" title="คัดลอกส่ง LINE">
+          <i class="bi bi-chat-dots"></i>
+        </button>
+        <form method="post" class="d-inline m-0">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="toggle_homeroom_announcement_pin">
+          <input type="hidden" name="announcement_id" value="{{ ann.id }}">
+          <button type="submit" class="btn btn-sm py-0 px-2 {% if ann.is_pinned %}btn-warning{% else %}btn-outline-secondary{% endif %}" title="ปักหมุด/เลิกปักหมุด">
+            <i class="bi bi-pin-angle-fill"></i>
+          </button>
+        </form>
+        <form method="post" class="d-inline m-0">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="toggle_homeroom_announcement_active">
+          <input type="hidden" name="announcement_id" value="{{ ann.id }}">
+          <button type="submit" class="btn btn-sm py-0 px-2 {% if ann.is_active %}btn-outline-primary{% else %}btn-outline-success{% endif %}">
+            {% if ann.is_active %}ซ่อน{% else %}แสดง{% endif %}
+          </button>
+        </form>
+        <form method="post" class="d-inline m-0" onsubmit="return confirm('ยืนยันลบประกาศนี้?')">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="delete_homeroom_announcement">
+          <input type="hidden" name="announcement_id" value="{{ ann.id }}">
+          <button type="submit" class="btn btn-outline-danger btn-sm py-0 px-2" title="ลบประกาศ"><i class="bi bi-trash-fill"></i></button>
+        </form>
+      </div>
+    </div>
+    {% empty %}
+      <p class="text-muted small mb-0">ยังไม่มีประกาศประจำห้อง</p>
+    {% endfor %}
+  </div>
+</div>
+
+<!-- 0. ติดตามการทำงานของสมาชิกในห้อง (เพิ่ม / ลบ แบบละเอียด) -->
+<div class="card shadow-sm mb-4">
+  <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <div>
+      <strong><i class="bi bi-list-task me-1 text-primary"></i>ติดตามการทำงานของสมาชิกในห้อง (เพิ่ม / ลบ แบบละเอียด)</strong>
+      <span class="badge bg-light text-dark border ms-1">{{ total_tasks_count }} รายการ</span>
+    </div>
+    <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="collapse" data-bs-target="#addDashTaskCollapse">
+      <i class="bi bi-plus-circle me-1"></i>เพิ่มรายการงานใหม่
+    </button>
+  </div>
+  <div class="card-body">
+    <div class="collapse {% if not tasks_data %}show{% endif %} mb-3" id="addDashTaskCollapse">
+      <form method="post" class="row g-2 align-items-end p-2 rounded border bg-light">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="add_homeroom_task">
+        <div class="col-md-4">
+          <label class="form-label small fw-semibold mb-1">ชื่องาน / กิจกรรม *</label>
+          <input type="text" name="title" class="form-control form-control-sm" required placeholder="เช่น ส่งใบยินยอมผู้ปกครอง / ส่งเงินบำรุงห้อง">
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small fw-semibold mb-1">หมวดหมู่</label>
+          <input type="text" name="category" class="form-control form-control-sm" value="งานห้อง" placeholder="งานห้อง/เอกสาร">
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small fw-semibold mb-1">กำหนดส่ง</label>
+          <input type="date" name="due_date" class="form-control form-control-sm">
+        </div>
+        <div class="col-md-3">
+          <label class="form-label small fw-semibold mb-1">รายละเอียด</label>
+          <input type="text" name="description" class="form-control form-control-sm" placeholder="หมายเหตุเพิ่มเติม">
+        </div>
+        <div class="col-md-1 d-grid">
+          <button type="submit" class="btn btn-sm btn-success"><i class="bi bi-plus-lg"></i> เพิ่ม</button>
+        </div>
+      </form>
+    </div>
+
+    {% for t in tasks_data %}
+    {% with is_open_t=open_task_id|default:0 %}
+    <div class="card mb-2 dash-task-card {% if open_task_id == t.task.id or not open_task_id and forloop.first %}is-open{% endif %}">
+      <div class="card-header bg-light d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 dash-task-header"
+           data-bs-toggle="collapse"
+           data-bs-target="#dashTaskBody_{{ t.task.id }}"
+           aria-expanded="{% if open_task_id == t.task.id or not open_task_id and forloop.first %}true{% else %}false{% endif %}">
+        <div class="d-flex flex-wrap align-items-center gap-2">
+          <i class="bi bi-chevron-down text-primary"></i>
+          <span class="fw-bold">{{ t.task.title }}</span>
+          <span class="badge bg-secondary">{{ t.task.category }}</span>
+          {% if t.task.due_date %}<span class="badge bg-light text-dark border">กำหนดส่ง {{ t.task.due_date|date:"d/m/Y" }}</span>{% endif %}
+          <span class="badge bg-success" id="taskDoneBadge_{{ t.task.id }}">เสร็จ {{ t.done_count }}/{{ total_students }} คน</span>
+          <span class="badge bg-danger {% if t.missing_count == 0 %}d-none{% endif %}" id="taskMissBadge_{{ t.task.id }}">ค้าง {{ t.missing_count }} คน</span>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-1" onclick="event.stopPropagation();">
+          <textarea id="dashTaskLine_{{ t.task.id }}" class="d-none">{{ t.line_missing_text }}</textarea>
+          <button type="button" class="btn btn-sm btn-outline-success py-0 px-2" onclick="copyDashLineText('dashTaskLine_{{ t.task.id }}', this)" title="คัดลอกรายชื่อค้างส่งเข้า LINE">
+            <i class="bi bi-chat-dots me-1"></i>LINE
+          </button>
+          <form method="post" class="d-inline">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="push_task_missing_waitlist">
+            <input type="hidden" name="task_id" value="{{ t.task.id }}">
+            <button type="submit" class="btn-waitlist-star" title="ส่งผู้ค้างงานเข้าว่าที่">
+              <span>✪</span><span class="wl-star-label">ค้างทำ (<span id="taskWlCount_{{ t.task.id }}">{{ t.missing_count }}</span>)</span>
+            </button>
+          </form>
+          <button type="button"
+                  class="btn btn-sm btn-outline-primary py-0 px-2"
+                  title="แก้ไขหัวข้องาน"
+                  data-task-id="{{ t.task.id }}"
+                  data-title="{{ t.task.title }}"
+                  data-category="{{ t.task.category }}"
+                  data-due-date="{% if t.task.due_date %}{{ t.task.due_date|date:'Y-m-d' }}{% endif %}"
+                  data-description="{{ t.task.description }}"
+                  onclick="openEditTaskModal(this)">
+            <i class="bi bi-pencil-fill"></i>
+          </button>
+          <form method="post" class="d-inline" onsubmit="return confirm('ยืนยันลบรายการงานนี้?')">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="delete_homeroom_task">
+            <input type="hidden" name="task_id" value="{{ t.task.id }}">
+            <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2" title="ลบรายการงาน"><i class="bi bi-trash-fill"></i></button>
+          </form>
+        </div>
+      </div>
+
+      <div class="collapse {% if open_task_id == t.task.id or not open_task_id and forloop.first %}show{% endif %}" id="dashTaskBody_{{ t.task.id }}">
+        <div class="card-body p-2">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+            <div class="small text-muted">{{ t.task.description|default:"เช็คเพิ่ม/ลบสถานะการทำงานและบันทึกหมายเหตุรายบุคคลแบบละเอียด" }}</div>
+            <div class="d-flex gap-1">
+              <form method="post" class="d-inline">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="bulk_task_status">
+                <input type="hidden" name="task_id" value="{{ t.task.id }}">
+                <input type="hidden" name="mode" value="all_done">
+                <button type="submit" class="btn btn-xs btn-outline-success btn-sm py-0 px-2"><i class="bi bi-check-all me-1"></i>เช็คครบทุกคน</button>
+              </form>
+              <form method="post" class="d-inline">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="bulk_task_status">
+                <input type="hidden" name="task_id" value="{{ t.task.id }}">
+                <input type="hidden" name="mode" value="clear_all">
+                <button type="submit" class="btn btn-xs btn-outline-secondary btn-sm py-0 px-2">ล้างทั้งหมด</button>
+              </form>
+            </div>
+          </div>
+
+          <div class="table-responsive" style="max-height:320px;">
+            <table class="table table-sm table-bordered align-middle mb-0">
+              <thead class="table-light text-center">
+                <tr>
+                  <th style="width:55px;">เลขที่</th>
+                  <th style="width:90px;">เลขประจำตัว</th>
+                  <th>ชื่อ-นามสกุล</th>
+                  <th style="width:110px;">สถานะ</th>
+                  <th style="width:220px;">หมายเหตุรายคน</th>
+                  <th style="width:155px;">เพิ่ม/ลบ · ว่าที่</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for mr in t.member_rows %}
+                <tr class="{% if mr.is_done %}table-success{% endif %}" id="taskRow_{{ t.task.id }}_{{ mr.student.id }}">
+                  <td class="text-center fw-bold">{{ mr.student.class_number }}</td>
+                  <td class="text-center"><code>{{ mr.student.student_id }}</code></td>
+                  <td>{{ mr.student.get_full_name }}{% if mr.nickname %} <small class="text-muted">({{ mr.nickname }})</small>{% endif %}</td>
+                  <td class="text-center">
+                    <span class="badge {% if mr.is_done %}bg-success{% else %}bg-warning text-dark{% endif %} task-status-badge">
+                      {% if mr.is_done %}เสร็จแล้ว{% else %}ยังไม่เสร็จ{% endif %}
+                    </span>
+                  </td>
+                  <td>
+                    <input type="text"
+                           class="form-control form-control-sm task-note-input"
+                           value="{{ mr.note }}"
+                           placeholder="บันทึกหมายเหตุ..."
+                           data-task-id="{{ t.task.id }}"
+                           data-student-id="{{ mr.student.id }}">
+                  </td>
+                  <td class="text-center text-nowrap">
+                    <button type="button"
+                            class="btn btn-sm py-0 px-2 {% if mr.is_done %}btn-outline-danger{% else %}btn-success{% endif %} task-toggle-btn"
+                            data-task-id="{{ t.task.id }}"
+                            data-student-id="{{ mr.student.id }}"
+                            data-next-done="{% if mr.is_done %}0{% else %}1{% endif %}">
+                      {% if mr.is_done %}<i class="bi bi-dash-circle me-1"></i>ลบสถานะ{% else %}<i class="bi bi-plus-circle me-1"></i>เพิ่มเสร็จ{% endif %}
+                    </button>
+                    <form method="post" class="d-inline">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="push_single_waitlist">
+                      <input type="hidden" name="student_id" value="{{ mr.student.id }}">
+                      <input type="hidden" name="source_type" value="manual">
+                      <input type="hidden" name="source_ref" value="task_{{ t.task.id }}_{{ mr.student.id }}">
+                      <input type="hidden" name="reason" value="ติดตามงาน '{{ t.task.title }}'">
+                      <button type="submit" class="btn-waitlist-star py-0 px-2" title="ส่งเข้าว่าที่" aria-label="เข้าว่าที่">✪</button>
+                    </form>
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+    {% endwith %}
+    {% empty %}
+      <p class="text-muted mb-0">ยังไม่มีรายการติดตามงานสมาชิกในห้อง (กด "เพิ่มรายการงานใหม่" เพื่อเริ่มต้นติดตามการทำงานรายบุคคลได้)</p>
+    {% endfor %}
+  </div>
+</div>
+
+<!-- 1. รูปประจำตัว และรายละเอียดส่วนตัว -->
+<div class="row g-3 mb-4">
+  <div class="col-lg-6">
+    <div class="card shadow-sm h-100">
+      <div class="card-header bg-white d-flex justify-content-between align-items-center">
+        <strong><i class="bi bi-image me-1 text-primary"></i>การส่งรูปประจำตัว (ยังไม่ส่ง {{ missing_photo_students|length }} คน)</strong>
+        <div class="d-flex align-items-center gap-1">
+        {% if missing_photo_students %}
+        <textarea id="dashMissingPhotoLine" class="d-none">{{ line_missing_photo_text }}</textarea>
+        <button type="button" class="btn btn-sm btn-outline-success py-0 px-2" onclick="copyDashLineText('dashMissingPhotoLine', this)" title="คัดลอกส่ง LINE">
+          <i class="bi bi-chat-dots"></i>
+        </button>
+        <form method="post" class="m-0">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="push_missing_photo_waitlist">
+          <button type="submit" class="btn-waitlist-star" title="เข้าว่าที่ทั้งหมดที่ยังไม่ส่ง">
+            <span>✪</span><span class="wl-star-label">ทั้งหมด ({{ missing_photo_students|length }})</span>
+          </button>
+        </form>
+        {% else %}
+          <span class="badge bg-success">ส่งครบทุกคนแล้ว</span>
+        {% endif %}
+        </div>
+      </div>
+      <div class="card-body">
+        {% if missing_photo_students %}
+          <div class="table-responsive" style="max-height:260px;">
+            <table class="table table-sm align-middle mb-0">
+              <thead><tr><th>เลขที่</th><th>เลขประจำตัว</th><th>ชื่อ-นามสกุล</th><th class="text-end">ดำเนินการ</th></tr></thead>
+              <tbody>
+                {% for st in missing_photo_students %}
+                <tr>
+                  <td>{{ st.class_number }}</td>
+                  <td><code>{{ st.student_id }}</code></td>
+                  <td>{{ st.get_full_name }}</td>
+                  <td class="text-end">
+                    <form method="post" class="d-inline">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="push_single_waitlist">
+                      <input type="hidden" name="student_id" value="{{ st.id }}">
+                      <input type="hidden" name="source_type" value="dashboard_photo">
+                      <input type="hidden" name="source_ref" value="dash_photo_single_{{ st.id }}">
+                      <input type="hidden" name="reason" value="ยังไม่ส่งรูปประจำตัว (ห้องของฉัน)">
+                      <button type="submit" class="btn-waitlist-star" title="ส่งเข้าว่าที่" aria-label="เข้าว่าที่">✪</button>
+                    </form>
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% else %}
+          <p class="text-success mb-0"><i class="bi bi-check-circle me-1"></i>นักเรียนทุกคนอัปโหลดรูปประจำตัวเรียบร้อยแล้ว</p>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-6">
+    <div class="card shadow-sm h-100">
+      <div class="card-header bg-white d-flex justify-content-between align-items-center">
+        <strong><i class="bi bi-card-text me-1 text-info"></i>กรอกรายละเอียดส่วนตัว (ยังไม่ครบ {{ missing_profile_students|length }} คน)</strong>
+        <div class="d-flex align-items-center gap-1">
+        {% if missing_profile_students %}
+        <textarea id="dashMissingProfileLine" class="d-none">{{ line_missing_profile_text }}</textarea>
+        <button type="button" class="btn btn-sm btn-outline-success py-0 px-2" onclick="copyDashLineText('dashMissingProfileLine', this)" title="คัดลอกส่ง LINE">
+          <i class="bi bi-chat-dots"></i>
+        </button>
+        <form method="post" class="m-0">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="push_missing_profile_waitlist">
+          <button type="submit" class="btn-waitlist-star" title="เข้าว่าที่ทั้งหมดที่ยังไม่กรอก">
+            <span>✪</span><span class="wl-star-label">ทั้งหมด ({{ missing_profile_students|length }})</span>
+          </button>
+        </form>
+        {% else %}
+          <span class="badge bg-success">กรอกครบทุกคนแล้ว</span>
+        {% endif %}
+        </div>
+      </div>
+      <div class="card-body">
+        {% if missing_profile_students %}
+          <div class="table-responsive" style="max-height:260px;">
+            <table class="table table-sm align-middle mb-0">
+              <thead><tr><th>เลขที่</th><th>เลขประจำตัว</th><th>ชื่อ-นามสกุล</th><th class="text-end">ดำเนินการ</th></tr></thead>
+              <tbody>
+                {% for st in missing_profile_students %}
+                <tr>
+                  <td>{{ st.class_number }}</td>
+                  <td><code>{{ st.student_id }}</code></td>
+                  <td>{{ st.get_full_name }}</td>
+                  <td class="text-end">
+                    <form method="post" class="d-inline">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="push_single_waitlist">
+                      <input type="hidden" name="student_id" value="{{ st.id }}">
+                      <input type="hidden" name="source_type" value="dashboard_profile">
+                      <input type="hidden" name="source_ref" value="dash_profile_single_{{ st.id }}">
+                      <input type="hidden" name="reason" value="ยังไม่กรอกรายละเอียดส่วนตัวครบถ้วน (ห้องของฉัน)">
+                      <button type="submit" class="btn-waitlist-star" title="ส่งเข้าว่าที่" aria-label="เข้าว่าที่">✪</button>
+                    </form>
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% else %}
+          <p class="text-success mb-0"><i class="bi bi-check-circle me-1"></i>นักเรียนทุกคนกรอกรายละเอียดส่วนตัวครบถ้วนแล้ว</p>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 2. เวรประจำวันวันนี้ (เพิ่ม/ลบ/เช็คสถานะได้ทันทีจากแดชบอร์ด) -->
+<div class="card shadow-sm mb-4">
+  <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <strong><i class="bi bi-calendar2-check me-1 text-success"></i>เวรประจำวันวันนี้ ({{ today|date:"d/m/Y" }})</strong>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <form method="post" class="d-inline-flex gap-1 align-items-center m-0">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="dash_add_today_duty">
+        <select name="student_id" class="form-select form-select-sm" style="width:210px;" required>
+          <option value="">-- เพิ่มนักเรียนเข้าเวรวันนี้ --</option>
+          {% for st in students %}
+            {% if st.id not in today_duty_student_ids %}
+              <option value="{{ st.id }}">{{ st.class_number }}. {{ st.get_full_name }}</option>
+            {% endif %}
+          {% endfor %}
+        </select>
+        <button type="submit" class="btn btn-sm btn-success text-nowrap"><i class="bi bi-plus-lg me-1"></i>เพิ่มเวร</button>
+      </form>
+      <textarea id="dashTodayDutyLine" class="d-none">{{ line_today_duty_text }}</textarea>
+      <button type="button" class="btn btn-sm btn-outline-success" onclick="copyDashLineText('dashTodayDutyLine', this)" title="คัดลอกเวรวันนี้ส่ง LINE">
+        <i class="bi bi-chat-dots me-1"></i>คัดลอก LINE
+      </button>
+      <a href="{% url 'core:homeroom_duty' %}" class="btn btn-sm btn-outline-success">จัดการตารางเวรประจำวัน</a>
+    </div>
+  </div>
+  <div class="card-body">
+    {% if today_duties %}
+      <div class="row g-2">
+        {% for d in today_duties %}
+        <div class="col-md-4">
+          <div class="border rounded p-2 d-flex justify-content-between align-items-center gap-1 {% if d.is_completed %}bg-success bg-opacity-10 border-success{% endif %}">
+            <div class="text-truncate">
+              <div class="fw-semibold text-truncate">{{ d.student.class_number }}. {{ d.student.get_full_name }}</div>
+              <small class="text-muted">{{ d.student.student_id }} · {% if d.is_completed %}<span class="text-success fw-semibold">เรียบร้อย</span>{% else %}<span class="text-danger">ยังไม่ตรวจ/ไม่เรียบร้อย</span>{% endif %}</small>
+            </div>
+            <div class="d-inline-flex align-items-center gap-1 flex-shrink-0">
+              <form method="post" class="d-inline m-0">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="dash_toggle_today_duty">
+                <input type="hidden" name="duty_id" value="{{ d.id }}">
+                <button type="submit" class="btn btn-sm py-0 px-2 {% if d.is_completed %}btn-success{% else %}btn-outline-success{% endif %}" title="สลับสถานะเรียบร้อย">
+                  <i class="bi bi-check2"></i>
+                </button>
+              </form>
+              {% if not d.is_completed %}
+              <form method="post" class="d-inline m-0">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="push_single_waitlist">
+                <input type="hidden" name="student_id" value="{{ d.student.id }}">
+                <input type="hidden" name="source_type" value="duty">
+                <input type="hidden" name="source_ref" value="dash_duty_{{ d.id }}">
+                <input type="hidden" name="reason" value="ไม่ปฏิบัติเวรประจำวัน ({{ today|date:'d/m/Y' }})">
+                <button type="submit" class="btn-waitlist-star py-0 px-2" title="ส่งเข้าว่าที่" aria-label="เข้าว่าที่">✪</button>
+              </form>
+              {% endif %}
+              <form method="post" class="d-inline m-0" onsubmit="return confirm('นำนักเรียนนี้ออกจากเวรวันนี้?')">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="dash_remove_today_duty">
+                <input type="hidden" name="duty_id" value="{{ d.id }}">
+                <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2" title="ลบออกจากเวรวันนี้"><i class="bi bi-trash-fill"></i></button>
+              </form>
+            </div>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="text-muted mb-0">วันนี้ยังไม่มีรายชื่อเวรประจำวัน (เลือกนักเรียนด้านบนเพื่อเพิ่มได้ทันที)</p>
+    {% endif %}
+  </div>
+</div>
+
+<!-- 3. การลงคะแนนเสียง และกลุ่มงาน -->
+<div class="row g-3">
+  <div class="col-lg-6">
+    <div class="card shadow-sm h-100">
+      <div class="card-header bg-white d-flex justify-content-between align-items-center">
+        <strong><i class="bi bi-bar-chart me-1 text-primary"></i>การลงคะแนนเสียงในห้อง</strong>
+        <a href="{% url 'core:homeroom_polls' %}" class="btn btn-sm btn-outline-primary">จัดการโหวต</a>
+      </div>
+      <div class="card-body">
+        {% for row in polls_summary %}
+          <div class="border rounded p-2 mb-2">
+            <div class="d-flex justify-content-between align-items-start gap-2">
+              <div>
+                <div class="fw-semibold">{{ row.poll.title }}</div>
+                <small class="text-muted">โหวตแล้ว {{ row.voted_count }}/{{ total_students }} คน · ยังไม่โหวต {{ row.missing_students|length }} คน</small>
+              </div>
+              {% if row.missing_students %}
+              <div class="d-flex align-items-center gap-1">
+              <textarea id="dashPollLine_{{ row.poll.id }}" class="d-none">{{ row.line_missing_text }}</textarea>
+              <button type="button" class="btn btn-sm btn-outline-success py-0 px-2" onclick="copyDashLineText('dashPollLine_{{ row.poll.id }}', this)" title="คัดลอกส่ง LINE">
+                <i class="bi bi-chat-dots"></i>
+              </button>
+              <form method="post">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="push_poll_missing_waitlist">
+                <input type="hidden" name="poll_id" value="{{ row.poll.id }}">
+                <button type="submit" class="btn-waitlist-star" title="ส่งผู้ยังไม่ลงคะแนนเข้าว่าที่"><span>✪</span><span class="wl-star-label">({{ row.missing_students|length }})</span></button>
+              </form>
+              </div>
+              {% else %}
+                <span class="badge bg-success">ครบทุกคน</span>
+              {% endif %}
+            </div>
+            {% if row.missing_students %}
+              <div class="mt-2 small text-danger">ยังไม่ลงคะแนน: {% for st in row.missing_students %}{{ st.class_number }}.{{ st.first_name }}{% if not forloop.last %}, {% endif %}{% endfor %}</div>
+            {% endif %}
+          </div>
+        {% empty %}
+          <p class="text-muted mb-0">ยังไม่มีแบบลงคะแนนเสียงในห้อง</p>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-6">
+    <div class="card shadow-sm h-100">
+      <div class="card-header bg-white d-flex justify-content-between align-items-center">
+        <strong><i class="bi bi-diagram-3 me-1 text-success"></i>กลุ่มงานในห้อง</strong>
+        <a href="{% url 'core:homeroom_groups' %}" class="btn btn-sm btn-outline-success">จัดการกลุ่มงาน</a>
+      </div>
+      <div class="card-body">
+        {% for row in groups_summary %}
+          <div class="border rounded p-2 mb-2">
+            <div class="d-flex justify-content-between align-items-start gap-2">
+              <div>
+                <div class="fw-semibold">{{ row.group_set.title }}</div>
+                <small class="text-muted">เข้ากลุ่มแล้ว {{ row.joined_count }}/{{ total_students }} คน · ยังไม่มีกลุ่ม {{ row.missing_students|length }} คน</small>
+              </div>
+              {% if row.missing_students %}
+              <form method="post">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="push_group_missing_waitlist">
+                <input type="hidden" name="group_set_id" value="{{ row.group_set.id }}">
+                <button type="submit" class="btn-waitlist-star" title="ส่งผู้ยังไม่มีกลุ่มเข้าว่าที่"><span>✪</span><span class="wl-star-label">({{ row.missing_students|length }})</span></button>
+              </form>
+              {% else %}
+                <span class="badge bg-success">เข้ากลุ่มครบ</span>
+              {% endif %}
+            </div>
+            {% if row.missing_students %}
+              <div class="mt-2 small text-danger">ยังไม่มีกลุ่ม: {% for st in row.missing_students %}{{ st.class_number }}.{{ st.first_name }}{% if not forloop.last %}, {% endif %}{% endfor %}</div>
+            {% endif %}
+          </div>
+        {% empty %}
+          <p class="text-muted mb-0">ยังไม่มีชุดกลุ่มงานในห้อง</p>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal แก้ไขหัวข้องาน -->
+<div class="modal fade" id="editHomeroomTaskModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <form method="post" class="modal-content">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="update_homeroom_task">
+      <input type="hidden" name="task_id" id="editTaskId">
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="bi bi-pencil-square me-2 text-primary"></i>แก้ไขรายการงาน</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body row g-2">
+        <div class="col-12">
+          <label class="form-label small fw-semibold">ชื่องาน / กิจกรรม *</label>
+          <input type="text" name="title" id="editTaskTitle" class="form-control" required>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label small fw-semibold">หมวดหมู่</label>
+          <input type="text" name="category" id="editTaskCategory" class="form-control">
+        </div>
+        <div class="col-md-6">
+          <label class="form-label small fw-semibold">กำหนดส่ง</label>
+          <input type="date" name="due_date" id="editTaskDueDate" class="form-control">
+        </div>
+        <div class="col-12">
+          <label class="form-label small fw-semibold">รายละเอียด</label>
+          <textarea name="description" id="editTaskDesc" class="form-control" rows="2"></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">ยกเลิก</button>
+        <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-save me-1"></i>บันทึก</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+{% block extra_js %}
+<script>
+const DASH_CSRF = document.querySelector('input[name="csrfmiddlewaretoken"]')?.value || '';
+
+function copyDashLineText(elId, btn) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  const text = el.value || '';
+  const done = () => {
+    if (!btn) return;
+    const orig = btn.innerHTML;
+    btn.innerHTML = '<i class="bi bi-check2"></i>';
+    setTimeout(() => { btn.innerHTML = orig; }, 1400);
+  };
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(done).catch(() => {});
+  } else {
+    el.classList.remove('d-none'); el.select(); document.execCommand('copy'); el.classList.add('d-none'); done();
+  }
+}
+
+document.querySelectorAll('.dash-task-card .collapse').forEach(colEl => {
+  colEl.addEventListener('show.bs.collapse', () => colEl.closest('.dash-task-card')?.classList.add('is-open'));
+  colEl.addEventListener('hide.bs.collapse', () => colEl.closest('.dash-task-card')?.classList.remove('is-open'));
+});
+
+function openEditTaskModal(btn) {
+  document.getElementById('editTaskId').value = btn.getAttribute('data-task-id') || '';
+  document.getElementById('editTaskTitle').value = btn.getAttribute('data-title') || '';
+  document.getElementById('editTaskCategory').value = btn.getAttribute('data-category') || '';
+  document.getElementById('editTaskDueDate').value = btn.getAttribute('data-due-date') || '';
+  document.getElementById('editTaskDesc').value = btn.getAttribute('data-description') || '';
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('editHomeroomTaskModal')).show();
+}
+
+function updateTaskMemberAjax(payload) {
+  const fd = new FormData();
+  fd.append('csrfmiddlewaretoken', DASH_CSRF);
+  fd.append('action', 'toggle_task_member_status');
+  fd.append('ajax', '1');
+  Object.entries(payload).forEach(([k, v]) => fd.append(k, String(v)));
+  return fetch(window.location.pathname, { method: 'POST', body: fd })
+    .then(r => r.json())
+    .then(data => {
+      if (!data.ok) return;
+      const row = document.getElementById(`taskRow_${data.task_id}_${data.student_id}`);
+      if (row) {
+        row.classList.toggle('table-success', !!data.is_done);
+        const badge = row.querySelector('.task-status-badge');
+        if (badge) {
+          badge.className = 'badge task-status-badge ' + (data.is_done ? 'bg-success' : 'bg-warning text-dark');
+          badge.textContent = data.is_done ? 'เสร็จแล้ว' : 'ยังไม่เสร็จ';
+        }
+        const btn = row.querySelector('.task-toggle-btn');
+        if (btn) {
+          btn.setAttribute('data-next-done', data.is_done ? '0' : '1');
+          btn.className = 'btn btn-sm py-0 px-2 task-toggle-btn ' + (data.is_done ? 'btn-outline-danger' : 'btn-success');
+          btn.innerHTML = data.is_done
+            ? '<i class="bi bi-dash-circle me-1"></i>ลบสถานะ'
+            : '<i class="bi bi-plus-circle me-1"></i>เพิ่มเสร็จ';
+        }
+      }
+      const doneBadge = document.getElementById(`taskDoneBadge_${data.task_id}`);
+      if (doneBadge) doneBadge.textContent = `เสร็จ ${data.done_count}/${data.total_students} คน`;
+      const missBadge = document.getElementById(`taskMissBadge_${data.task_id}`);
+      if (missBadge) {
+        missBadge.textContent = `ค้าง ${data.missing_count} คน`;
+        missBadge.classList.toggle('d-none', data.missing_count <= 0);
+      }
+      const wlCnt = document.getElementById(`taskWlCount_${data.task_id}`);
+      if (wlCnt) wlCnt.textContent = data.missing_count;
+    })
+    .catch(() => {});
+}
+
+document.querySelectorAll('.task-toggle-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    updateTaskMemberAjax({
+      task_id: btn.getAttribute('data-task-id'),
+      student_id: btn.getAttribute('data-student-id'),
+      is_done: btn.getAttribute('data-next-done'),
+    });
+  });
+});
+
+document.querySelectorAll('.task-note-input').forEach(inp => {
+  inp.addEventListener('change', () => {
+    updateTaskMemberAjax({
+      task_id: inp.getAttribute('data-task-id'),
+      student_id: inp.getAttribute('data-student-id'),
+      note: inp.value || '',
+    });
+  });
+});
+</script>
+{% endblock %}

@@ -9,7 +9,7 @@
 import csv
 import datetime as dt
 import re
-from io import BytesIO
+from io import BytesIO, StringIO
 from urllib.parse import quote
 
 from django.db import transaction
@@ -63,6 +63,8 @@ HEADER_ALIASES = {
     'เลขประจำตัว': 'student_id',
     'เลขประจำตัวนักเรียน': 'student_id',
     'รหัสประจำตัว': 'student_id',
+    'รหัสประจำตัวนักเรียน': 'student_id',
+    'เลขประจำตัว 5 หลัก': 'student_id',
     'รหัสนักเรียน': 'student_id',
     'รหัส': 'student_id',
     'student_id': 'student_id',
@@ -74,6 +76,8 @@ HEADER_ALIASES = {
     'ชื่อ นามสกุล': 'full_name',
     'ชื่อนามสกุล': 'full_name',
     'ชื่อ-สกุล': 'full_name',
+    'ชื่อ - สกุล': 'full_name',
+    'ชื่อ สกุล': 'full_name',
     'ชื่อสกุล': 'full_name',
     'full_name': 'full_name',
     'fullname': 'full_name',
@@ -98,6 +102,8 @@ HEADER_ALIASES = {
     'อีเมล์': 'email',
     'อีเมลโรงเรียน': 'email',
     'email': 'email',
+    'e-mail': 'email',
+    'email_address': 'email',
 }
 _COMPACT_HEADER_ALIASES = {
     re.sub(r'[\s_\-]+', '', k.lower()): v for k, v in HEADER_ALIASES.items()
@@ -112,7 +118,48 @@ def _clean(v):
         return ''
     if isinstance(v, float) and v.is_integer():
         v = int(v)
-    return str(v).strip()
+    s = str(v)
+    for ch in ('\ufeff', '\u200b', '\u200c', '\u200d'):
+        s = s.replace(ch, '')
+    return s.strip()
+
+
+def normalize_header_text(raw_header):
+    return ' '.join(_clean(raw_header).lower().split())
+
+
+def csv_template_response(headers, rows, filename):
+    buf = StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(list(headers))
+    for row in rows:
+        writer.writerow(list(row))
+    content = '\ufeff' + buf.getvalue()
+    resp = HttpResponse(content.encode('utf-8'), content_type='text/csv; charset=utf-8')
+    resp['Content-Disposition'] = f"attachment; filename*=UTF-8''{quote(filename)}"
+    return resp
+
+
+def parse_delimited_text(raw_text):
+    cleaned = str(raw_text or '')
+    for ch in ('\ufeff', '\u200b', '\u200c', '\u200d'):
+        cleaned = cleaned.replace(ch, '')
+    lines = [ln for ln in cleaned.splitlines() if ln.strip()]
+    if not lines:
+        return []
+    first_line = lines[0]
+    if '\t' in first_line:
+        parsed = list(csv.reader(StringIO('\n'.join(lines)), delimiter='\t'))
+    elif ',' in first_line:
+        parsed = list(csv.reader(StringIO('\n'.join(lines))))
+    else:
+        parsed = [re.split(r'\s+', ln.strip()) for ln in lines]
+    result = []
+    for row in parsed:
+        vals = tuple(_clean(c) for c in row)
+        if any(vals):
+            result.append(vals)
+    return result
 
 
 def _resolve_header(raw_header):
@@ -161,7 +208,7 @@ def workbook_response(wb, filename):
     return resp
 
 
-def students_template_workbook(lang='th'):
+def students_template_data(lang='th'):
     headers = ['ชั้น', 'ห้อง', 'เลขที่', 'เลขประจำตัว', 'ชื่อ-นามสกุล'] if lang == 'th' else [
         'grade_level', 'room_code', 'class_number', 'student_id', 'full_name'
     ]
@@ -170,13 +217,21 @@ def students_template_workbook(lang='th'):
         ['4', '1', '2', '51456', 'นายรามิล   เฉลิมวณิชย์'],
         ['4', '2', '1', '51396', 'นายพัทธดนย์   ศัทรากูล'],
     ]
+    return headers, sample_rows
+
+
+def students_template_workbook(lang='th'):
+    headers, sample_rows = students_template_data(lang=lang)
     guide_headers = ['ลำดับคอลัมน์', 'ชื่อหัวตาราง (ภาษาไทย)', 'ชื่อหัวตาราง (ภาษาอังกฤษ)', 'คำอธิบาย', 'ตัวอย่าง']
     guide_rows = [
-        ['A', 'ชั้น', 'grade_level', 'ระดับชั้น เช่น 4 หรือ ม.4', '4'],
+        ['A', 'ชั้น', 'grade_level', 'ระดับชั้น เช่น 4 หรือ ม.4 (ไม่บังคับ ค่าเริ่มต้น ม.4)', '4'],
         ['B', 'ห้อง', 'room_code', 'หมายเลขห้อง เช่น 1 ถึง 14 (ระบบแปลงเป็นรหัสห้อง 01-14 อัตโนมัติ)', '1'],
         ['C', 'เลขที่', 'class_number', 'เลขที่ในห้องเรียน', '1'],
-        ['D', 'เลขประจำตัว', 'student_id', 'เลขประจำตัวนักเรียน 5 หลัก (ระบบสร้างอีเมล s[รหัส]@debsirin.ac.th อัตโนมัติ)', '51443'],
-        ['E', 'ชื่อ-นามสกุล', 'full_name', 'คำนำหน้า ชื่อ และนามสกุล (หรือแยกคอลัมน์ ชื่อ / นามสกุล ก็ได้)', 'นายสรวิชญ์ ชนะชาญชัย'],
+        ['D', 'เลขประจำตัว', 'student_id', 'เลขประจำตัวนักเรียน 5 หลัก (บังคับ - ระบบสร้างอีเมล s[รหัส]@debsirin.ac.th อัตโนมัติ)', '51443'],
+        ['E', 'ชื่อ-นามสกุล', 'full_name', 'คำนำหน้า ชื่อ และนามสกุล (บังคับ - หรือแยกคอลัมน์ ชื่อ / นามสกุล ก็ได้)', 'นายสรวิชญ์ ชนะชาญชัย'],
+        ['เสริม', 'กลุ่ม', 'group_name', 'ชื่อกลุ่มเรียน (ไม่บังคับ ระบบแบ่งกลุ่ม A/B ตามเลขที่ให้อัตโนมัติ)', 'กลุ่ม A'],
+        ['เสริม', 'อีเมล', 'email', 'อีเมลโรงเรียน (ไม่บังคับ หากเว้นว่างระบบสร้าง s[รหัส]@debsirin.ac.th ให้)', 's51443@debsirin.ac.th'],
+        ['หมายเหตุ', 'การเรียงลำดับคอลัมน์', 'Column Order', 'ไม่จำเป็นต้องเรียงลำดับคอลัมน์ตามไฟล์ตัวอย่าง ระบบจะตรวจสอบและจับคู่ข้อมูลตามชื่อหัวข้อคอลัมน์อัตโนมัติ', 'สลับคอลัมน์ได้อิสระ'],
     ]
     return build_workbook([
         ('รายชื่อนักเรียน', headers, sample_rows),
@@ -184,12 +239,31 @@ def students_template_workbook(lang='th'):
     ])
 
 
+def resolve_classroom_code(grade_level, room_raw):
+    """แปลง (ระดับชั้น, ห้อง) เป็น (grade_digit, room_code, room_num) โดย ม.4 คงรูปแบบ '01'-'14' เดิม"""
+    grade = re.sub(r'[^0-9]', '', _clean(grade_level)) or '4'
+    room_str = _clean(room_raw) or '1'
+    if '/' in room_str:
+        room_str = room_str.split('/')[-1].strip()
+    room_digits = re.sub(r'[^0-9]', '', room_str)
+    room_num = int(room_digits) if room_digits else 1
+    if grade == '4':
+        return grade, f'{room_num:02d}', room_num
+    return grade, f'{grade}-{room_num:02d}', room_num
+
+
 def students_export_workbook(qs):
     headers = ['ชั้น', 'ห้อง', 'เลขที่', 'เลขประจำตัว', 'ชื่อ-นามสกุล', 'อีเมลโรงเรียน', 'กลุ่ม', 'คะแนนรวม']
     rows = []
     for u in qs:
-        room_num = int(u.room_code) if (u.room_code and u.room_code.isdigit()) else (u.room_code or '')
-        grade = u.classroom.grade_level if u.classroom else '4'
+        rc = (u.room_code or '').strip()
+        if rc.isdigit():
+            room_num = int(rc)
+        elif '-' in rc and rc.split('-', 1)[1].isdigit():
+            room_num = int(rc.split('-', 1)[1])
+        else:
+            room_num = rc
+        grade = u.classroom.grade_level if u.classroom else (rc.split('-', 1)[0] if '-' in rc and rc.split('-', 1)[0].isdigit() else '4')
         rows.append([
             grade,
             room_num,
@@ -208,7 +282,7 @@ def _load_sheet_rows(uploaded_file):
     if hasattr(uploaded_file, 'seek'):
         uploaded_file.seek(0)
     raw = uploaded_file.read()
-    if fname.lower().endswith('.xlsx'):
+    if fname.lower().endswith(('.xlsx', '.xlsm')):
         try:
             wb = load_workbook(BytesIO(raw), read_only=True, data_only=True)
             ws = wb.worksheets[0]
@@ -217,8 +291,10 @@ def _load_sheet_rows(uploaded_file):
             if not rows:
                 raise ValueError('ไฟล์ว่างเปล่า')
             return rows
+        except ValueError:
+            raise
         except Exception:
-            raise ValueError('ไม่สามารถอ่านไฟล์ Excel ได้ กรุณาใช้ไฟล์ .xlsx หรือ .csv ที่ถูกต้อง')
+            raise ValueError('ไม่สามารถอ่านไฟล์ Excel ได้ กรุณาใช้ไฟล์ .xlsx, .xlsm หรือ .csv ที่ถูกต้อง')
 
     if isinstance(raw, bytes):
         for enc in ('utf-8-sig', 'utf-8', 'cp874', 'tis-620'):
@@ -231,10 +307,18 @@ def _load_sheet_rows(uploaded_file):
             text = raw.decode('utf-8', errors='replace')
     else:
         text = str(raw)
-    rows = [tuple(r) for r in csv.reader(text.splitlines())]
+    lines = text.splitlines()
+    first_non_empty = next((ln for ln in lines if ln.strip()), '')
+    if '\t' in first_non_empty and ',' not in first_non_empty:
+        rows = [tuple(r) for r in csv.reader(lines, delimiter='\t')]
+    else:
+        rows = [tuple(r) for r in csv.reader(lines)]
     if not rows:
         raise ValueError('ไฟล์ว่างเปล่า')
     return rows
+
+
+load_tabular_rows = _load_sheet_rows
 
 
 def _split_prefix_first_last(full_name_str, explicit_prefix='', explicit_first='', explicit_last=''):
@@ -270,6 +354,7 @@ def read_student_rows_with_meta(uploaded_file):
 
     header_pos = None
     header_resolved = []
+    partial_header_missing = None
     for pos, (_, row) in enumerate(non_empty[:5]):
         resolved = [_resolve_header(c) for c in row]
         canon_set = {k for k in resolved if k}
@@ -279,8 +364,17 @@ def read_student_rows_with_meta(uploaded_file):
             header_pos = pos
             header_resolved = resolved
             break
+        if partial_header_missing is None and canon_set and not any(re.match(r'^s?\d{5}$', _clean(c), re.I) for c in row):
+            missing = []
+            if not has_id:
+                missing.append('เลขประจำตัว')
+            if not has_name:
+                missing.append('ชื่อ-นามสกุล (หรือ ชื่อ)')
+            partial_header_missing = missing
 
     if header_pos is None:
+        if partial_header_missing:
+            raise ValueError(f'ไฟล์ขาดคอลัมน์บังคับ: {", ".join(partial_header_missing)}')
         # กรณีไม่มีหัวตาราง (รองรับรูปแบบ 5 คอลัมน์: ชั้น, ห้อง, เลขที่, เลขประจำตัว, ชื่อ-นามสกุล)
         result = []
         for idx, row in non_empty:
@@ -350,14 +444,7 @@ def _parse_student_row(rownum, d, seen):
     if sid.lower().startswith('s') and sid[1:].isdigit():
         sid = sid[1:]
 
-    grade_raw = _clean(d.get('grade_level')) or '4'
-    grade = re.sub(r'[^0-9]', '', grade_raw) or '4'
-
-    room_raw = _clean(d.get('room_code')) or '1'
-    if '/' in room_raw:
-        room_raw = room_raw.split('/')[-1].strip()
-    room_digits = re.sub(r'[^0-9]', '', room_raw)
-    rcode = f'{int(room_digits):02d}' if room_digits else '01'
+    grade, rcode, room_num = resolve_classroom_code(d.get('grade_level') or '4', d.get('room_code') or '1')
 
     cno_raw = _clean(d.get('class_number')) or '0'
     try:
@@ -390,7 +477,7 @@ def _parse_student_row(rownum, d, seen):
         'rownum': rownum,
         'grade_level': grade,
         'room_code': rcode,
-        'room_display': f'ม.{grade}/{int(rcode)}' if rcode.isdigit() else rcode,
+        'room_display': f'ม.{grade}/{room_num}',
         'class_number': cno,
         'student_id': sid,
         'title_prefix': prefix,
@@ -444,7 +531,57 @@ def preview_students(uploaded_file, academic_year=None):
     }
 
 
-def _save_parsed_student_row(r, rooms_cache, academic_year=None):
+def preview_students_from_eduprint(eduprint_students, academic_year=None):
+    """สร้างโครงสร้าง Preview มาตรฐานจากรายการนักเรียนของ EDUPRINT Directory API"""
+    from .services import get_current_academic_year
+
+    target_year = (academic_year or get_current_academic_year()).strip()
+    preview_list = []
+    valid_count = 0
+    invalid_count = 0
+    seen = {}
+    existing_ids = set(
+        User.objects.filter(role=User.ROLE_STUDENT, academic_year=target_year).values_list('student_id', flat=True)
+    )
+    prev_year_ids = set(
+        User.objects.filter(role=User.ROLE_STUDENT).exclude(academic_year=target_year).values_list('student_id', flat=True)
+    )
+
+    for rownum, s in enumerate(eduprint_students or [], start=1):
+        d = {
+            'grade_level': s.get('level') or '4',
+            'room_code': s.get('room') or '1',
+            'class_number': s.get('no') or '0',
+            'student_id': s.get('student_id') or '',
+            'first_name': s.get('first_name') or '',
+            'last_name': s.get('last_name') or '',
+            'full_name': s.get('full_name') or '',
+        }
+        parsed = _parse_student_row(rownum, d, seen)
+        parsed['is_update'] = parsed['student_id'] in existing_ids
+        parsed['from_prev_year'] = (parsed['student_id'] in prev_year_ids and not parsed['is_update'])
+        parsed['elective'] = _clean(s.get('elective'))
+        advisors_raw = s.get('advisors') or []
+        parsed['advisors'] = [str(a).strip() for a in advisors_raw if str(a).strip()] if isinstance(advisors_raw, list) else []
+        parsed['eduprint_level'] = _clean(s.get('level'))
+        parsed['eduprint_room'] = _clean(s.get('room'))
+        if parsed['valid']:
+            valid_count += 1
+        else:
+            invalid_count += 1
+        preview_list.append(parsed)
+
+    return {
+        'academic_year': target_year,
+        'rows': preview_list,
+        'total': len(preview_list),
+        'valid_count': valid_count,
+        'invalid_count': invalid_count,
+        'source': 'eduprint',
+    }
+
+
+def _save_parsed_student_row(r, rooms_cache, academic_year=None, preserve_existing_group=False):
     from .services import generate_unique_student_username, get_current_academic_year
 
     target_year = (academic_year or get_current_academic_year()).strip()
@@ -452,7 +589,12 @@ def _save_parsed_student_row(r, rooms_cache, academic_year=None):
     rcode = r['room_code']
     grade = r.get('grade_level', '4') or '4'
     if rcode not in rooms_cache:
-        room_num = int(rcode) if rcode.isdigit() else rcode
+        if rcode.isdigit():
+            room_num = int(rcode)
+        elif '-' in rcode and rcode.split('-', 1)[1].isdigit():
+            room_num = int(rcode.split('-', 1)[1])
+        else:
+            room_num = rcode
         room_obj, _ = Classroom.objects.get_or_create(
             code=rcode,
             defaults={'name': f'ม.{grade}/{room_num}', 'grade_level': grade}
@@ -473,7 +615,8 @@ def _save_parsed_student_row(r, rooms_cache, academic_year=None):
         user.classroom = room_obj
         user.room_code = rcode
         user.class_number = r['class_number']
-        user.group_name = r['group_name']
+        if not (preserve_existing_group and (user.group_name or '').strip()):
+            user.group_name = r['group_name']
         user.is_active = True
         user.save()
         return 'updated'
@@ -504,7 +647,7 @@ def Q_student_lookup(sid):
     return Q(student_id=sid) | Q(username=f's{sid}')
 
 
-def import_students_from_preview(pdata, academic_year=None):
+def import_students_from_preview(pdata, academic_year=None, preserve_existing_group=False):
     from .services import get_current_academic_year
 
     target_year = (academic_year or pdata.get('academic_year') or get_current_academic_year()).strip()
@@ -517,7 +660,12 @@ def import_students_from_preview(pdata, academic_year=None):
                 errors.append((r.get('rownum'), '; '.join(r.get('errors', []))))
                 continue
             try:
-                status = _save_parsed_student_row(r, rooms_cache, academic_year=target_year)
+                status = _save_parsed_student_row(
+                    r,
+                    rooms_cache,
+                    academic_year=target_year,
+                    preserve_existing_group=preserve_existing_group,
+                )
                 if status == 'created':
                     created += 1
                 else:
@@ -530,3 +678,162 @@ def import_students_from_preview(pdata, academic_year=None):
 def import_students_file(uploaded_file, academic_year=None):
     pdata = preview_students(uploaded_file, academic_year=academic_year)
     return import_students_from_preview(pdata, academic_year=pdata.get('academic_year'))
+
+
+def compute_eduprint_roster_diff(eduprint_students, academic_year=None):
+    """เปรียบเทียบรายชื่อล่าสุดจาก EDUPRINT กับนักเรียนใน COMSC4 ปีการศึกษาที่เลือก
+    แยกหมวดความเปลี่ยนแปลง: ย้ายห้อง / เปลี่ยนเลขที่ / เปลี่ยนชื่อ / เข้าใหม่ในห้องที่นำเข้าแล้ว / ไม่พบใน EDUPRINT
+    """
+    from .services import get_current_academic_year
+
+    target_year = (academic_year or get_current_academic_year()).strip()
+    existing_qs = (
+        User.objects.filter(role=User.ROLE_STUDENT, academic_year=target_year)
+        .select_related('classroom')
+    )
+    existing_by_sid = {}
+    imported_room_codes = set()
+    for st in existing_qs:
+        sid = (st.student_id or '').strip()
+        if sid:
+            existing_by_sid[sid] = st
+        if st.room_code:
+            imported_room_codes.add(st.room_code)
+
+    seen = {}
+    ep_by_sid = {}
+    for rownum, s in enumerate(eduprint_students or [], start=1):
+        d = {
+            'grade_level': s.get('level') or '4',
+            'room_code': s.get('room') or '1',
+            'class_number': s.get('no') or '0',
+            'student_id': s.get('student_id') or '',
+            'first_name': s.get('first_name') or '',
+            'last_name': s.get('last_name') or '',
+            'full_name': s.get('full_name') or '',
+        }
+        parsed = _parse_student_row(rownum, d, seen)
+        if not parsed['valid']:
+            continue
+        parsed['elective'] = _clean(s.get('elective'))
+        advisors_raw = s.get('advisors') or []
+        parsed['advisors'] = (
+            [str(a).strip() for a in advisors_raw if str(a).strip()]
+            if isinstance(advisors_raw, list) else []
+        )
+        parsed['eduprint_level'] = _clean(s.get('level'))
+        parsed['eduprint_room'] = _clean(s.get('room'))
+        ep_by_sid[parsed['student_id']] = parsed
+
+    moved_room = []
+    changed_number = []
+    changed_name = []
+    new_in_imported_rooms = []
+    missing_from_eduprint = []
+    actionable_rows_by_sid = {}
+
+    for sid, ep in ep_by_sid.items():
+        if sid in existing_by_sid:
+            st = existing_by_sid[sid]
+            old_room = (st.room_code or '').strip()
+            new_room = (ep['room_code'] or '').strip()
+            old_no = int(st.class_number or 0)
+            new_no = int(ep['class_number'] or 0)
+            old_tuple = ((st.title_prefix or '').strip(), (st.first_name or '').strip(), (st.last_name or '').strip())
+            new_tuple = ((ep['title_prefix'] or '').strip(), (ep['first_name'] or '').strip(), (ep['last_name'] or '').strip())
+            name_changed = (old_tuple != new_tuple)
+            old_name = st.get_full_name()
+            new_name = ep['full_name_display']
+
+            if old_room != new_room:
+                moved_room.append({
+                    'student_id': sid,
+                    'old_room_code': old_room,
+                    'old_room_display': st.room_display,
+                    'new_room_code': new_room,
+                    'new_room_display': ep['room_display'],
+                    'old_no': old_no,
+                    'new_no': new_no,
+                    'old_name': old_name,
+                    'new_name': new_name,
+                    'name_changed': name_changed,
+                    'elective': ep.get('elective', ''),
+                    'advisors': ep.get('advisors', []),
+                    'row': ep,
+                })
+                actionable_rows_by_sid[sid] = ep
+            elif old_no != new_no:
+                changed_number.append({
+                    'student_id': sid,
+                    'room_code': new_room,
+                    'room_display': ep['room_display'],
+                    'old_no': old_no,
+                    'new_no': new_no,
+                    'old_name': old_name,
+                    'new_name': new_name,
+                    'name_changed': name_changed,
+                    'row': ep,
+                })
+                actionable_rows_by_sid[sid] = ep
+            elif name_changed:
+                changed_name.append({
+                    'student_id': sid,
+                    'room_code': new_room,
+                    'room_display': ep['room_display'],
+                    'class_number': new_no,
+                    'old_name': old_name,
+                    'new_name': new_name,
+                    'row': ep,
+                })
+                actionable_rows_by_sid[sid] = ep
+        else:
+            if ep['room_code'] in imported_room_codes:
+                new_in_imported_rooms.append({
+                    'student_id': sid,
+                    'room_code': ep['room_code'],
+                    'room_display': ep['room_display'],
+                    'class_number': int(ep['class_number'] or 0),
+                    'full_name': ep['full_name_display'],
+                    'elective': ep.get('elective', ''),
+                    'advisors': ep.get('advisors', []),
+                    'row': ep,
+                })
+                actionable_rows_by_sid[sid] = ep
+
+    for sid, st in existing_by_sid.items():
+        if sid not in ep_by_sid and st.is_active:
+            missing_from_eduprint.append({
+                'user_id': st.id,
+                'student_id': sid,
+                'room_code': (st.room_code or '').strip(),
+                'room_display': st.room_display,
+                'class_number': int(st.class_number or 0),
+                'full_name': st.get_full_name(),
+            })
+
+    moved_room.sort(key=lambda x: (x['old_room_code'], x['old_no'], x['student_id']))
+    changed_number.sort(key=lambda x: (x['room_code'], x['new_no'], x['student_id']))
+    changed_name.sort(key=lambda x: (x['room_code'], x['class_number'], x['student_id']))
+    new_in_imported_rooms.sort(key=lambda x: (x['room_code'], x['class_number'], x['student_id']))
+    missing_from_eduprint.sort(key=lambda x: (x['room_code'], x['class_number'], x['student_id']))
+
+    total_changes = (
+        len(moved_room)
+        + len(changed_number)
+        + len(changed_name)
+        + len(new_in_imported_rooms)
+        + len(missing_from_eduprint)
+    )
+    return {
+        'academic_year': target_year,
+        'existing_total': len(existing_by_sid),
+        'imported_rooms_count': len(imported_room_codes),
+        'moved_room': moved_room,
+        'changed_number': changed_number,
+        'changed_name': changed_name,
+        'new_in_imported_rooms': new_in_imported_rooms,
+        'missing_from_eduprint': missing_from_eduprint,
+        'total_changes': total_changes,
+        'has_changes': total_changes > 0,
+        'actionable_rows_by_sid': actionable_rows_by_sid,
+    }

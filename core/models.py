@@ -13,6 +13,7 @@ Models ของระบบ COMSC4 (ครบทุกส่วนงานแ�
 - BingoRoom, BingoCard, BingoDrawnNumber, BingoWinner (ตาราง bingo_rooms, bingo_cards, bingo_drawn_numbers, bingo_winners)
 - LottoSession, LottoResult (ตาราง lotto_sessions, lotto_results สำหรับ Debsirin Lotto)
 """
+import html
 import json
 import re
 from datetime import timedelta
@@ -21,6 +22,7 @@ from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, Permis
 from django.db import models
 from django.db.models import Max, Q, Sum
 from django.utils import timezone
+from django.utils.html import strip_tags
 
 
 STUDENT_EMAIL_REGEX = re.compile(r'^s(\d{5})@([a-zA-Z0-9.-]+)$', re.IGNORECASE)
@@ -117,7 +119,13 @@ class User(AbstractBaseUser, PermissionsMixin):
         if self.classroom:
             return self.classroom.name
         if self.room_code:
-            return f'ม.4/{int(self.room_code)}' if self.room_code.isdigit() else self.room_code
+            if self.room_code.isdigit():
+                return f'ม.4/{int(self.room_code)}'
+            if '-' in self.room_code:
+                g_part, r_part = self.room_code.split('-', 1)
+                if g_part.isdigit() and r_part.isdigit():
+                    return f'ม.{int(g_part)}/{int(r_part)}'
+            return self.room_code
         return '-'
 
     @property
@@ -156,17 +164,69 @@ class User(AbstractBaseUser, PermissionsMixin):
         return 'S'
 
     def recalculate_total_score(self):
+        cur_sem = (SystemSetting.objects.values_list('current_semester', flat=True).first() or '2').strip() or '2'
         per_period_raw = {}
         period_ids = set()
-        for pid, src, pts in self.score_logs.values_list('score_period_id', 'source_module', 'points'):
+        seen_sub_ids = set()
+        seen_act_ids = set()
+        legacy_act_reasons = set()
+
+        for pid, src, pts, reason, act_id, act_pid, sub_id in (
+            self.score_logs.filter(Q(score_period__semester=cur_sem) | Q(score_period__isnull=True, semester=cur_sem))
+            .values_list(
+                'score_period_id',
+                'source_module',
+                'points',
+                'reason',
+                'activity_id',
+                'activity__score_period_id',
+                'activity_submission_id',
+            )
+        ):
             val = float(pts or 0.0)
-            bucket = per_period_raw.setdefault(pid, {'activity': 0.0, 'other': 0.0})
-            if src == 'activity':
+            r_txt = reason or ''
+            is_consider = '[CONSIDER:' in r_txt
+            is_worksheet_log = (src == 'activity' and not is_consider and val >= 0)
+            if act_id is not None:
+                eff_pid = act_pid
+                if eff_pid is None:
+                    continue
+            else:
+                eff_pid = pid
+
+            bucket = per_period_raw.setdefault(eff_pid, {'activity': 0.0, 'other': 0.0})
+            if is_worksheet_log:
                 bucket['activity'] += val
+                if sub_id:
+                    seen_sub_ids.add(sub_id)
+                if act_id:
+                    seen_act_ids.add(act_id)
+                legacy_act_reasons.add((eff_pid, r_txt))
             else:
                 bucket['other'] += val
-            if pid:
-                period_ids.add(pid)
+            if eff_pid:
+                period_ids.add(eff_pid)
+
+        for sub_id, act_id, act_title, act_pid, sub_score in (
+            ActivitySubmission.objects.filter(
+                student=self,
+                activity__semester=cur_sem,
+                activity__score_period__isnull=False,
+                score_awarded__isnull=False,
+            ).values_list('id', 'activity_id', 'activity__title', 'activity__score_period_id', 'score_awarded')
+        ):
+            if sub_id in seen_sub_ids or act_id in seen_act_ids:
+                continue
+            title_token = f'"{act_title}"'
+            already_legacy = any(
+                (p_id == act_pid and (title_token in r_str or f'คะแนน {act_title}' in r_str))
+                for p_id, r_str in legacy_act_reasons
+            )
+            if already_legacy:
+                continue
+            bucket = per_period_raw.setdefault(act_pid, {'activity': 0.0, 'other': 0.0})
+            bucket['activity'] += float(sub_score or 0.0)
+            period_ids.add(act_pid)
 
         period_map = (
             {p.id: p for p in ScorePeriod.objects.filter(pk__in=period_ids)}
@@ -283,8 +343,24 @@ class UserSession(models.Model):
 
 class SystemSetting(models.Model):
     """ตั้งค่าระบบส่วนกลางสำหรับ Admin และครูผู้สอน"""
+    SEMESTER_1 = '1'
+    SEMESTER_2 = '2'
+    SEMESTER_CHOICES = [
+        (SEMESTER_1, 'ภาคเรียนที่ 1 (CLANG)'),
+        (SEMESTER_2, 'ภาคเรียนที่ 2 (COMSC4)'),
+    ]
+
     site_title = models.CharField('ชื่อระบบหลัก', max_length=150, default='COMSC4 DEBSIRIN')
     site_subtitle = models.CharField('คำอธิบายระบบ', max_length=200, default='ระบบจัดการการเรียนการสอนวิทยาการคำนวณ โรงเรียนเทพศิรินทร์')
+    current_semester = models.CharField('ภาคเรียนปัจจุบัน', max_length=5, choices=SEMESTER_CHOICES, default=SEMESTER_2)
+    semester1_rooms_json = models.TextField('ห้องเรียนที่อนุญาตภาคเรียนที่ 1 (JSON)', blank=True, default='[]')
+    semester2_rooms_json = models.TextField('ห้องเรียนที่อนุญาตภาคเรียนที่ 2 (JSON)', blank=True, default='[]')
+    homeroom_class_code = models.CharField('ชั้น/ห้อง ประจำชั้น (เปิดเมนู ห้องของฉัน)', max_length=20, blank=True, default='')
+    homeroom_duty_slots_per_day = models.PositiveSmallIntegerField('จำนวนนักเรียนเวรประจำวันต่อวัน', default=2)
+    homeroom_duty_group_open = models.BooleanField('เปิดให้นักเรียนเลือก/ลากกลุ่มเวรเอง', default=True)
+    homeroom_contact_teachers = models.CharField('ข้อมูลครูที่ปรึกษาหัวตารางติดต่อ', max_length=255, blank=True, default='')
+    homeroom_photo_strict_waitlist = models.BooleanField('รูปไม่ผ่านเกณฑ์ส่งเข้าว่าที่ทันที', default=True)
+    homeroom_profile_open = models.BooleanField('เปิดเมนูแบบกรอกรายละเอียดส่วนตัวให้นักเรียน', default=True)
     allowed_oauth_domain = models.CharField('โดเมน Google OAuth ที่อนุญาต', max_length=100, default='debsirin.ac.th')
     google_client_id = models.CharField('Google OAuth Client ID', max_length=255, blank=True)
     google_client_secret = models.CharField('Google OAuth Client Secret', max_length=255, blank=True)
@@ -302,12 +378,20 @@ class SystemSetting(models.Model):
     sorting_menu_open = models.BooleanField('เปิดเมนูกิจกรรมเรียงลำดับ (DSBasicSorting)', default=True)
     bingo_menu_open = models.BooleanField('เปิดเมนูเกม Bingo', default=True)
     lotto_menu_open = models.BooleanField('เปิดเมนูระบบสุ่ม Debsirin Lotto', default=True)
+    linear_search_menu_open = models.BooleanField('เปิดเมนูเกมการค้นหาข้อมูลแบบเรียงลำดับ', default=True)
+    binary_search_menu_open = models.BooleanField('เปิดเมนูเกมการค้นหาข้อมูลแบบเรียงทวิภาค', default=True)
+    leap_year_menu_open = models.BooleanField('เปิดเมนูเกมปีอธิกสุรทิน', default=True)
     # ตรวจสอบ IP ห้องเรียนเมื่อเช็คชื่อ
     attendance_check_ip_prefix = models.CharField(
         'Prefix IP ที่อนุญาตให้เช็คชื่อ (คั่นด้วยจุลภาค, เว้นว่าง=ทุก IP)',
         max_length=200, blank=True, default=''
     )
+    allow_multi_room_attendance = models.BooleanField(
+        'อนุญาตเปิดรอบเช็คชื่อพร้อมกันหลายห้อง',
+        default=False
+    )
     theme_colors_json = models.TextField('ตั้งค่าสีธีมระบบ (JSON)', default='{}', blank=True)
+    semester1_theme_colors_json = models.TextField('ตั้งค่าสีธีมภาคเรียนที่ 1 (CLANG) (JSON)', default='{}', blank=True)
     sidebar_heading_size_px = models.PositiveSmallIntegerField('ขนาดตัวอักษรหัวข้อใหญ่เมนูข้าง (px)', default=14)
     last_activity_max_score = models.FloatField('คะแนนกิจกรรมล่าสุด', default=5.0)
     current_academic_year = models.CharField('ปีการศึกษาปัจจุบัน (พ.ศ.)', max_length=20, default='2569')
@@ -320,35 +404,67 @@ class SystemSetting(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     DEFAULT_THEME_COLORS = {
-        'teacher_sidebar_bg_1': '#0f4c5c',
-        'teacher_sidebar_bg_2': '#1a759f',
-        'teacher_primary': '#0f4c5c',
-        'teacher_accent': '#facc15',
-        'teacher_topbar_bg': '#ffffff',
-        'teacher_topbar_text': '#0f172a',
-        'teacher_body_bg': '#f1f5f9',
+        'teacher_sidebar_bg_1': '#e0f2fe',
+        'teacher_sidebar_bg_2': '#fef9c3',
+        'teacher_primary': '#0284c7',
+        'teacher_accent': '#111827',
+        'teacher_topbar_bg': '#fff7ed',
+        'teacher_topbar_text': '#111827',
+        'teacher_body_bg': '#f8fbff',
         'teacher_card_bg': '#ffffff',
-        'teacher_card_header_bg': '#ffffff',
-        'teacher_checkin_bg': '#ecfdf5',
-        'student_sidebar_bg_1': '#14532d',
-        'student_sidebar_bg_2': '#166534',
+        'teacher_card_header_bg': '#ffedd5',
+        'teacher_checkin_bg': '#fef9c3',
+        'student_sidebar_bg_1': '#dcfce7',
+        'student_sidebar_bg_2': '#fef9c3',
         'student_primary': '#15803d',
-        'student_accent': '#eab308',
+        'student_accent': '#db2777',
         'student_topbar_bg': '#ffffff',
-        'student_topbar_text': '#0f172a',
-        'student_body_bg': '#f1f5f9',
+        'student_topbar_text': '#14532d',
+        'student_body_bg': '#f8fdf9',
         'student_card_bg': '#ffffff',
-        'student_card_header_bg': '#ffffff',
-        'student_checkin_bg': '#ecfdf5',
+        'student_card_header_bg': '#fce7f3',
+        'student_checkin_bg': '#fef9c3',
         'seat_default_bg': '#ffffff',
         'seat_online_bg_1': '#bbf7d0',
         'seat_online_bg_2': '#86efac',
         'seat_online_border': '#15803d',
         'seat_checked_bg': '#dcfce7',
-        'group_activity_bg': '#fefce8',
-        'group_activity_border': '#fde047',
+        'group_activity_bg': '#fce7f3',
+        'group_activity_border': '#f9a8d4',
         'bingo_all_color': '#16a34a',
-        'bingo_room_color': '#eab308',
+        'bingo_room_color': '#0284c7',
+    }
+
+    SEMESTER_1_DEFAULT_THEME_COLORS = {
+        'teacher_sidebar_bg_1': '#fef9c3',
+        'teacher_sidebar_bg_2': '#ffedd5',
+        'teacher_primary': '#0284c7',
+        'teacher_accent': '#111827',
+        'teacher_topbar_bg': '#fffbeb',
+        'teacher_topbar_text': '#111827',
+        'teacher_body_bg': '#fffdf5',
+        'teacher_card_bg': '#ffffff',
+        'teacher_card_header_bg': '#ffedd5',
+        'teacher_checkin_bg': '#e0f2fe',
+        'student_sidebar_bg_1': '#fce7f3',
+        'student_sidebar_bg_2': '#fef9c3',
+        'student_primary': '#16a34a',
+        'student_accent': '#be185d',
+        'student_topbar_bg': '#ffffff',
+        'student_topbar_text': '#14532d',
+        'student_body_bg': '#fffdf5',
+        'student_card_bg': '#ffffff',
+        'student_card_header_bg': '#fef9c3',
+        'student_checkin_bg': '#dcfce7',
+        'seat_default_bg': '#ffffff',
+        'seat_online_bg_1': '#fef08a',
+        'seat_online_bg_2': '#fde68a',
+        'seat_online_border': '#0284c7',
+        'seat_checked_bg': '#dcfce7',
+        'group_activity_bg': '#ffedd5',
+        'group_activity_border': '#fdba74',
+        'bingo_all_color': '#16a34a',
+        'bingo_room_color': '#0284c7',
     }
 
     class Meta:
@@ -359,10 +475,16 @@ class SystemSetting(models.Model):
         self.pk = 1
         super().save(*args, **kwargs)
 
-    def get_theme_colors(self):
-        colors = dict(self.DEFAULT_THEME_COLORS)
+    def get_theme_colors(self, semester=None):
+        sem = (semester or self.current_semester or self.SEMESTER_2).strip()
+        if sem == self.SEMESTER_1:
+            colors = dict(self.SEMESTER_1_DEFAULT_THEME_COLORS)
+            raw_json = self.semester1_theme_colors_json or '{}'
+        else:
+            colors = dict(self.DEFAULT_THEME_COLORS)
+            raw_json = self.theme_colors_json or '{}'
         try:
-            parsed = json.loads(self.theme_colors_json or '{}')
+            parsed = json.loads(raw_json)
             if isinstance(parsed, dict):
                 for k, v in parsed.items():
                     if k in colors and isinstance(v, str) and re.match(r'^#[0-9a-fA-F]{6}$', v.strip()):
@@ -370,6 +492,84 @@ class SystemSetting(models.Model):
         except Exception:
             pass
         return colors
+
+    def is_games_enabled(self, semester=None):
+        sem = (semester or self.current_semester or self.SEMESTER_2).strip()
+        return sem != self.SEMESTER_1
+
+    def get_semester_rooms(self, semester=None):
+        sem = (semester or self.current_semester or self.SEMESTER_2).strip()
+        raw = self.semester1_rooms_json if sem == self.SEMESTER_1 else self.semester2_rooms_json
+        try:
+            data = json.loads(raw or '[]')
+            if isinstance(data, list):
+                out = []
+                for x in data:
+                    s = str(x or '').strip()
+                    if s:
+                        s_norm = s.zfill(2) if s.isdigit() and len(s) < 2 else s
+                        if s_norm not in out:
+                            out.append(s_norm)
+                return out
+        except Exception:
+            pass
+        return []
+
+    def set_semester_rooms(self, semester, room_codes):
+        sem = (semester or self.SEMESTER_2).strip()
+        cleaned = []
+        for x in (room_codes or []):
+            s = str(x or '').strip()
+            if s:
+                s_norm = s.zfill(2) if s.isdigit() and len(s) < 2 else s
+                if s_norm not in cleaned:
+                    cleaned.append(s_norm)
+        cleaned.sort()
+        val = json.dumps(cleaned, ensure_ascii=False)
+        if sem == self.SEMESTER_1:
+            self.semester1_rooms_json = val
+        else:
+            self.semester2_rooms_json = val
+
+    def is_room_allowed_for_semester(self, room_code, semester=None):
+        allowed = self.get_semester_rooms(semester=semester)
+        if not allowed:
+            return True
+        rc = str(room_code or '').strip()
+        rc_norm = rc.zfill(2) if rc.isdigit() and len(rc) < 2 else rc
+        return rc_norm in allowed
+
+    def get_effective_course_name(self, semester=None):
+        return self.get_effective_site_title()
+
+    def get_effective_site_title(self):
+        return (self.site_title or 'COMSC4 DEBSIRIN').strip()
+
+    def get_effective_site_subtitle(self):
+        return (self.site_subtitle or '').strip()
+
+    def get_homeroom_code(self):
+        rc = (self.homeroom_class_code or '').strip()
+        if rc.isdigit() and len(rc) < 2:
+            return rc.zfill(2)
+        return rc
+
+    def get_homeroom_classroom(self):
+        rc = self.get_homeroom_code()
+        if not rc:
+            return None
+        return Classroom.objects.filter(code=rc).first()
+
+    def is_homeroom_student(self, user):
+        if not user or not getattr(user, 'is_authenticated', False) or getattr(user, 'role', '') != User.ROLE_STUDENT:
+            return False
+        target = self.get_homeroom_code()
+        if not target:
+            return False
+        u_rc = str(getattr(user, 'room_code', '') or '').strip()
+        if u_rc.isdigit() and len(u_rc) < 2:
+            u_rc = u_rc.zfill(2)
+        return bool(u_rc and u_rc == target)
 
     @classmethod
     def get(cls):
@@ -515,6 +715,7 @@ class Classroom(models.Model):
         'การตั้งค่าผังที่นั่งเพิ่มเติม (JSON: disabled_seats, custom_labels, aisle_cols)',
         blank=True, default='{}'
     )
+    self_seat_mode = models.BooleanField('นักเรียนระบุที่นั่งเอง', default=False)
     is_active = models.BooleanField('เปิดใช้งาน', default=True)
 
     class Meta:
@@ -646,11 +847,41 @@ class Classroom(models.Model):
 # ระบบเนื้อหาและแบบทดสอบ AI
 # =============================================================================
 class LessonContent(models.Model):
+    INTERACTIVE_NONE = ''
+    INTERACTIVE_LINEAR_SEARCH = 'linear_search'
+    INTERACTIVE_BINARY_SEARCH = 'binary_search'
+    INTERACTIVE_LEAP_YEAR = 'leap_year'
+    INTERACTIVE_BUBBLE_SORT = 'bubble_sort'
+    INTERACTIVE_SELECTION_SORT = 'selection_sort'
+    INTERACTIVE_INSERTION_SORT = 'insertion_sort'
+    INTERACTIVE_MODULE_CHOICES = [
+        (INTERACTIVE_NONE, 'ไม่มีชุดจำลองอัลกอริทึม'),
+        (INTERACTIVE_LINEAR_SEARCH, 'การค้นหาข้อมูลแบบเรียงลำดับ'),
+        (INTERACTIVE_BINARY_SEARCH, 'การค้นหาข้อมูลแบบเรียงทวิภาค'),
+        (INTERACTIVE_LEAP_YEAR, 'ปีอธิกสุรทิน'),
+        (INTERACTIVE_BUBBLE_SORT, 'การเรียงลำดับแบบฟอง'),
+        (INTERACTIVE_SELECTION_SORT, 'การเรียงลำดับแบบเลือก'),
+        (INTERACTIVE_INSERTION_SORT, 'การเรียงลำดับแบบแทรก'),
+    ]
+    PDF_EMBED = 'embed'
+    PDF_DOWNLOAD = 'download'
+    PDF_DISPLAY_CHOICES = [
+        (PDF_EMBED, 'แสดง PDF ในหน้าบทเรียน + ดาวน์โหลดได้'),
+        (PDF_DOWNLOAD, 'แสดงปุ่มดาวน์โหลดอย่างเดียว'),
+    ]
+
     title = models.CharField('หัวข้อบทเรียน', max_length=200)
     academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
+    semester = models.CharField('ภาคเรียน', max_length=5, default='2', db_index=True)
     unit_number = models.PositiveSmallIntegerField('หน่วยการเรียนรู้ที่', default=1)
     summary = models.TextField('สรุปเนื้อหา / คำอธิบาย', blank=True)
     content_html = models.TextField('เนื้อหาบทเรียน', blank=True)
+    interactive_module = models.CharField(
+        'ชุดจำลอง Animation ประจำบทเรียน', max_length=40,
+        choices=INTERACTIVE_MODULE_CHOICES, blank=True, default=''
+    )
+    document_pdf = models.FileField('ไฟล์เอกสาร PDF ประกอบบทเรียน', upload_to='lessons/pdfs/', null=True, blank=True)
+    pdf_display_mode = models.CharField('รูปแบบการแสดง PDF', max_length=20, choices=PDF_DISPLAY_CHOICES, default=PDF_EMBED)
     attachment = models.FileField('ไฟล์สื่อประกอบ', upload_to='activities/', null=True, blank=True)
     video_url = models.URLField('ลิงก์วิดีโอ/สื่อภายนอก', blank=True)
     is_published = models.BooleanField('เผยแพร่ให้นักเรียนเห็น', default=True)
@@ -660,6 +891,7 @@ class LessonContent(models.Model):
     )
     created_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='created_lessons')
     created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         ordering = ['unit_number', 'id']
@@ -669,10 +901,51 @@ class LessonContent(models.Model):
     def __str__(self):
         return f'หน่วยที่ {self.unit_number}: {self.title}'
 
+    @property
+    def youtube_embed_url(self):
+        raw = (self.video_url or '').strip()
+        if not raw:
+            return ''
+        m = re.search(
+            r'(?:youtu\.be/|youtube\.com/(?:watch\?(?:.*&)?v=|embed/|shorts/))([A-Za-z0-9_-]{11})',
+            raw,
+        )
+        if m:
+            return f'https://www.youtube.com/embed/{m.group(1)}?rel=0'
+        return ''
+
+
+class LessonAccessLog(models.Model):
+    """บันทึกการเข้าใช้งานบทเรียนของนักเรียน (เปิดบทเรียน / ทดลองชุดจำลอง / ฝึกทีละขั้น)"""
+    student = models.ForeignKey(User, on_delete=models.CASCADE, related_name='lesson_access_logs')
+    lesson = models.ForeignKey(LessonContent, on_delete=models.CASCADE, related_name='access_logs')
+    view_count = models.PositiveIntegerField('จำนวนครั้งที่เปิดบทเรียน', default=0)
+    first_viewed_at = models.DateTimeField('เปิดบทเรียนครั้งแรก', null=True, blank=True)
+    last_viewed_at = models.DateTimeField('เปิดบทเรียนล่าสุด', null=True, blank=True)
+    lab_anim_count = models.PositiveIntegerField('จำนวนครั้งที่ทดลอง Animation', default=0)
+    lab_practice_count = models.PositiveIntegerField('จำนวนขั้นที่ฝึกตอบถูก', default=0)
+    lab_practice_done_count = models.PositiveIntegerField('จำนวนครั้งที่ฝึกครบทุกขั้น', default=0)
+    first_lab_at = models.DateTimeField('ทดลองครั้งแรก', null=True, blank=True)
+    last_lab_at = models.DateTimeField('ทดลองล่าสุด', null=True, blank=True)
+
+    class Meta:
+        unique_together = [('student', 'lesson')]
+        ordering = ['lesson__unit_number', 'student__room_code', 'student__class_number']
+        verbose_name = 'การเข้าใช้งานบทเรียน'
+        verbose_name_plural = 'การเข้าใช้งานบทเรียน'
+
+    def __str__(self):
+        return f'{self.student} - {self.lesson}'
+
+    @property
+    def has_lab_activity(self):
+        return bool(self.lab_anim_count or self.lab_practice_count or self.lab_practice_done_count)
+
 
 class AIQuiz(models.Model):
     lesson = models.ForeignKey(LessonContent, null=True, blank=True, on_delete=models.SET_NULL, related_name='quizzes')
     academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
+    semester = models.CharField('ภาคเรียน', max_length=5, default='2', db_index=True)
     title = models.CharField('ชื่อแบบทดสอบ', max_length=200)
     topic_prompt = models.TextField('หัวข้อ/คำสั่งที่ใช้ให้ AI สร้างข้อสอบ', blank=True)
     ai_engine_used = models.CharField('สร้างโดย AI', max_length=50, default='Gemini / Smart CS Generator')
@@ -754,13 +1027,40 @@ class LearningActivity(models.Model):
         (PDF_DOWNLOAD, 'แสดงลิงก์ดาวน์โหลด PDF อย่างเดียว'),
     ]
 
+    WS_NONE = ''
+    WS_SORTING_BUBBLE = 'sorting_bubble'
+    WS_SORTING_SELECTION = 'sorting_selection'
+    WS_SORTING_INSERTION = 'sorting_insertion'
+    WS_LEAP_YEAR = 'leap_year'
+    WS_LINEAR_SEARCH = 'linear_search'
+    WS_BINARY_SEARCH = 'binary_search'
+    INTERACTIVE_WORKSHEET_CHOICES = [
+        (WS_NONE, 'ใบงานทั่วไป (พิมพ์คำตอบ / แนบไฟล์)'),
+        (WS_SORTING_BUBBLE, 'ใบงานสุ่มโจทย์: การเรียงลำดับแบบฟอง (8 ตัว · 8 รอบ · 2 ข้อ)'),
+        (WS_SORTING_SELECTION, 'ใบงานสุ่มโจทย์: การเรียงลำดับแบบเลือก (8 ตัว · 8 รอบ · 2 ข้อ)'),
+        (WS_SORTING_INSERTION, 'ใบงานสุ่มโจทย์: การเรียงลำดับแบบแทรก (8 ตัว · 8 รอบ · 2 ข้อ)'),
+        (WS_LEAP_YEAR, 'ใบงานสุ่มโจทย์: ปีอธิกสุรทิน (พ.ศ. 2 ข้อ + ค.ศ. 2 ข้อ)'),
+        (WS_LINEAR_SEARCH, 'ใบงานสุ่มโจทย์: การค้นหาแบบเรียงลำดับ (12 ข้อมูล · 8 ข้อ)'),
+        (WS_BINARY_SEARCH, 'ใบงานสุ่มโจทย์: การค้นหาแบบทวิภาค (12 ข้อมูล · 2 ข้อ)'),
+    ]
+
     title = models.CharField('ชื่อใบงาน/กิจกรรม', max_length=200)
+    order_no = models.PositiveIntegerField('ลำดับหน่วยใบงาน', default=1, db_index=True)
     description = models.TextField('คำชี้แจงกิจกรรม', blank=True)
     content_html = models.TextField('เนื้อหาใบงานแบบตบแต่ง (Rich HTML)', blank=True)
+    qa_questions_json = models.TextField('รายการคำถามรายข้อ (JSON)', blank=True, default='[]')
     worksheet_pdf = models.FileField('ไฟล์ PDF ประกอบใบงาน', upload_to='activities/pdfs/', null=True, blank=True)
     pdf_display_mode = models.CharField('รูปแบบการแสดง PDF', max_length=20, choices=PDF_DISPLAY_CHOICES, default=PDF_EMBED)
     activity_type = models.CharField('ประเภทกิจกรรม', max_length=20, choices=TYPE_CHOICES, default=TYPE_GENERAL)
+    interactive_worksheet = models.CharField(
+        'ประเภทใบงานแบบสุ่มโจทย์อัตโนมัติ',
+        max_length=30,
+        choices=INTERACTIVE_WORKSHEET_CHOICES,
+        blank=True,
+        default='',
+    )
     academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
+    semester = models.CharField('ภาคเรียน', max_length=5, default='2', db_index=True)
     allowed_file_extensions = models.CharField(
         'นามสกุลไฟล์ที่อนุญาต (คั่นด้วยจุลภาค, เว้นว่าง=ทุกไฟล์)',
         max_length=255, blank=True, default=''
@@ -797,7 +1097,7 @@ class LearningActivity(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        ordering = ['-created_at']
+        ordering = ['order_no', 'id']
 
     def __str__(self):
         return self.title
@@ -805,6 +1105,82 @@ class LearningActivity(models.Model):
     @property
     def has_revealed_answers(self):
         return self.answer_key_items.filter(is_revealed=True).exists()
+
+    def get_qa_questions_list(self):
+        """คืนรายการคำถามรายข้อ [{"no": 1, "question": "...", "model_answer": "...", "max_points": ...}]"""
+        if (self.interactive_worksheet or '').strip():
+            return []
+        raw_items = []
+        try:
+            parsed = json.loads(self.qa_questions_json or '[]')
+            if isinstance(parsed, list):
+                for item in parsed:
+                    if not isinstance(item, dict):
+                        continue
+                    q_txt = str(item.get('question') or '').strip()
+                    if not q_txt:
+                        continue
+                    raw_items.append({
+                        'no': int(item.get('no') or (len(raw_items) + 1)),
+                        'question': q_txt,
+                        'model_answer': str(item.get('model_answer') or '').strip(),
+                        'max_points': float(item.get('max_points') or 0),
+                    })
+        except Exception:
+            raw_items = []
+
+        if not raw_items and self.activity_type == self.TYPE_QA:
+            extracted = []
+            c_html = self.content_html or ''
+            for ol_m in re.finditer(r'<ol[^>]*>(.*?)</ol>', c_html, re.IGNORECASE | re.DOTALL):
+                for li_m in re.finditer(r'<li[^>]*>(.*?)</li>', ol_m.group(1), re.IGNORECASE | re.DOTALL):
+                    txt = html.unescape(strip_tags(li_m.group(1))).strip()
+                    txt = re.sub(r'\s+', ' ', txt)
+                    if txt:
+                        extracted.append(txt)
+            if not extracted:
+                for src_text in (self.description or '', html.unescape(strip_tags(c_html))):
+                    for line in src_text.splitlines():
+                        m = re.match(r'^\s*(\d+)[\.\)]\s+(.+)$', line.strip())
+                        if m:
+                            q_line = m.group(2).strip()
+                            if q_line:
+                                extracted.append(q_line)
+                    if extracted:
+                        break
+            for idx, q_txt in enumerate(extracted, start=1):
+                raw_items.append({'no': idx, 'question': q_txt, 'model_answer': '', 'max_points': 0.0})
+
+        if not raw_items:
+            return []
+
+        ak_map = {}
+        try:
+            for ak in self.answer_key_items.all().order_by('order_no', 'id'):
+                ak_txt = html.unescape(strip_tags(ak.content_html or '')).strip()
+                if not ak_txt and ak.title:
+                    ak_txt = ak.title.strip()
+                ak_map[int(ak.order_no or 1)] = ak_txt
+        except Exception:
+            ak_map = {}
+
+        n_items = len(raw_items)
+        total_max = float(self.max_score or 5.0)
+        default_pt = round(total_max / n_items, 2) if n_items else total_max
+        out = []
+        for idx, item in enumerate(raw_items, start=1):
+            no = idx
+            mp = float(item.get('max_points') or 0)
+            if mp <= 0:
+                mp = default_pt
+            ma = (item.get('model_answer') or '').strip() or ak_map.get(no, '')
+            out.append({
+                'no': no,
+                'question': item['question'],
+                'model_answer': ma,
+                'max_points': mp,
+            })
+        return out
 
     def get_allowed_extensions_list(self):
         raw = (self.allowed_file_extensions or '').strip()
@@ -982,12 +1358,16 @@ class ActivitySubmission(models.Model):
     group = models.ForeignKey(ActivityGroup, null=True, blank=True, on_delete=models.SET_NULL, related_name='submissions')
     work_title = models.CharField('หัวข้อผลงาน', max_length=200, blank=True)
     work_text = models.TextField('รายละเอียด / โค้ด / ลิงก์ผลงาน', blank=True)
+    qa_answers_json = models.TextField('คำตอบรายข้อของนักเรียน (JSON)', blank=True, default='[]')
     work_file = models.FileField('ไฟล์ผลงานแนบ', upload_to='activities/', null=True, blank=True)
     academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
     work_file_name = models.CharField('ชื่อไฟล์เดิมที่อัปโหลด', max_length=255, blank=True, default='')
     work_file_size = models.BigIntegerField('ขนาดไฟล์ (bytes)', default=0)
     gdrive_file_id = models.CharField('Google Drive File ID', max_length=120, blank=True, default='')
     gdrive_file_url = models.CharField('ลิงก์ไฟล์บน Google Drive', max_length=500, blank=True, default='')
+    prelim_score = models.FloatField('คะแนนประเมินเบื้องต้น (รอครูยืนยัน)', null=True, blank=True)
+    prelim_detail_json = models.TextField('ผลตรวจรายข้อเบื้องต้น (JSON)', blank=True, default='[]')
+    prelim_checked_at = models.DateTimeField('เวลาตรวจเบื้องต้นล่าสุด', null=True, blank=True)
     score_awarded = models.FloatField('คะแนนที่ได้', null=True, blank=True)
     graded_round_no = models.PositiveSmallIntegerField('ครั้งที่ตรวจ', null=True, blank=True)
     feedback = models.CharField('ความคิดเห็นครูผู้สอน', max_length=300, blank=True)
@@ -1043,6 +1423,47 @@ class ActivitySubmission(models.Model):
             return f'{sz / 1024:.1f} KB'
         return f'{sz / (1024 * 1024):.2f} MB'
 
+    def get_qa_answers_map(self):
+        out = {}
+        try:
+            parsed = json.loads(self.qa_answers_json or '[]')
+            if isinstance(parsed, list):
+                for item in parsed:
+                    if isinstance(item, dict) and item.get('no'):
+                        out[int(item['no'])] = str(item.get('answer') or '')
+        except Exception:
+            pass
+        return out
+
+    def get_prelim_details_list(self):
+        try:
+            parsed = json.loads(self.prelim_detail_json or '[]')
+            if isinstance(parsed, list):
+                return [x for x in parsed if isinstance(x, dict)]
+        except Exception:
+            pass
+        return []
+
+
+class ActivityInteractiveState(models.Model):
+    """เก็บชุดโจทย์สุ่มและสถิติการทำใบงานอัตโนมัติรายนักเรียน (ผิดสุ่มใหม่จนกว่าจะถูกครบ)"""
+    activity = models.ForeignKey(LearningActivity, on_delete=models.CASCADE, related_name='interactive_states')
+    student = models.ForeignKey(User, on_delete=models.CASCADE, related_name='interactive_activity_states')
+    challenge_json = models.TextField('ชุดโจทย์สุ่มปัจจุบัน (JSON)', default='{}')
+    attempt_count = models.PositiveIntegerField('จำนวนครั้งที่กดส่ง', default=0)
+    wrong_count = models.PositiveIntegerField('จำนวนครั้งที่ตอบผิดแล้วสุ่มใหม่', default=0)
+    is_passed = models.BooleanField('ผ่านครบทุกข้อแล้ว', default=False)
+    passed_at = models.DateTimeField('เวลาที่ผ่าน', null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = [('activity', 'student')]
+        verbose_name = 'สถานะใบงานแบบสุ่มโจทย์'
+        verbose_name_plural = 'สถานะใบงานแบบสุ่มโจทย์'
+
+    def __str__(self):
+        return f'{self.activity.title} - {self.student}'
+
 
 class ActivityPresentationDraw(models.Model):
     """รายการสุ่มนักเรียนนำเสนอผลงาน (แยกตามรอบการสุ่ม แสดงใน List ตรวจสอบก่อนให้คะแนน และนำออกได้)"""
@@ -1091,6 +1512,7 @@ class AttendanceSession(models.Model):
     allowed_ip_prefix = models.CharField('ล็อก IP ห้องเรียน (เว้นว่าง=ไม่จำกัด)', max_length=100, blank=True)
     attendance_points = models.FloatField('คะแนนเข้าเรียน', default=1.0)
     is_open = models.BooleanField('เปิดให้เช็คชื่ออยู่', default=True)
+    self_seat_mode = models.BooleanField('นักเรียนระบุที่นั่งเอง', default=False)
     opened_at = models.DateTimeField('เวลาที่เปิดเช็คชื่อล่าสุด', null=True, blank=True)
     auto_close_minutes = models.PositiveSmallIntegerField('ปิดอัตโนมัติ (นาที)', default=25)
     is_summarized = models.BooleanField('สรุปการเช็คชื่อแล้ว', default=False, db_index=True)
@@ -1099,6 +1521,7 @@ class AttendanceSession(models.Model):
     absent_count_snapshot = models.PositiveSmallIntegerField('จำนวนคนขาดตอนสรุป', default=0)
     total_students_snapshot = models.PositiveSmallIntegerField('จำนวนคนทั้งหมดตอนสรุป', default=0)
     academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
+    semester = models.CharField('ภาคเรียน', max_length=5, default='2', db_index=True)
     created_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -1115,8 +1538,17 @@ class AttendanceSession(models.Model):
         return max(0, int((self.expires_at - timezone.now()).total_seconds()))
 
     @property
+    def elapsed_seconds(self):
+        if not self.is_open:
+            return 0
+        base_dt = self.opened_at or self.created_at or timezone.now()
+        return max(0, int((timezone.now() - base_dt).total_seconds()))
+
+    @property
     def is_expired(self):
-        return bool(self.is_open and timezone.now() >= self.expires_at)
+        if not self.is_open or int(self.auto_close_minutes or 0) <= 0:
+            return False
+        return bool(timezone.now() >= self.expires_at)
 
     class Meta:
         ordering = ['-created_at']
@@ -1140,7 +1572,11 @@ class AttendanceRecord(models.Model):
     seat_col = models.PositiveSmallIntegerField('คอลัมน์ที่นั่ง', default=1)
     ip_address = models.CharField('IP ที่เช็คชื่อ', max_length=64, blank=True)
     status = models.CharField('สถานะ', max_length=15, choices=STATUS_CHOICES, default=STATUS_PRESENT)
-    checked_at = models.DateTimeField(auto_now_add=True)
+    self_seat_label = models.CharField('เลขเครื่องที่นักเรียนระบุ', max_length=30, blank=True)
+    first_seat_label = models.CharField('เลขเครื่องที่ระบุครั้งแรก', max_length=30, blank=True)
+    first_checked_at = models.DateTimeField('เวลาลงทะเบียนครั้งแรก', null=True, blank=True)
+    seat_conflict = models.BooleanField('ระบุที่นั่งซ้ำกัน', default=False)
+    checked_at = models.DateTimeField(default=timezone.now)
 
     class Meta:
         unique_together = [('session', 'student')]
@@ -1157,6 +1593,7 @@ class StudentMaterialCheck(models.Model):
     classroom = models.ForeignKey(Classroom, on_delete=models.CASCADE, related_name='material_checks')
     student = models.ForeignKey(User, on_delete=models.CASCADE, related_name='material_checks')
     academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
+    semester = models.CharField('ภาคเรียน', max_length=5, default='2', db_index=True)
     check_date = models.DateField('วันที่เช็ค', default=timezone.localdate, db_index=True)
     session = models.ForeignKey(AttendanceSession, null=True, blank=True, on_delete=models.SET_NULL, related_name='material_checks')
     is_summarized = models.BooleanField('สรุปการเช็คแล้ว', default=False, db_index=True)
@@ -1192,6 +1629,7 @@ class ScorePeriod(models.Model):
 
     name = models.CharField('ชื่อช่วงคะแนน', max_length=150)
     academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
+    semester = models.CharField('ภาคเรียน', max_length=5, default='2', db_index=True)
     order_no = models.PositiveSmallIntegerField('ลำดับช่วงที่', default=1, db_index=True)
     max_score = models.FloatField('คะแนนเต็มของช่วงนี้', default=20.0)
     score_calc_mode = models.CharField(
@@ -1254,7 +1692,20 @@ class ScoreLog(models.Model):
         'ScorePeriod', null=True, blank=True, on_delete=models.SET_NULL,
         related_name='score_logs', verbose_name='ช่วงคะแนน'
     )
+    activity = models.ForeignKey(
+        'LearningActivity', null=True, blank=True, on_delete=models.CASCADE,
+        related_name='score_logs', verbose_name='ใบงาน/กิจกรรม'
+    )
+    activity_submission = models.ForeignKey(
+        'ActivitySubmission', null=True, blank=True, on_delete=models.CASCADE,
+        related_name='score_logs', verbose_name='การส่งใบงาน'
+    )
+    attendance_session = models.ForeignKey(
+        'AttendanceSession', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='score_logs', verbose_name='รอบเช็คชื่อ'
+    )
     academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
+    semester = models.CharField('ภาคเรียน', max_length=5, default='2', db_index=True)
     points = models.FloatField('คะแนนที่ได้รับ (+ หรือ -)')
     reason = models.CharField('รายละเอียด/ที่มาของคะแนน', max_length=255)
     source_module = models.CharField(
@@ -1282,19 +1733,24 @@ class ScoreLog(models.Model):
             if ScorePeriod.objects.filter(pk=self.score_period_id, is_finalized=True).exists():
                 raise ValueError('ช่วงคะแนนนี้ถูกสรุปคะแนนและล็อกไว้แล้ว ไม่สามารถบวกหรือลบคะแนนในส่วนนี้ได้ กรุณาไปดำเนินการในช่วงคะแนนถัดไป')
         elif self.pk is None:
-            target_yr = (self.academic_year or '').strip() or (SystemSetting.get().current_academic_year or '2569')
+            st_cfg = SystemSetting.get()
+            target_yr = (self.academic_year or '').strip() or (st_cfg.current_academic_year or '2569')
+            target_sem = (self.semester or '').strip() or (st_cfg.current_semester or '2')
             if not (self.academic_year or '').strip():
                 self.academic_year = target_yr
+            if not (self.semester or '').strip():
+                self.semester = target_sem
             open_period = (
-                ScorePeriod.objects.filter(academic_year=target_yr, is_finalized=False)
+                ScorePeriod.objects.filter(academic_year=target_yr, semester=target_sem, is_finalized=False)
                 .order_by('order_no', 'id')
                 .first()
             )
             if not open_period:
-                max_ord = ScorePeriod.objects.filter(academic_year=target_yr).aggregate(m=Max('order_no'))['m'] or 0
+                max_ord = ScorePeriod.objects.filter(academic_year=target_yr, semester=target_sem).aggregate(m=Max('order_no'))['m'] or 0
                 open_period = ScorePeriod.objects.create(
                     name=f'ช่วงคะแนนที่ {max_ord + 1}',
                     academic_year=target_yr,
+                    semester=target_sem,
                     order_no=max_ord + 1,
                     max_score=20.0,
                 )
@@ -1336,6 +1792,7 @@ class SortingActivity(models.Model):
 
     title = models.CharField('ชื่อรอบ/กิจกรรมเรียงลำดับ', max_length=200)
     academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
+    semester = models.CharField('ภาคเรียน', max_length=5, default='2', db_index=True)
     dataset = models.CharField(
         'ชุดข้อมูล (คั่นด้วยจุลภาค เช่น 12, 5, 9, 1, 15 หรือเว้นว่างเพื่อสุ่มอัตโนมัติ)',
         max_length=500, blank=True, default=''
@@ -1480,6 +1937,7 @@ class BingoRoom(models.Model):
 
     title = models.CharField('ชื่อห้อง/รอบ Bingo', max_length=200)
     academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
+    semester = models.CharField('ภาคเรียน', max_length=5, default='2', db_index=True)
     classroom = models.ForeignKey(Classroom, null=True, blank=True, on_delete=models.SET_NULL, related_name='bingo_rooms', verbose_name='เฉพาะห้องเรียน (เว้นว่าง=เล่นพร้อมกันทั้งระดับสายชั้น)')
     is_grade_wide = models.BooleanField('เล่นพร้อมกันทั้งระดับสายชั้น (ทุกห้อง)', default=True)
     continuous_play = models.BooleanField('หาผู้ชนะแต่ละห้องไปเรื่อยๆ ไม่หยุดเล่นจนกว่าจะกดเริ่มใหม่', default=True)
@@ -1638,6 +2096,7 @@ class BingoWinner(models.Model):
 class LottoSession(models.Model):
     title = models.CharField('ชื่อรอบการสุ่ม Lotto', max_length=200, default='ID LOTTO')
     academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
+    semester = models.CharField('ภาคเรียน', max_length=5, default='2', db_index=True)
     classroom = models.ForeignKey(
         Classroom, null=True, blank=True, on_delete=models.SET_NULL,
         related_name='lotto_sessions', verbose_name='เลือกห้องเรียน (เว้นว่าง=ทุกห้อง)'
@@ -1743,3 +2202,884 @@ class ScoreRankTier(models.Model):
         if self.operator == self.OP_GTE:
             return p >= thr - 1e-9
         return p > thr + 1e-9
+
+
+# =============================================================================
+# ระบบงานครู/Admin: สร้างสรุปการลงคะแนนจาก Google Form & Sheet
+# =============================================================================
+class VoteSummaryReport(models.Model):
+    title = models.CharField('ชื่อรายงานผลการประเมิน/ลงคะแนน', max_length=250)
+    subtitle = models.CharField('คำอธิบายเพิ่มเติม / ชื่อโครงการย่อย', max_length=250, blank=True, default='')
+    event_date_text = models.CharField('วันที่จัดกิจกรรม / ช่วงเวลา', max_length=150, blank=True, default='')
+    organization_name = models.CharField('หน่วยงาน / โรงเรียน', max_length=200, blank=True, default='โรงเรียนเทพศิรินทร์')
+    prepared_by = models.CharField('จัดทำโดย', max_length=200, blank=True, default='ศูนย์คอมพิวเตอร์โรงเรียนเทพศิรินทร์')
+    academic_year = models.CharField('ปีการศึกษาอ้างอิงในระบบ (เช็ครายชื่อ)', max_length=20, default='2569', db_index=True)
+    semester = models.CharField('ภาคเรียน', max_length=5, default='2', db_index=True)
+    google_form_url = models.URLField('ลิงก์ Google Form', max_length=500, blank=True, default='')
+    google_sheet_url = models.URLField('ลิงก์ Google Sheet สรุปผล', max_length=500, blank=True, default='')
+    uploaded_data_file = models.FileField('ไฟล์ผลตอบรับสำรอง (CSV / Excel)', upload_to='vote_summaries/data/', null=True, blank=True)
+    logo_image = models.ImageField('โลโก้หน่วยงานหน้าปก', upload_to='vote_summaries/logos/', null=True, blank=True)
+    chart_color_hex = models.CharField('สีหลักของกราฟแท่ง', max_length=20, default='#b45349')
+    id_column_name = models.CharField('คอลัมน์รหัสประจำตัวนักเรียน', max_length=200, blank=True, default='')
+    room_column_name = models.CharField('คอลัมน์ห้องเรียน', max_length=200, blank=True, default='')
+    number_column_name = models.CharField('คอลัมน์เลขที่', max_length=200, blank=True, default='')
+    email_column_name = models.CharField('คอลัมน์อีเมลโรงเรียน', max_length=200, blank=True, default='')
+    qualitative_summary_text = models.TextField('สรุปคำชื่นชม ข้อเสนอแนะ อุปสรรค และปัญหา', blank=True, default='')
+    cached_headers_json = models.TextField('หัวคอลัมน์จาก Sheet ล่าสุด (JSON)', blank=True, default='[]')
+    cached_rows_json = models.TextField('ข้อมูลแถวจาก Sheet ล่าสุด (JSON)', blank=True, default='[]')
+    last_synced_at = models.DateTimeField('เวลาดึงข้อมูลล่าสุด', null=True, blank=True)
+    created_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='vote_summary_reports')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-updated_at', '-id']
+        verbose_name = 'รายงานสรุปการลงคะแนน'
+        verbose_name_plural = 'รายงานสรุปการลงคะแนน'
+
+    def __str__(self):
+        return self.title
+
+    def get_cached_headers(self):
+        try:
+            data = json.loads(self.cached_headers_json or '[]')
+            if isinstance(data, list):
+                return [str(h) for h in data]
+        except Exception:
+            pass
+        return []
+
+    def get_cached_rows(self):
+        try:
+            data = json.loads(self.cached_rows_json or '[]')
+            if isinstance(data, list):
+                return data
+        except Exception:
+            pass
+        return []
+
+
+class VoteSummaryQuestion(models.Model):
+    TYPE_RATING = 'rating'
+    TYPE_RADIO = 'radio'
+    TYPE_DROPDOWN = 'dropdown'
+    TYPE_CHECKBOX = 'checkbox'
+    TYPE_MC_GRID = 'mc_grid'
+    TYPE_CB_GRID = 'cb_grid'
+    TYPE_DATE = 'date'
+    TYPE_TIME = 'time'
+    TYPE_TEXT = 'text'
+    TYPE_CHOICES = [
+        (TYPE_RATING, 'สเกลเชิงเส้น / Rating Scale (เช่น 1-5, 1-10, Likert)'),
+        (TYPE_RADIO, 'หลายตัวเลือก / Multiple Choice (แผนภูมิวงกลม)'),
+        (TYPE_DROPDOWN, 'เลื่อนลง / Dropdown (แผนภูมิแท่งแนวนอน)'),
+        (TYPE_CHECKBOX, 'ช่องทำเครื่องหมาย / Checkboxes (แผนภูมิแท่งแนวนอน)'),
+        (TYPE_MC_GRID, 'ตารางตัวเลือกหลายข้อ / Multiple Choice Grid'),
+        (TYPE_CB_GRID, 'ตารางช่องทำเครื่องหมาย / Checkbox Grid'),
+        (TYPE_DATE, 'วันที่ / Date'),
+        (TYPE_TIME, 'เวลา / Time'),
+        (TYPE_TEXT, 'คำตอบสั้น / ย่อหน้า / ข้อเสนอแนะ (Text Summary)'),
+    ]
+
+    report = models.ForeignKey(VoteSummaryReport, on_delete=models.CASCADE, related_name='questions')
+    order_no = models.PositiveSmallIntegerField('ลำดับข้อ', default=1)
+    title = models.CharField('หัวข้อคำถาม', max_length=300)
+    sheet_column_name = models.CharField('ชื่อคอลัมน์ใน Sheet', max_length=250, blank=True, default='')
+    question_type = models.CharField('รูปแบบคำถาม', max_length=20, choices=TYPE_CHOICES, default=TYPE_RATING)
+    options_json = models.TextField('ตัวเลือกกำหนดเอง (JSON Array)', blank=True, default='[]')
+    include_in_report = models.BooleanField('รวมในรายงาน Word / PDF', default=True)
+
+    class Meta:
+        ordering = ['order_no', 'id']
+        verbose_name = 'หัวข้อสรุปการลงคะแนน'
+        verbose_name_plural = 'หัวข้อสรุปการลงคะแนน'
+
+    def __str__(self):
+        return f'{self.order_no}. {self.title}'
+
+    def get_options_list(self):
+        try:
+            data = json.loads(self.options_json or '[]')
+            if isinstance(data, list):
+                return [str(x).strip() for x in data if str(x).strip()]
+        except Exception:
+            pass
+        return []
+
+
+class VoteSummaryCoverImage(models.Model):
+    report = models.ForeignKey(VoteSummaryReport, on_delete=models.CASCADE, related_name='cover_images')
+    image = models.ImageField('รูปภาพประกอบหน้าปก', upload_to='vote_summaries/covers/')
+    caption = models.CharField('คำบรรยายภาพ', max_length=200, blank=True, default='')
+    order_no = models.PositiveSmallIntegerField('ลำดับภาพ', default=1)
+
+    class Meta:
+        ordering = ['order_no', 'id']
+        verbose_name = 'ภาพหน้าปกสรุปการลงคะแนน'
+        verbose_name_plural = 'ภาพหน้าปกสรุปการลงคะแนน'
+
+
+# =============================================================================
+# ระบบห้องประจำชั้น ("ห้องของฉัน") สำหรับ Admin/ครูที่ปรึกษา และนักเรียนประจำชั้น
+# =============================================================================
+class HomeroomProfileField(models.Model):
+    TYPE_TEXT = 'text'
+    TYPE_TEXTAREA = 'textarea'
+    TYPE_NUMBER = 'number'
+    TYPE_SELECT = 'select'
+    TYPE_CHECKBOX = 'checkbox'
+    TYPE_DATE = 'date'
+    TYPE_CHOICES = [
+        (TYPE_TEXT, 'ข้อความสั้น'),
+        (TYPE_TEXTAREA, 'ข้อความหลายบรรทัด'),
+        (TYPE_NUMBER, 'ตัวเลข'),
+        (TYPE_SELECT, 'ตัวเลือก (Select)'),
+        (TYPE_CHECKBOX, 'เลือกได้หลายข้อ (Checkbox)'),
+        (TYPE_DATE, 'วันที่'),
+    ]
+
+    order_no = models.PositiveSmallIntegerField('ลำดับที่', default=1)
+    section_name = models.CharField('หมวดหมู่ข้อมูล', max_length=120, blank=True, default='ข้อมูลทั่วไป')
+    field_key = models.CharField('คีย์ฟิลด์', max_length=80, unique=True)
+    label = models.CharField('หัวข้อข้อมูลส่วนตัว', max_length=150)
+    field_type = models.CharField('ประเภทช่องกรอก', max_length=20, choices=TYPE_CHOICES, default=TYPE_TEXT)
+    options_json = models.TextField('ตัวเลือก (JSON)', blank=True, default='[]')
+    placeholder = models.CharField('คำแนะนำช่องกรอก', max_length=150, blank=True, default='')
+    is_required = models.BooleanField('บังคับกรอก', default=True)
+    is_active = models.BooleanField('เปิดใช้งาน', default=True)
+
+    class Meta:
+        ordering = ['order_no', 'id']
+        verbose_name = 'หัวข้อรายละเอียดส่วนตัว (ห้องของฉัน)'
+        verbose_name_plural = 'หัวข้อรายละเอียดส่วนตัว (ห้องของฉัน)'
+
+    def __str__(self):
+        return f'{self.order_no}. {self.label}'
+
+    def get_options_list(self):
+        try:
+            data = json.loads(self.options_json or '[]')
+            if isinstance(data, list):
+                return [str(x).strip() for x in data if str(x).strip()]
+        except Exception:
+            pass
+        return []
+
+
+class HomeroomStudentProfile(models.Model):
+    student = models.OneToOneField(User, on_delete=models.CASCADE, related_name='homeroom_profile')
+    nickname = models.CharField('ชื่อเล่น', max_length=80, blank=True, default='')
+    answers_json = models.TextField('คำตอบรายละเอียดส่วนตัว (JSON)', blank=True, default='{}')
+    waitlist_order = models.PositiveIntegerField('ลำดับแสดงในตารางว่าที่', default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'รายละเอียดส่วนตัวนักเรียน (ห้องของฉัน)'
+        verbose_name_plural = 'รายละเอียดส่วนตัวนักเรียน (ห้องของฉัน)'
+
+    def get_answers_dict(self):
+        try:
+            data = json.loads(self.answers_json or '{}')
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+        return {}
+
+    def is_completed(self, required_fields=None):
+        ans = self.get_answers_dict()
+        if required_fields is None:
+            required_fields = list(HomeroomProfileField.objects.filter(is_active=True, is_required=True))
+        if not required_fields:
+            return bool((self.nickname or '').strip() or any(str(v).strip() for v in ans.values()))
+        for f in required_fields:
+            val = (self.nickname if f.field_key == 'nickname' else ans.get(f.field_key, ''))
+            if not str(val or '').strip():
+                return False
+        return True
+
+
+class HomeroomWaitlistDuty(models.Model):
+    order_no = models.PositiveSmallIntegerField('ลำดับที่', default=1)
+    name = models.CharField('ชื่อหน้าที่ในว่าที่', max_length=150)
+    description = models.CharField('รายละเอียดเพิ่มเติม', max_length=300, blank=True, default='')
+    waitlist_cost = models.PositiveSmallIntegerField('ใช้กี่ว่าที่', default=1)
+    is_active = models.BooleanField('เปิดใช้งาน', default=True)
+
+    class Meta:
+        ordering = ['order_no', 'id']
+        verbose_name = 'หน้าที่ในว่าที่ (ห้องของฉัน)'
+        verbose_name_plural = 'หน้าที่ในว่าที่ (ห้องของฉัน)'
+
+    def __str__(self):
+        return self.name
+
+
+class HomeroomWaitlistEntry(models.Model):
+    SOURCE_PHOTO = 'dashboard_photo'
+    SOURCE_PROFILE = 'dashboard_profile'
+    SOURCE_POLL = 'poll'
+    SOURCE_DUTY = 'duty'
+    SOURCE_GROUP = 'group'
+    SOURCE_MANUAL = 'manual'
+    SOURCE_CHOICES = [
+        (SOURCE_PHOTO, 'แดชบอร์ด: รูปประจำตัว'),
+        (SOURCE_PROFILE, 'แดชบอร์ด: รายละเอียดส่วนตัว'),
+        (SOURCE_POLL, 'ลงคะแนนเสียง'),
+        (SOURCE_DUTY, 'เวรประจำวัน / หน้าที่รับผิดชอบ'),
+        (SOURCE_GROUP, 'กลุ่มงาน'),
+        (SOURCE_MANUAL, 'ครูเพิ่มโดยตรง'),
+    ]
+
+    academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
+    room_code = models.CharField('รหัสห้อง', max_length=20, db_index=True)
+    student = models.ForeignKey(User, on_delete=models.CASCADE, related_name='homeroom_waitlist_entries')
+    reason = models.CharField('เหตุผลที่เข้าว่าที่', max_length=300)
+    source_type = models.CharField('แหล่งที่มา', max_length=30, choices=SOURCE_CHOICES, default=SOURCE_MANUAL)
+    source_ref = models.CharField('รหัสอ้างอิงที่มา', max_length=120, blank=True, default='')
+    assigned_duty = models.ForeignKey(
+        HomeroomWaitlistDuty, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='waitlist_entries', verbose_name='หน้าที่ที่ได้รับมอบหมาย',
+    )
+    position_holder = models.ForeignKey(
+        'HomeroomPositionHolder', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='resolved_entries', verbose_name='ตำแหน่งที่มอบหมาย (อ้างอิง)',
+    )
+    assigned_duty_note = models.CharField('รายละเอียดงานเพิ่มเติม', max_length=300, blank=True, default='')
+    assigned_at = models.DateTimeField('เวลาที่กำหนดหน้าที่', null=True, blank=True)
+    is_resolved = models.BooleanField('มอบหมายหน้าที่/ดำเนินการแล้ว', default=False, db_index=True)
+    created_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+        verbose_name = 'รายการเข้าว่าที่ (ห้องของฉัน)'
+        verbose_name_plural = 'รายการเข้าว่าที่ (ห้องของฉัน)'
+
+
+class HomeroomPositionHolder(models.Model):
+    academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
+    room_code = models.CharField('รหัสห้อง', max_length=20, db_index=True)
+    duty = models.ForeignKey(
+        HomeroomWaitlistDuty, on_delete=models.CASCADE,
+        related_name='position_holders', verbose_name='หน้าที่ / ตำแหน่ง',
+    )
+    student = models.ForeignKey(
+        User, on_delete=models.CASCADE,
+        related_name='homeroom_positions', verbose_name='นักเรียนที่ดำรงตำแหน่ง',
+    )
+    note = models.CharField('หมายเหตุเพิ่มเติม', max_length=300, blank=True, default='')
+    waitlist_deducted = models.PositiveSmallIntegerField('จำนวนว่าที่ที่ลดลง', default=0)
+    is_active = models.BooleanField('ตำแหน่งล่าสุด (ปัจจุบัน)', default=True, db_index=True)
+    assigned_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    assigned_at = models.DateTimeField('เวลาที่ได้รับตำแหน่ง', default=timezone.now)
+
+    class Meta:
+        ordering = ['duty__order_no', 'duty__id', '-is_active', '-assigned_at', '-id']
+        verbose_name = 'ผู้ดำรงตำแหน่งประจำห้อง (ห้องของฉัน)'
+        verbose_name_plural = 'ผู้ดำรงตำแหน่งประจำห้อง (ห้องของฉัน)'
+
+    def __str__(self):
+        return f'{self.duty.name}: {self.student.get_full_name()}'
+
+
+class HomeroomPoll(models.Model):
+    academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
+    room_code = models.CharField('รหัสห้อง', max_length=20, db_index=True)
+    title = models.CharField('หัวข้อการลงคะแนนเสียง', max_length=250)
+    description = models.TextField('คำอธิบายเพิ่มเติม', blank=True, default='')
+    image = models.ImageField('รูปภาพประกอบหัวข้อ', upload_to='homeroom/polls/', null=True, blank=True)
+    allow_multiple = models.BooleanField('เลือกได้หลายตัวเลือก', default=False)
+    is_open = models.BooleanField('เปิดรับลงคะแนนเสียง', default=True)
+    created_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+        verbose_name = 'แบบลงคะแนนเสียงห้องของฉัน'
+        verbose_name_plural = 'แบบลงคะแนนเสียงห้องของฉัน'
+
+
+class HomeroomPollOption(models.Model):
+    poll = models.ForeignKey(HomeroomPoll, on_delete=models.CASCADE, related_name='options')
+    order_no = models.PositiveSmallIntegerField('ลำดับ', default=1)
+    text = models.CharField('ตัวเลือก', max_length=250)
+    image = models.ImageField('รูปภาพตัวเลือก', upload_to='homeroom/poll_options/', null=True, blank=True)
+
+    class Meta:
+        ordering = ['order_no', 'id']
+        verbose_name = 'ตัวเลือกลงคะแนนเสียงห้องของฉัน'
+        verbose_name_plural = 'ตัวเลือกลงคะแนนเสียงห้องของฉัน'
+
+
+class HomeroomPollVote(models.Model):
+    poll = models.ForeignKey(HomeroomPoll, on_delete=models.CASCADE, related_name='votes')
+    option = models.ForeignKey(HomeroomPollOption, on_delete=models.CASCADE, related_name='votes')
+    student = models.ForeignKey(User, on_delete=models.CASCADE, related_name='homeroom_poll_votes')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = [('poll', 'option', 'student')]
+        verbose_name = 'ผลโหวตห้องของฉัน'
+        verbose_name_plural = 'ผลโหวตห้องของฉัน'
+
+
+class HomeroomHolidayType(models.Model):
+    order_no = models.PositiveSmallIntegerField('ลำดับ', default=1)
+    name = models.CharField('ประเภทวันหยุด', max_length=100, unique=True)
+    color_hex = models.CharField('สีแถบปฏิทิน', max_length=20, default='#f59e0b')
+    bg_color_hex = models.CharField('สีพื้นหลังช่องปฏิทิน', max_length=20, default='#fff7ed')
+    is_default = models.BooleanField('ค่าเริ่มต้นระบบ', default=False)
+
+    class Meta:
+        ordering = ['order_no', 'id']
+        verbose_name = 'ประเภทวันหยุด (ห้องของฉัน)'
+        verbose_name_plural = 'ประเภทวันหยุด (ห้องของฉัน)'
+
+    def __str__(self):
+        return self.name
+
+
+class HomeroomHoliday(models.Model):
+    academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
+    room_code = models.CharField('รหัสห้อง', max_length=20, db_index=True)
+    holiday_type = models.ForeignKey(
+        HomeroomHolidayType, null=True, blank=True, on_delete=models.SET_NULL, related_name='holidays'
+    )
+    title = models.CharField('ชื่อวันหยุด / หมายเหตุ', max_length=200)
+    holiday_date = models.DateField('วันที่หยุด', db_index=True)
+    note = models.CharField('หมายเหตุเพิ่มเติม', max_length=250, blank=True, default='')
+
+    class Meta:
+        ordering = ['holiday_date', 'id']
+        unique_together = [('academic_year', 'room_code', 'holiday_date')]
+        verbose_name = 'วันหยุดเวรประจำวัน (ห้องของฉัน)'
+        verbose_name_plural = 'วันหยุดเวรประจำวัน (ห้องของฉัน)'
+
+
+class HomeroomWorkingWeekend(models.Model):
+    """บันทึกวันเสาร์-อาทิตย์ที่ครูยกเลิกวันหยุดเพื่อเปิดเป็นวันทำการ/จัดเวรได้"""
+    academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
+    room_code = models.CharField('รหัสห้อง', max_length=20, db_index=True)
+    work_date = models.DateField('วันที่ยกเลิกวันหยุด (เสาร์-อาทิตย์)', db_index=True)
+    created_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['work_date', 'id']
+        unique_together = [('academic_year', 'room_code', 'work_date')]
+        verbose_name = 'ยกเลิกวันหยุดเสาร์-อาทิตย์ (ห้องของฉัน)'
+        verbose_name_plural = 'ยกเลิกวันหยุดเสาร์-อาทิตย์ (ห้องของฉัน)'
+
+
+class HomeroomDutyGroup(models.Model):
+    academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
+    room_code = models.CharField('รหัสห้อง', max_length=20, db_index=True)
+    group_no = models.PositiveSmallIntegerField('เลขกลุ่มเวร', default=1)
+    name = models.CharField('ชื่อกลุ่มเวร', max_length=100, blank=True, default='')
+
+    class Meta:
+        ordering = ['group_no', 'id']
+        unique_together = [('academic_year', 'room_code', 'group_no')]
+        verbose_name = 'กลุ่มเวรประจำวัน (ห้องของฉัน)'
+        verbose_name_plural = 'กลุ่มเวรประจำวัน (ห้องของฉัน)'
+
+    def __str__(self):
+        return self.name or f'กลุ่มที่ {self.group_no}'
+
+
+class HomeroomDutyGroupMember(models.Model):
+    group = models.ForeignKey(HomeroomDutyGroup, on_delete=models.CASCADE, related_name='members')
+    student = models.ForeignKey(User, on_delete=models.CASCADE, related_name='homeroom_duty_group_memberships')
+    order_no = models.PositiveSmallIntegerField('ลำดับในกลุ่ม', default=1)
+
+    class Meta:
+        ordering = ['order_no', 'student__class_number', 'id']
+        unique_together = [('group', 'student')]
+        verbose_name = 'สมาชิกกลุ่มเวรประจำวัน (ห้องของฉัน)'
+        verbose_name_plural = 'สมาชิกกลุ่มเวรประจำวัน (ห้องของฉัน)'
+
+
+class HomeroomDutyMonthConfig(models.Model):
+    academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
+    room_code = models.CharField('รหัสห้อง', max_length=20, db_index=True)
+    year = models.PositiveSmallIntegerField('ปี ค.ศ.')
+    month = models.PositiveSmallIntegerField('เดือน')
+    start_group_no = models.PositiveSmallIntegerField('เริ่มรันจากกลุ่มที่', default=1)
+    is_published = models.BooleanField('แสดงผลให้นักเรียนเห็นเวรตนเอง', default=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = [('academic_year', 'room_code', 'year', 'month')]
+        verbose_name = 'ตั้งค่าปฏิทินเวรรายเดือน (ห้องของฉัน)'
+        verbose_name_plural = 'ตั้งค่าปฏิทินเวรรายเดือน (ห้องของฉัน)'
+
+
+class HomeroomDutyAssignment(models.Model):
+    STATUS_PENDING = 'pending'
+    STATUS_DONE = 'done'
+    STATUS_NOT_DONE = 'not_done'
+    STATUS_DEFER_NEXT = 'defer_next'
+    STATUS_CHOICES = [
+        (STATUS_PENDING, 'รอตรวจ'),
+        (STATUS_DONE, 'ทำเรียบร้อย'),
+        (STATUS_NOT_DONE, 'ไม่ทำ'),
+        (STATUS_DEFER_NEXT, 'ไปทำครั้งต่อไป'),
+    ]
+
+    academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
+    room_code = models.CharField('รหัสห้อง', max_length=20, db_index=True)
+    duty_date = models.DateField('วันที่ปฏิบัติเวร', db_index=True)
+    student = models.ForeignKey(User, on_delete=models.CASCADE, related_name='homeroom_duties')
+    duty_group = models.ForeignKey(
+        HomeroomDutyGroup, null=True, blank=True, on_delete=models.SET_NULL, related_name='assignments'
+    )
+    group_no = models.PositiveSmallIntegerField('เลขกลุ่มเวร', default=0)
+    slot_no = models.PositiveSmallIntegerField('ลำดับเวรประจำวัน', default=1)
+    note = models.CharField('หมายเหตุ', max_length=200, blank=True, default='')
+    status = models.CharField('สถานะเวร', max_length=20, choices=STATUS_CHOICES, default=STATUS_PENDING, db_index=True)
+    is_completed = models.BooleanField('ปฏิบัติเวรเรียบร้อยแล้ว', default=False)
+    sent_to_waitlist = models.BooleanField('ถูกส่งเข้าว่าที่แล้ว', default=False)
+    carryover_pending = models.BooleanField('ค้างในรายการจัดทำครั้งต่อไป', default=False, db_index=True)
+    rescheduled_to_date = models.DateField('จัดไปทำใหม่วันที่', null=True, blank=True)
+    created_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['duty_date', 'slot_no', 'student__class_number', 'id']
+        unique_together = [('academic_year', 'room_code', 'duty_date', 'student')]
+        verbose_name = 'เวรประจำวัน (ห้องของฉัน)'
+        verbose_name_plural = 'เวรประจำวัน (ห้องของฉัน)'
+
+
+class HomeroomWorkGroupSet(models.Model):
+    academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
+    room_code = models.CharField('รหัสห้อง', max_length=20, db_index=True)
+    title = models.CharField('ชื่อชุดกลุ่มงาน', max_length=200)
+    description = models.TextField('คำอธิบาย', blank=True, default='')
+    group_count = models.PositiveSmallIntegerField('จำนวนกลุ่ม', default=6)
+    max_members = models.PositiveSmallIntegerField('สมาชิกสูงสุดต่อกลุ่ม', default=6)
+    selection_open = models.BooleanField('เปิดให้นักเรียนเลือกกลุ่มเอง', default=True)
+    is_set = models.BooleanField('ยืนยันจัดกลุ่มแล้ว (SET)', default=False)
+    created_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+        verbose_name = 'ชุดกลุ่มงาน (ห้องของฉัน)'
+        verbose_name_plural = 'ชุดกลุ่มงาน (ห้องของฉัน)'
+
+
+class HomeroomWorkGroup(models.Model):
+    group_set = models.ForeignKey(HomeroomWorkGroupSet, on_delete=models.CASCADE, related_name='groups')
+    group_no = models.PositiveSmallIntegerField('กลุ่มที่', default=1)
+    name = models.CharField('ชื่อกลุ่ม', max_length=120)
+    max_members = models.PositiveSmallIntegerField('สมาชิกสูงสุดในกลุ่มนี้', null=True, blank=True)
+    bg_color = models.CharField('สีพื้นหลังกลุ่ม', max_length=20, blank=True, default='')
+
+    class Meta:
+        ordering = ['group_no', 'id']
+        verbose_name = 'กลุ่มงานย่อย (ห้องของฉัน)'
+        verbose_name_plural = 'กลุ่มงานย่อย (ห้องของฉัน)'
+
+    def get_max_members(self):
+        return self.max_members if self.max_members is not None else self.group_set.max_members
+
+
+class HomeroomWorkGroupMember(models.Model):
+    group = models.ForeignKey(HomeroomWorkGroup, on_delete=models.CASCADE, related_name='members')
+    student = models.ForeignKey(User, on_delete=models.CASCADE, related_name='homeroom_group_memberships')
+    joined_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = [('group', 'student')]
+        ordering = ['student__class_number', 'student__student_id']
+        verbose_name = 'สมาชิกกลุ่มงาน (ห้องของฉัน)'
+        verbose_name_plural = 'สมาชิกกลุ่มงาน (ห้องของฉัน)'
+
+
+class HomeroomBankAccount(models.Model):
+    TYPE_ADVANCE = 'advance'
+    TYPE_DEPOSIT = 'deposit'
+    ACCOUNT_TYPE_CHOICES = [
+        (TYPE_ADVANCE, 'บัญชีเงินสำรองจ่าย'),
+        (TYPE_DEPOSIT, 'บัญชีเงินฝาก'),
+    ]
+
+    academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
+    room_code = models.CharField('รหัสห้อง', max_length=20, db_index=True)
+    account_type = models.CharField('ประเภทบัญชี', max_length=20, choices=ACCOUNT_TYPE_CHOICES)
+    bank_name = models.CharField('ธนาคาร', max_length=120, blank=True, default='')
+    account_number = models.CharField('เลขที่บัญชี', max_length=60, blank=True, default='')
+    account_holder = models.CharField('ชื่อเจ้าของบัญชี', max_length=200, blank=True, default='')
+    note = models.CharField('หมายเหตุบัญชี', max_length=300, blank=True, default='')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = [('academic_year', 'room_code', 'account_type')]
+        ordering = ['account_type', 'id']
+        verbose_name = 'บัญชีธนาคารห้อง (ห้องของฉัน)'
+        verbose_name_plural = 'บัญชีธนาคารห้อง (ห้องของฉัน)'
+
+    def __str__(self):
+        return f'{self.get_account_type_display()} ({self.room_code})'
+
+    def build_copy_text(self, room_label=''):
+        title = self.get_account_type_display()
+        if room_label:
+            title = f'{title} ({room_label})'
+        lines = [
+            title,
+            f'ธนาคาร: {self.bank_name or "-"}',
+            f'เลขที่บัญชี: {self.account_number or "-"}',
+            f'ชื่อเจ้าของบัญชี: {self.account_holder or "-"}',
+        ]
+        if self.note:
+            lines.append(f'หมายเหตุ: {self.note}')
+        return '\n'.join(lines)
+
+
+class HomeroomFinanceEntry(models.Model):
+    account = models.ForeignKey(HomeroomBankAccount, on_delete=models.CASCADE, related_name='entries')
+    entry_date = models.DateField('วันที่', default=timezone.localdate, db_index=True)
+    description = models.CharField('รายการ', max_length=300)
+    income = models.DecimalField('รับ (บาท)', max_digits=12, decimal_places=2, default=0)
+    expense = models.DecimalField('จ่าย (บาท)', max_digits=12, decimal_places=2, default=0)
+    note = models.CharField('หมายเหตุ', max_length=300, blank=True, default='')
+    receipt_image = models.ImageField('รูปสลิป/ใบเสร็จ', upload_to='homeroom_receipts/', blank=True, null=True)
+    created_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['entry_date', 'id']
+        verbose_name = 'รายการบัญชีห้อง (ห้องของฉัน)'
+        verbose_name_plural = 'รายการบัญชีห้อง (ห้องของฉัน)'
+
+    def __str__(self):
+        return f'{self.entry_date} {self.description}'
+
+
+class HomeroomTask(models.Model):
+    academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
+    room_code = models.CharField('รหัสห้อง', max_length=20, db_index=True)
+    title = models.CharField('หัวข้องาน/กิจกรรม', max_length=200)
+    category = models.CharField('หมวดหมู่', max_length=50, blank=True, default='งานห้อง')
+    description = models.TextField('รายละเอียดเพิ่มเติม', blank=True, default='')
+    due_date = models.DateField('กำหนดส่ง/วันที่', null=True, blank=True)
+    created_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+        verbose_name = 'งาน/ภารกิจสมาชิกห้อง (ห้องของฉัน)'
+        verbose_name_plural = 'งาน/ภารกิจสมาชิกห้อง (ห้องของฉัน)'
+
+    def __str__(self):
+        return f'{self.room_code}: {self.title}'
+
+
+class HomeroomTaskStatus(models.Model):
+    task = models.ForeignKey(HomeroomTask, on_delete=models.CASCADE, related_name='statuses')
+    student = models.ForeignKey(User, on_delete=models.CASCADE, related_name='homeroom_task_statuses')
+    is_done = models.BooleanField('ดำเนินการเสร็จแล้ว', default=False)
+    note = models.CharField('หมายเหตุรายบุคคล', max_length=250, blank=True, default='')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = [('task', 'student')]
+        ordering = ['student__class_number', 'student__student_id']
+        verbose_name = 'สถานะงานรายบุคคล (ห้องของฉัน)'
+        verbose_name_plural = 'สถานะงานรายบุคคล (ห้องของฉัน)'
+
+    def __str__(self):
+        return f'{self.task.title} - {self.student_id}: {self.is_done}'
+
+
+class HomeroomAdvisor(models.Model):
+    academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
+    room_code = models.CharField('รหัสห้อง', max_length=20, db_index=True)
+    order_no = models.PositiveSmallIntegerField('ลำดับ', default=1)
+    full_name = models.CharField('ชื่อ-นามสกุล', max_length=150, blank=True, default='')
+    phone = models.CharField('เบอร์โทร', max_length=40, blank=True, default='')
+    office_room = models.CharField('ห้องพักครู', max_length=100, blank=True, default='')
+
+    class Meta:
+        ordering = ['order_no', 'id']
+        verbose_name = 'ครูที่ปรึกษาประจำห้อง (ห้องของฉัน)'
+        verbose_name_plural = 'ครูที่ปรึกษาประจำห้อง (ห้องของฉัน)'
+
+    def __str__(self):
+        return f'{self.room_code}: {self.full_name or "-"}'
+
+
+class HomeroomFeeCollection(models.Model):
+    academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
+    room_code = models.CharField('รหัสห้อง', max_length=20, db_index=True)
+    title = models.CharField('ชื่อรายการเก็บเงินห้อง', max_length=200)
+    amount_per_student = models.DecimalField('ยอดเงินต่อคน (บาท)', max_digits=10, decimal_places=2, default=0)
+    due_date = models.DateField('กำหนดชำระ', null=True, blank=True)
+    note = models.CharField('หมายเหตุ', max_length=300, blank=True, default='')
+    deposited_entry = models.ForeignKey(
+        HomeroomFinanceEntry, null=True, blank=True, on_delete=models.SET_NULL, related_name='+'
+    )
+    deposited_amount = models.DecimalField('ยอดที่นำเข้าบัญชีห้องแล้ว', max_digits=12, decimal_places=2, default=0)
+    created_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+        verbose_name = 'รอบเก็บเงินห้อง (ห้องของฉัน)'
+        verbose_name_plural = 'รอบเก็บเงินห้อง (ห้องของฉัน)'
+
+    def __str__(self):
+        return f'{self.room_code}: {self.title}'
+
+
+class HomeroomFeePayment(models.Model):
+    collection = models.ForeignKey(HomeroomFeeCollection, on_delete=models.CASCADE, related_name='payments')
+    student = models.ForeignKey(User, on_delete=models.CASCADE, related_name='homeroom_fee_payments')
+    is_paid = models.BooleanField('ชำระแล้ว', default=False)
+    paid_amount = models.DecimalField('ยอดชำระจริง', max_digits=10, decimal_places=2, default=0)
+    paid_at = models.DateTimeField('วันที่ชำระ', null=True, blank=True)
+    note = models.CharField('หมายเหตุ', max_length=200, blank=True, default='')
+    updated_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = [('collection', 'student')]
+        ordering = ['student__class_number', 'student__student_id']
+        verbose_name = 'สถานะการจ่ายเงินห้องรายคน'
+        verbose_name_plural = 'สถานะการจ่ายเงินห้องรายคน'
+
+
+class HomeroomAuditLog(models.Model):
+    MODULE_FINANCE = 'finance'
+    MODULE_WAITLIST = 'waitlist'
+    MODULE_DUTY = 'duty'
+    MODULE_GROUPS = 'groups'
+    MODULE_PHOTO = 'photo'
+    MODULE_SETTINGS = 'settings'
+    MODULE_CHOICES = [
+        (MODULE_FINANCE, 'บัญชีห้อง'),
+        (MODULE_WAITLIST, 'ตารางว่าที่'),
+        (MODULE_DUTY, 'เวรประจำวัน'),
+        (MODULE_GROUPS, 'กลุ่มงาน'),
+        (MODULE_PHOTO, 'ตรวจสอบรูปภาพ'),
+        (MODULE_SETTINGS, 'ตั้งค่าห้อง'),
+    ]
+
+    academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
+    room_code = models.CharField('รหัสห้อง', max_length=20, db_index=True)
+    module = models.CharField('หมวดงาน', max_length=30, choices=MODULE_CHOICES, db_index=True)
+    action = models.CharField('การดำเนินการ', max_length=60)
+    summary = models.CharField('สรุปรายการ', max_length=300)
+    detail = models.TextField('รายละเอียดเพิ่มเติม', blank=True, default='')
+    actor = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    created_at = models.DateTimeField('เวลาที่บันทึก', auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+        verbose_name = 'ประวัติการแก้ไขห้องของฉัน'
+        verbose_name_plural = 'ประวัติการแก้ไขห้องของฉัน'
+
+
+class HomeroomPhotoSubmission(models.Model):
+    STATUS_REJECTED = 'rejected'
+    STATUS_APPROVED = 'approved_override'
+    STATUS_DISMISSED = 'dismissed'
+    STATUS_CHOICES = [
+        (STATUS_REJECTED, 'รอครูตรวจสอบ'),
+        (STATUS_APPROVED, 'ครูอนุมัติแล้ว'),
+        (STATUS_DISMISSED, 'ปิดรายการแล้ว'),
+    ]
+
+    academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
+    room_code = models.CharField('รหัสห้อง', max_length=20, db_index=True)
+    student = models.ForeignKey(User, on_delete=models.CASCADE, related_name='homeroom_photo_submissions')
+    original_image = models.ImageField('รูปต้นฉบับที่อัปโหลด', upload_to='homeroom_photo_review/')
+    status = models.CharField('สถานะ', max_length=30, choices=STATUS_CHOICES, default=STATUS_REJECTED, db_index=True)
+    reason = models.CharField('เหตุผลจากระบบตรวจรูป', max_length=500, blank=True, default='')
+    reviewed_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+        verbose_name = 'คิวตรวจสอบรูปนักเรียน (ห้องของฉัน)'
+        verbose_name_plural = 'คิวตรวจสอบรูปนักเรียน (ห้องของฉัน)'
+
+
+class HomeroomAnnouncement(models.Model):
+    BADGE_PRIMARY = 'primary'
+    BADGE_WARNING = 'warning'
+    BADGE_DANGER = 'danger'
+    BADGE_SUCCESS = 'success'
+    BADGE_CHOICES = [
+        (BADGE_PRIMARY, 'ประกาศทั่วไป'),
+        (BADGE_WARNING, 'สำคัญ'),
+        (BADGE_DANGER, 'ด่วนมาก'),
+        (BADGE_SUCCESS, 'แจ้งเพื่อทราบ'),
+    ]
+
+    academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
+    room_code = models.CharField('รหัสห้อง', max_length=20, db_index=True)
+    title = models.CharField('หัวข้อประกาศ', max_length=200)
+    body = models.TextField('รายละเอียดประกาศ', blank=True, default='')
+    badge_color = models.CharField('ระดับความสำคัญ', max_length=20, choices=BADGE_CHOICES, default=BADGE_PRIMARY)
+    is_pinned = models.BooleanField('ปักหมุดด้านบน', default=True, db_index=True)
+    is_active = models.BooleanField('เปิดแสดงผล', default=True, db_index=True)
+    expires_at = models.DateField('แสดงถึงวันที่', null=True, blank=True)
+    created_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    created_at = models.DateTimeField('วันที่ประกาศ', auto_now_add=True)
+
+    class Meta:
+        ordering = ['-is_pinned', '-created_at', '-id']
+        verbose_name = 'ประกาศประจำห้อง (ห้องของฉัน)'
+        verbose_name_plural = 'ประกาศประจำห้อง (ห้องของฉัน)'
+
+    def __str__(self):
+        return f'{self.room_code}: {self.title}'
+
+
+class HomeroomGradeConfig(models.Model):
+    academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
+    room_code = models.CharField('รหัสห้อง', max_length=20, db_index=True)
+    term1_input_open = models.BooleanField('เปิดให้นักเรียนกรอกคะแนน ภาคเรียนที่ 1', default=True)
+    term2_input_open = models.BooleanField('เปิดให้นักเรียนกรอกคะแนน ภาคเรียนที่ 2', default=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = [('academic_year', 'room_code')]
+        verbose_name = 'ตั้งค่ากรอกคะแนนผลการเรียน (ห้องของฉัน)'
+        verbose_name_plural = 'ตั้งค่ากรอกคะแนนผลการเรียน (ห้องของฉัน)'
+
+
+class HomeroomGradeSubject(models.Model):
+    SEMESTER_1 = '1'
+    SEMESTER_2 = '2'
+    SEMESTER_CHOICES = [
+        (SEMESTER_1, 'ภาคเรียนที่ 1'),
+        (SEMESTER_2, 'ภาคเรียนที่ 2'),
+    ]
+
+    academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
+    room_code = models.CharField('รหัสห้อง', max_length=20, db_index=True)
+    semester = models.CharField('ภาคเรียน', max_length=5, choices=SEMESTER_CHOICES, default=SEMESTER_1, db_index=True)
+    order_no = models.PositiveSmallIntegerField('ลำดับวิชา', default=1)
+    subject_code = models.CharField('รหัสวิชา', max_length=30, blank=True, default='')
+    name = models.CharField('ชื่อรายวิชา', max_length=150)
+    credits = models.DecimalField('หน่วยกิต', max_digits=4, decimal_places=2, default=1.00)
+    pre_midterm_max = models.FloatField('คะแนนเก็บก่อนกลางภาค', default=20.0)
+    midterm_max = models.FloatField('สอบกลางภาค', default=20.0)
+    post_midterm_max = models.FloatField('คะแนนเก็บหลังกลางภาค', default=30.0)
+    final_max = models.FloatField('สอบปลายภาค', default=30.0)
+    is_active = models.BooleanField('เปิดใช้งาน', default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['semester', 'order_no', 'id']
+        verbose_name = 'รายวิชาผลการเรียน (ห้องของฉัน)'
+        verbose_name_plural = 'รายวิชาผลการเรียน (ห้องของฉัน)'
+
+    def __str__(self):
+        return f'{self.room_code} (เทอม {self.semester}): {self.name}'
+
+    @property
+    def total_max(self):
+        return (self.pre_midterm_max or 0) + (self.midterm_max or 0) + (self.post_midterm_max or 0) + (self.final_max or 0)
+
+
+class HomeroomStudentSubjectScore(models.Model):
+    subject = models.ForeignKey(HomeroomGradeSubject, on_delete=models.CASCADE, related_name='student_scores')
+    student = models.ForeignKey(User, on_delete=models.CASCADE, related_name='homeroom_subject_scores')
+    pre_midterm_score = models.FloatField('คะแนนเก็บก่อนกลางภาค', null=True, blank=True)
+    midterm_score = models.FloatField('สอบกลางภาค', null=True, blank=True)
+    post_midterm_score = models.FloatField('คะแนนเก็บหลังกลางภาค (คาดการณ์/จริง)', null=True, blank=True)
+    final_score = models.FloatField('สอบปลายภาค (คาดการณ์/จริง)', null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = [('subject', 'student')]
+        ordering = ['student__class_number', 'student__student_id']
+        verbose_name = 'คะแนนรายวิชาของนักเรียน (ห้องของฉัน)'
+        verbose_name_plural = 'คะแนนรายวิชาของนักเรียน (ห้องของฉัน)'
+
+
+class HomeroomStudentTermGPA(models.Model):
+    academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
+    room_code = models.CharField('รหัสห้อง', max_length=20, db_index=True)
+    student = models.ForeignKey(User, on_delete=models.CASCADE, related_name='homeroom_term_gpas')
+    semester = models.CharField('ภาคเรียน', max_length=5, choices=HomeroomGradeSubject.SEMESTER_CHOICES, db_index=True)
+    gpa = models.DecimalField('เกรดเฉลี่ย (GPA)', max_digits=4, decimal_places=2)
+    note = models.CharField('หมายเหตุ', max_length=200, blank=True, default='')
+    updated_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = [('academic_year', 'room_code', 'student', 'semester')]
+        ordering = ['semester', 'student__class_number', 'student__student_id']
+        verbose_name = 'เกรดเฉลี่ยรายภาคเรียน (ห้องของฉัน)'
+        verbose_name_plural = 'เกรดเฉลี่ยรายภาคเรียน (ห้องของฉัน)'
+
+
+class HomeroomPersonalityConfig(models.Model):
+    academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
+    room_code = models.CharField('รหัสห้อง', max_length=20, db_index=True)
+    is_open = models.BooleanField('เปิดให้นักเรียนทำแบบวิเคราะห์ลักษณะ', default=True)
+    allow_retake = models.BooleanField('อนุญาตให้นักเรียนทำซ้ำ/ปรับปรุงคำตอบได้', default=True)
+    show_result_to_student = models.BooleanField('แสดงผลวิเคราะห์ให้นักเรียนเห็นทันทีหลังส่ง', default=True)
+    instructions = models.TextField('คำชี้แจงเพิ่มเติม', blank=True, default='')
+    custom_questions_json = models.TextField('คำถามที่ปรับแต่ง (JSON)', blank=True, default='[]')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = [('academic_year', 'room_code')]
+        verbose_name = 'ตั้งค่าแบบวิเคราะห์ลักษณะ (ห้องของฉัน)'
+        verbose_name_plural = 'ตั้งค่าแบบวิเคราะห์ลักษณะ (ห้องของฉัน)'
+
+    def __str__(self):
+        return f'{self.room_code} ({self.academic_year})'
+
+
+class HomeroomPersonalityResponse(models.Model):
+    academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
+    room_code = models.CharField('รหัสห้อง', max_length=20, db_index=True)
+    student = models.ForeignKey(User, on_delete=models.CASCADE, related_name='homeroom_personality_responses')
+    answers_json = models.TextField('คำตอบ 44 ข้อ (JSON)', default='{}')
+    result_json = models.TextField('ผลวิเคราะห์ลักษณะ (JSON)', default='{}')
+    big5_o = models.FloatField('Openness (O)', default=0.0)
+    big5_c = models.FloatField('Conscientiousness (C)', default=0.0)
+    big5_e = models.FloatField('Extraversion (E)', default=0.0)
+    big5_a = models.FloatField('Agreeableness (A)', default=0.0)
+    big5_n = models.FloatField('Neuroticism (N)', default=0.0)
+    mbti_type = models.CharField('รหัส MBTI', max_length=8, blank=True, default='', db_index=True)
+    grit_ci = models.FloatField('Consistency of Interest (CI)', default=0.0)
+    grit_pe = models.FloatField('Perseverance of Effort (PE)', default=0.0)
+    grit_score = models.FloatField('คะแนน Grit รวม', default=0.0)
+    completed_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = [('academic_year', 'room_code', 'student')]
+        ordering = ['student__class_number', 'student__student_id']
+        verbose_name = 'ผลวิเคราะห์ลักษณะ 44 ข้อ (ห้องของฉัน)'
+        verbose_name_plural = 'ผลวิเคราะห์ลักษณะ 44 ข้อ (ห้องของฉัน)'
+
+    def __str__(self):
+        return f'{self.student.student_id}: {self.mbti_type or "-"} (Grit {self.grit_score:.2f})'
+
+    def get_answers_dict(self):
+        try:
+            d = json.loads(self.answers_json or '{}')
+            return d if isinstance(d, dict) else {}
+        except Exception:
+            return {}
+
+    def get_result_dict(self):
+        try:
+            d = json.loads(self.result_json or '{}')
+            return d if isinstance(d, dict) else {}
+        except Exception:
+            return {}
+
+

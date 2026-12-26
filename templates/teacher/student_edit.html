@@ -1,8 +1,9 @@
 {% extends 'base.html' %}
-{% block title %}แก้ไขโปรไฟล์นักเรียน: {{ student.get_full_name }}{% endblock %}
-{% block page_header %}แก้ไขโปรไฟล์และหมุน/Crop รูปนักเรียน: {{ student.get_full_name }} ({{ student.student_id }}){% endblock %}
+{% load static %}
+{% block title %}แก้ไขข้อมูลนักเรียน: {{ student.get_full_name }}{% endblock %}
+{% block page_header %}แก้ไขข้อมูลนักเรียน: {{ student.get_full_name }}{% endblock %}
 {% block extra_css %}
-<link href="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.2/cropper.min.css" rel="stylesheet">
+<link href="{% static 'vendor/cropperjs/cropper.min.css' %}" rel="stylesheet">
 {% endblock %}
 {% block content %}
 <div class="row g-3">
@@ -88,7 +89,7 @@
             </div>
           </div>
           <div class="mt-3 d-flex justify-content-between">
-            <a href="{% url 'core:teacher_students' %}?room={{ student.room_code }}" class="btn btn-outline-secondary">ย้อนกลับ</a>
+            <a href="{% url 'core:teacher_students' %}?year={{ student_year|urlencode }}&room={{ student.room_code|urlencode }}" class="btn btn-outline-secondary">ย้อนกลับ</a>
             <button type="submit" class="btn btn-primary fw-bold">บันทึกการแก้ไข</button>
           </div>
         </form>
@@ -98,7 +99,7 @@
 </div>
 {% endblock %}
 {% block extra_js %}
-<script src="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.2/cropper.min.js"></script>
+<script src="{% static 'vendor/cropperjs/cropper.min.js' %}"></script>
 <script>
 let tc = null;
 document.getElementById('tAvatarInput').addEventListener('change', function(e) {

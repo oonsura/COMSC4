@@ -1,0 +1,576 @@
+{% extends 'base.html' %}
+{% load static %}
+{% block title %}ผลการเรียน — ห้องของฉัน ({{ hr_cls.name|default:hr_code }}){% endblock %}
+
+{% block extra_css %}
+<style>
+  .hr-grade-tabs {
+    background: #eef2ff;
+    border: 1px solid #c7d2fe;
+    border-radius: 12px;
+    padding: 6px;
+    gap: 6px;
+  }
+  .hr-grade-tabs .nav-link {
+    border-radius: 8px;
+    font-weight: 600;
+    color: #334155;
+    border: 1px solid transparent;
+  }
+  .hr-grade-tabs .nav-link.active {
+    background: #2563eb;
+    color: #fff;
+    border-color: #1d4ed8;
+  }
+  .hr-stat-card {
+    border-radius: 12px;
+    border: 1px solid #e2e8f0;
+    background: #fff;
+  }
+  .tier-pill {
+    font-weight: 600;
+    padding: .3rem .65rem;
+    border-radius: 999px;
+    font-size: .82rem;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <h4 class="mb-0 fw-bold">
+      <i class="bi bi-award-fill text-primary me-2"></i>ผลการเรียน — ห้อง {{ hr_cls.name|default:hr_code }}
+    </h4>
+    <div class="text-muted small">ปีการศึกษา {{ cur_yr }} · รายวิชา กรอกคะแนน และสรุปสถิติ GPA</div>
+  </div>
+  <div class="d-flex flex-wrap gap-2 align-items-center">
+    {% if missing_midterm_count > 0 %}
+    <form method="post" class="d-inline">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="push_grades_missing_waitlist">
+      <input type="hidden" name="semester" value="{{ selected_semester }}">
+      <button type="submit" class="btn-waitlist-star" title="ส่งนักเรียนที่ยังกรอกคะแนนกลางภาคไม่ครบเข้าว่าที่">
+        <span>✪</span><span class="wl-star-label">ค้างกรอกคะแนน ({{ missing_midterm_count }})</span>
+      </button>
+    </form>
+    {% endif %}
+    <a href="?semester={{ selected_semester }}&export=xlsx" class="btn btn-success btn-sm">
+      <i class="bi bi-file-earmark-excel me-1"></i>ส่งออก Excel (เทอม {{ selected_semester }})
+    </a>
+  </div>
+</div>
+
+<!-- แถบเลือกภาคเรียน + เปิด/ปิดให้นักเรียนกรอกคะแนนแต่ละภาคเรียน -->
+<div class="card shadow-sm mb-3 border-primary border-opacity-25">
+  <div class="card-body py-2 d-flex flex-wrap justify-content-between align-items-center gap-3">
+    <div class="d-flex align-items-center gap-2">
+      <span class="fw-bold text-dark small">เลือกภาคเรียน:</span>
+      <div class="btn-group" role="group">
+        <a href="?semester=1" class="btn btn-sm {% if selected_semester == '1' %}btn-primary fw-bold{% else %}btn-outline-primary{% endif %}">
+          ภาคเรียนที่ 1
+        </a>
+        <a href="?semester=2" class="btn btn-sm {% if selected_semester == '2' %}btn-primary fw-bold{% else %}btn-outline-primary{% endif %}">
+          ภาคเรียนที่ 2
+        </a>
+      </div>
+    </div>
+
+    <div class="d-flex flex-wrap align-items-center gap-3">
+      <form method="post" class="d-inline-flex align-items-center gap-2">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="toggle_input_open">
+        <input type="hidden" name="semester" value="{{ selected_semester }}">
+        <input type="hidden" name="target_semester" value="1">
+        <input type="hidden" name="is_open" value="{% if config.term1_input_open %}0{% else %}1{% endif %}">
+        <span class="small fw-semibold">กรอกกลางภาค เทอม 1:</span>
+        <button type="submit" class="btn btn-sm {% if config.term1_input_open %}btn-success{% else %}btn-outline-secondary{% endif %}">
+          <i class="bi {% if config.term1_input_open %}bi-toggle-on{% else %}bi-toggle-off{% endif %} me-1"></i>
+          {% if config.term1_input_open %}เปิดอยู่{% else %}ปิดอยู่{% endif %}
+        </button>
+      </form>
+
+      <form method="post" class="d-inline-flex align-items-center gap-2">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="toggle_input_open">
+        <input type="hidden" name="semester" value="{{ selected_semester }}">
+        <input type="hidden" name="target_semester" value="2">
+        <input type="hidden" name="is_open" value="{% if config.term2_input_open %}0{% else %}1{% endif %}">
+        <span class="small fw-semibold">กรอกกลางภาค เทอม 2:</span>
+        <button type="submit" class="btn btn-sm {% if config.term2_input_open %}btn-success{% else %}btn-outline-secondary{% endif %}">
+          <i class="bi {% if config.term2_input_open %}bi-toggle-on{% else %}bi-toggle-off{% endif %} me-1"></i>
+          {% if config.term2_input_open %}เปิดอยู่{% else %}ปิดอยู่{% endif %}
+        </button>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Nav Tabs -->
+<ul class="nav nav-pills hr-grade-tabs mb-3" id="gradeMainTabs" role="tablist">
+  <li class="nav-item" role="presentation">
+    <button class="nav-link active" id="tab-subjects-btn" data-bs-toggle="pill" data-bs-target="#tabSubjects" type="button" role="tab">
+      <i class="bi bi-journal-bookmark-fill me-1"></i>1. รายวิชา (เทอม {{ selected_semester }})
+      <span class="badge bg-light text-dark ms-1">{{ subjects|length }}</span>
+    </button>
+  </li>
+  <li class="nav-item" role="presentation">
+    <button class="nav-link" id="tab-gpa-btn" data-bs-toggle="pill" data-bs-target="#tabGpaStats" type="button" role="tab">
+      <i class="bi bi-bar-chart-steps me-1"></i>2. นำเข้า GPA &amp; สถิติ
+    </button>
+  </li>
+  <li class="nav-item" role="presentation">
+    <button class="nav-link" id="tab-midterm-btn" data-bs-toggle="pill" data-bs-target="#tabMidtermTrack" type="button" role="tab">
+      <i class="bi bi-clipboard2-check-fill me-1"></i>3. ติดตามคะแนนกลางภาค
+    </button>
+  </li>
+</ul>
+
+<div class="tab-content">
+  <!-- TAB 1: รายวิชา & สัดส่วนคะแนน -->
+  <div class="tab-pane fade show active" id="tabSubjects" role="tabpanel">
+    <div class="row g-3">
+      <div class="col-lg-5">
+        <div class="card shadow-sm h-100">
+          <div class="card-header bg-light d-flex justify-content-between align-items-center">
+            <strong><i class="bi bi-plus-circle me-1 text-primary"></i>เพิ่มรายวิชา (ภาคเรียนที่ {{ selected_semester }})</strong>
+            {% if selected_semester == '2' and term1_subject_count > 0 %}
+              <form method="post" class="m-0">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="copy_subjects_t1_to_t2">
+                <input type="hidden" name="semester" value="2">
+                <button type="submit" class="btn btn-outline-primary btn-sm py-0 px-2">
+                  <i class="bi bi-copy me-1"></i>คัดลอกจากเทอม 1
+                </button>
+              </form>
+            {% endif %}
+          </div>
+          <div class="card-body">
+            <form method="post" id="addSubjectForm">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="add_subject">
+              <input type="hidden" name="semester" value="{{ selected_semester }}">
+              <div class="row g-2 mb-2">
+                <div class="col-4">
+                  <label class="form-label small fw-bold mb-1">รหัสวิชา</label>
+                  <input type="text" name="subject_code" class="form-control form-control-sm" placeholder="เช่น ว31101">
+                </div>
+                <div class="col-5">
+                  <label class="form-label small fw-bold mb-1">ชื่อรายวิชา <span class="text-danger">*</span></label>
+                  <input type="text" name="name" class="form-control form-control-sm" required placeholder="เช่น ฟิสิกส์เพิ่มเติม">
+                </div>
+                <div class="col-3">
+                  <label class="form-label small fw-bold mb-1">หน่วยกิต</label>
+                  <input type="number" step="0.5" min="0" name="credits" class="form-control form-control-sm" value="1.0">
+                </div>
+              </div>
+              <div class="border rounded p-2 bg-light mb-3">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                  <span class="small fw-bold text-primary">สัดส่วนคะแนน (ค่าเริ่มต้น 20 / 20 / 30 / 30)</span>
+                  <span class="badge bg-secondary" id="addWeightTotalBadge">รวม 100</span>
+                </div>
+                <div class="row g-2">
+                  <div class="col-6 col-sm-3">
+                    <label class="form-label mb-0" style="font-size:.76rem;">เก็บก่อนกลางภาค</label>
+                    <input type="number" step="0.5" min="0" name="pre_midterm_max" class="form-control form-control-sm add-weight-input" value="20">
+                  </div>
+                  <div class="col-6 col-sm-3">
+                    <label class="form-label mb-0" style="font-size:.76rem;">สอบกลางภาค</label>
+                    <input type="number" step="0.5" min="0" name="midterm_max" class="form-control form-control-sm add-weight-input" value="20">
+                  </div>
+                  <div class="col-6 col-sm-3">
+                    <label class="form-label mb-0" style="font-size:.76rem;">เก็บหลังกลางภาค</label>
+                    <input type="number" step="0.5" min="0" name="post_midterm_max" class="form-control form-control-sm add-weight-input" value="30">
+                  </div>
+                  <div class="col-6 col-sm-3">
+                    <label class="form-label mb-0" style="font-size:.76rem;">สอบปลายภาค</label>
+                    <input type="number" step="0.5" min="0" name="final_max" class="form-control form-control-sm add-weight-input" value="30">
+                  </div>
+                </div>
+              </div>
+              <button type="submit" class="btn btn-primary btn-sm w-100">
+                <i class="bi bi-save me-1"></i>บันทึกรายวิชา
+              </button>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-lg-7">
+        <div class="card shadow-sm h-100">
+          <div class="card-header bg-light d-flex justify-content-between align-items-center">
+            <strong><i class="bi bi-list-ul me-1"></i>รายวิชาในภาคเรียนที่ {{ selected_semester }}</strong>
+            <span class="small text-muted">{{ active_subjects|length }} วิชาที่เปิดใช้งาน</span>
+          </div>
+          <div class="table-responsive">
+            <table class="table table-hover table-sm align-middle mb-0">
+              <thead class="table-light">
+                <tr>
+                  <th>รหัส</th>
+                  <th>รายวิชา</th>
+                  <th class="text-center">นก.</th>
+                  <th class="text-center">สัดส่วน (ก่อน/กลาง/หลัง/ปลาย)</th>
+                  <th class="text-center">รวม</th>
+                  <th class="text-center">สถานะ</th>
+                  <th class="text-end">จัดการ</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for s in subjects %}
+                <tr>
+                  <td class="small">{{ s.subject_code|default:"-" }}</td>
+                  <td class="fw-semibold">{{ s.name }}</td>
+                  <td class="text-center small">{{ s.credits }}</td>
+                  <td class="text-center small">
+                    <span class="badge bg-light text-dark border">
+                      {{ s.pre_midterm_max|floatformat:0 }} / {{ s.midterm_max|floatformat:0 }} / {{ s.post_midterm_max|floatformat:0 }} / {{ s.final_max|floatformat:0 }}
+                    </span>
+                  </td>
+                  <td class="text-center fw-bold">{{ s.total_max|floatformat:0 }}</td>
+                  <td class="text-center">
+                    {% if s.is_active %}
+                      <span class="badge bg-success">เปิดใช้</span>
+                    {% else %}
+                      <span class="badge bg-secondary">ซ่อน</span>
+                    {% endif %}
+                  </td>
+                  <td class="text-end">
+                    <button type="button" class="btn btn-outline-primary btn-sm py-0 px-1"
+                            data-bs-toggle="modal" data-bs-target="#editSubjectModal{{ s.id }}" title="แก้ไข">
+                      <i class="bi bi-pencil-fill"></i>
+                    </button>
+                    <form method="post" class="d-inline" onsubmit="return confirm('ลบรายวิชา {{ s.name }} ?');">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="delete_subject">
+                      <input type="hidden" name="semester" value="{{ selected_semester }}">
+                      <input type="hidden" name="subject_id" value="{{ s.id }}">
+                      <button type="submit" class="btn btn-outline-danger btn-sm py-0 px-1" title="ลบ">
+                        <i class="bi bi-trash-fill"></i>
+                      </button>
+                    </form>
+                  </td>
+                </tr>
+
+                <!-- Modal แก้ไขรายวิชา -->
+                <div class="modal fade" id="editSubjectModal{{ s.id }}" tabindex="-1">
+                  <div class="modal-dialog">
+                    <div class="modal-content">
+                      <form method="post">
+                        {% csrf_token %}
+                        <input type="hidden" name="action" value="edit_subject">
+                        <input type="hidden" name="subject_id" value="{{ s.id }}">
+                        <div class="modal-header py-2">
+                          <h6 class="modal-title fw-bold"><i class="bi bi-pencil-fill me-1"></i>แก้ไขรายวิชา</h6>
+                          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                        </div>
+                        <div class="modal-body">
+                          <div class="row g-2 mb-2">
+                            <div class="col-4">
+                              <label class="form-label small fw-bold">รหัสวิชา</label>
+                              <input type="text" name="subject_code" class="form-control form-control-sm" value="{{ s.subject_code }}">
+                            </div>
+                            <div class="col-5">
+                              <label class="form-label small fw-bold">ชื่อรายวิชา</label>
+                              <input type="text" name="name" class="form-control form-control-sm" value="{{ s.name }}" required>
+                            </div>
+                            <div class="col-3">
+                              <label class="form-label small fw-bold">หน่วยกิต</label>
+                              <input type="number" step="0.5" min="0" name="credits" class="form-control form-control-sm" value="{{ s.credits }}">
+                            </div>
+                          </div>
+                          <div class="row g-2 mb-2">
+                            <div class="col-3">
+                              <label class="form-label small">ก่อนกลางภาค</label>
+                              <input type="number" step="0.5" min="0" name="pre_midterm_max" class="form-control form-control-sm" value="{{ s.pre_midterm_max }}">
+                            </div>
+                            <div class="col-3">
+                              <label class="form-label small">กลางภาค</label>
+                              <input type="number" step="0.5" min="0" name="midterm_max" class="form-control form-control-sm" value="{{ s.midterm_max }}">
+                            </div>
+                            <div class="col-3">
+                              <label class="form-label small">หลังกลางภาค</label>
+                              <input type="number" step="0.5" min="0" name="post_midterm_max" class="form-control form-control-sm" value="{{ s.post_midterm_max }}">
+                            </div>
+                            <div class="col-3">
+                              <label class="form-label small">ปลายภาค</label>
+                              <input type="number" step="0.5" min="0" name="final_max" class="form-control form-control-sm" value="{{ s.final_max }}">
+                            </div>
+                          </div>
+                          <div class="form-check form-switch mt-2">
+                            <input class="form-check-input" type="checkbox" name="is_active" value="1" id="isActive{{ s.id }}" {% if s.is_active %}checked{% endif %}>
+                            <label class="form-check-label small" for="isActive{{ s.id }}">เปิดให้นักเรียนเห็นและกรอกคะแนนวิชานี้</label>
+                          </div>
+                        </div>
+                        <div class="modal-footer py-2">
+                          <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">ยกเลิก</button>
+                          <button type="submit" class="btn btn-primary btn-sm">บันทึกการแก้ไข</button>
+                        </div>
+                      </form>
+                    </div>
+                  </div>
+                </div>
+                {% empty %}
+                <tr>
+                  <td colspan="7" class="text-center text-muted py-4">ยังไม่มีรายวิชาในภาคเรียนที่ {{ selected_semester }} — เพิ่มรายวิชาด้านซ้ายได้เลย</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 2: นำเข้า GPA & สรุปกลุ่มทางสถิติ -->
+  <div class="tab-pane fade" id="tabGpaStats" role="tabpanel">
+    <div id="statSummary"></div>
+    <div class="row g-3 mb-3">
+      <!-- นำเข้าแบบวางข้อความ / Excel -->
+      <div class="col-lg-5">
+        <div class="card shadow-sm h-100">
+          <div class="card-header bg-light d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <strong><i class="bi bi-file-earmark-arrow-up me-1 text-primary"></i>นำเข้าเกรดเฉลี่ยรวม (ภาคเรียนที่ {{ selected_semester }})</strong>
+            <div class="d-flex gap-1">
+              <a href="{% url 'core:homeroom_grades_template' %}?semester={{ selected_semester }}" class="btn btn-outline-success btn-sm fw-semibold">
+                <i class="bi bi-file-earmark-arrow-down me-1"></i>Template (.xlsx)
+              </a>
+              <a href="{% url 'core:homeroom_grades_template' %}?semester={{ selected_semester }}&amp;fmt=csv" class="btn btn-outline-secondary btn-sm">
+                <i class="bi bi-filetype-csv me-1"></i>CSV
+              </a>
+            </div>
+          </div>
+          <div class="card-body">
+            <div class="small text-muted mb-2">
+              สลับลำดับคอลัมน์ได้ (<code>เลขประจำตัว</code>, <code>เกรดเฉลี่ย</code>, <code>หมายเหตุ</code>)
+            </div>
+            {% if import_unknown_ids %}
+              <div class="alert alert-warning py-2 small">
+                <strong><i class="bi bi-exclamation-triangle-fill me-1"></i>ไม่พบเลขประจำตัวนักเรียนในห้อง:</strong>
+                {{ import_unknown_ids|join:", " }}
+                <div class="mt-1">ต้องการนำเข้าเฉพาะรายการที่มีตัวตนในห้องหรือไม่?</div>
+              </div>
+            {% endif %}
+            <form method="post" enctype="multipart/form-data">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="import_gpa_batch">
+              <input type="hidden" name="semester" value="{{ selected_semester }}">
+              {% if import_unknown_ids %}
+                <input type="hidden" name="confirm_partial" value="1">
+              {% endif %}
+              <div class="mb-2">
+                <label class="form-label small fw-bold">วางข้อมูล (เลขประจำตัว เกรด [หมายเหตุ])</label>
+                <textarea name="import_text" rows="5" class="form-control form-control-sm font-monospace" placeholder="51401 3.75&#10;51440 3.20&#10;51454, 2.85, ต้องติดตาม">{{ import_draft_text }}</textarea>
+              </div>
+              <div class="mb-3">
+                <label class="form-label small fw-bold">หรืออัปโหลดไฟล์ (.xlsx / .xlsm / .csv)</label>
+                <input type="file" name="import_file" accept=".xlsx,.xlsm,.csv" class="form-control form-control-sm">
+              </div>
+              <div class="d-flex gap-2">
+                <button type="submit" class="btn btn-primary btn-sm flex-grow-1">
+                  <i class="bi bi-cloud-upload me-1"></i>{% if import_unknown_ids %}ยืนยันนำเข้าเฉพาะที่พบ{% else %}นำเข้าเกรดเฉลี่ย{% endif %}
+                </button>
+              </div>
+            </form>
+            <form method="post" class="mt-2" onsubmit="return confirm('ล้างข้อมูลเกรดเฉลี่ย ภาคเรียนที่ {{ selected_semester }} ทั้งหมด?');">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="clear_term_gpa">
+              <input type="hidden" name="semester" value="{{ selected_semester }}">
+              <button type="submit" class="btn btn-outline-danger btn-sm w-100">
+                <i class="bi bi-trash me-1"></i>ล้างเกรดเฉลี่ย เทอม {{ selected_semester }}
+              </button>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      <!-- แก้ไขเกรดเฉลี่ยรายบุคคล -->
+      <div class="col-lg-7">
+        <div class="card shadow-sm h-100">
+          <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="save_gpa_manual">
+            <input type="hidden" name="semester" value="{{ selected_semester }}">
+            <div class="card-header bg-light d-flex justify-content-between align-items-center">
+              <strong><i class="bi bi-table me-1"></i>บันทึก/แก้ไขเกรดเฉลี่ยรายบุคคล (เทอม {{ selected_semester }})</strong>
+              <button type="submit" class="btn btn-primary btn-sm">
+                <i class="bi bi-save me-1"></i>บันทึกเกรดทั้งหมด
+              </button>
+            </div>
+            <div class="table-responsive" style="max-height:360px;">
+              <table class="table table-sm table-hover align-middle mb-0">
+                <thead class="table-light sticky-top">
+                  <tr>
+                    <th class="text-center">เลขที่</th>
+                    <th>เลขประจำตัว</th>
+                    <th>ชื่อ - นามสกุล</th>
+                    <th style="width:105px;">GPA เทอม {{ selected_semester }}</th>
+                    <th>กลุ่มสถิติ</th>
+                    <th>หมายเหตุ</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for item in student_gpa_inputs %}
+                  <tr>
+                    <td class="text-center small">{{ item.student.class_number|default:"-" }}</td>
+                    <td class="small font-monospace">{{ item.student.student_id }}</td>
+                    <td class="small fw-semibold">{{ item.student.get_full_name }}</td>
+                    <td>
+                      <input type="number" step="0.01" min="0" max="4" name="gpa_{{ item.student.id }}"
+                             value="{{ item.gpa_val }}" class="form-control form-control-sm text-center" placeholder="0.00-4.00">
+                    </td>
+                    <td>
+                      {% if item.stat_row %}
+                        <span class="badge bg-{{ item.stat_row.tier_badge }}">{{ item.stat_row.tier_label }}</span>
+                      {% else %}
+                        <span class="text-muted small">-</span>
+                      {% endif %}
+                    </td>
+                    <td>
+                      <input type="text" name="note_{{ item.student.id }}" value="{{ item.note }}" class="form-control form-control-sm" placeholder="หมายเหตุ">
+                    </td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- สรุปผลทางสถิติ 5 ระดับ -->
+    {% if selected_semester == '2' %}
+      <div class="alert alert-info py-2 small mb-3">
+        <i class="bi bi-info-circle-fill me-1"></i>
+        <strong>โหมดภาคเรียนที่ 2:</strong> ระบบแสดงผลสรุป 2 ส่วน ได้แก่ <strong>1) สรุปเฉพาะภาคเรียนที่ 2</strong> และ <strong>2) สรุปรวม 2 ภาคเรียน (ภาคเรียนที่ 1 + ภาคเรียนที่ 2)</strong> โดยแบ่ง 5 กลุ่มด้วยค่าเฉลี่ยและส่วนเบี่ยงเบนมาตรฐาน (Mean ± SD)
+      </div>
+    {% endif %}
+
+    {% include 'homeroom/_grade_stats_block.html' with stats=active_term_stats chart_dom_id='gradeChartTerm' block_prefix='term' only %}
+
+    {% if selected_semester == '2' %}
+      <div class="mt-4">
+        {% include 'homeroom/_grade_stats_block.html' with stats=combined_stats chart_dom_id='gradeChartCombined' block_prefix='combined' only %}
+      </div>
+    {% endif %}
+  </div>
+
+  <!-- TAB 3: ติดตามคะแนนกลางภาคนักเรียน -->
+  <div class="tab-pane fade" id="tabMidtermTrack" role="tabpanel">
+    <div class="card shadow-sm">
+      <div class="card-header bg-light d-flex justify-content-between align-items-center">
+        <strong><i class="bi bi-clipboard2-data-fill me-1 text-primary"></i>ความคืบหน้าการกรอกคะแนนกลางภาคของนักเรียน (ภาคเรียนที่ {{ selected_semester }})</strong>
+        <span class="small text-muted">แสดงคะแนนก่อนกลางภาค + สอบกลางภาค และเกรดคาดการณ์ของนักเรียนแต่ละคน</span>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-sm table-bordered align-middle mb-0">
+          <thead class="table-light">
+            <tr>
+              <th class="text-center">เลขที่</th>
+              <th>เลขประจำตัว</th>
+              <th>ชื่อ - นามสกุล</th>
+              <th class="text-center">กรอกแล้ว</th>
+              {% for subj in active_subjects %}
+                <th class="text-center small">{{ subj.name }}<br><span class="text-muted fw-normal">เต็มกลางภาค {{ subj.pre_midterm_max|add:subj.midterm_max|floatformat:0 }}</span></th>
+              {% endfor %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in student_midterm_rows %}
+            <tr>
+              <td class="text-center small">{{ row.student.class_number|default:"-" }}</td>
+              <td class="small font-monospace">{{ row.student.student_id }}</td>
+              <td class="small fw-semibold">
+                {{ row.student.get_full_name }}
+                {% if row.total_subjects > 0 and row.filled_cnt < row.total_subjects %}
+                  <form method="post" class="d-inline ms-1">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="push_grade_student_waitlist">
+                    <input type="hidden" name="semester" value="{{ selected_semester }}">
+                    <input type="hidden" name="student_id" value="{{ row.student.id }}">
+                    <button type="submit" class="btn-waitlist-star py-0 px-1" style="font-size:.7rem;" title="ส่งเข้าว่าที่ (ค้างกรอกคะแนน)">
+                      <span>✪</span>
+                    </button>
+                  </form>
+                {% endif %}
+              </td>
+              <td class="text-center">
+                <span class="badge {% if row.filled_cnt == row.total_subjects and row.total_subjects > 0 %}bg-success{% elif row.filled_cnt > 0 %}bg-warning text-dark{% else %}bg-light text-muted border{% endif %}">
+                  {{ row.filled_cnt }}/{{ row.total_subjects }}
+                </span>
+              </td>
+              {% for c in row.cells %}
+                <td class="text-center small">
+                  {% if c.has_midterm_input %}
+                    <strong>{{ c.earned_midterm|floatformat:1 }}</strong>/{{ c.mid_total_max|floatformat:0 }}
+                    {% if c.has_projected %}
+                      <span class="badge bg-info text-dark ms-1">{{ c.projected_grade_label }}</span>
+                    {% endif %}
+                  {% else %}
+                    <span class="text-muted">-</span>
+                  {% endif %}
+                </td>
+              {% endfor %}
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/chart.umd.min.js' %}"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  // คำนวณผลรวมสัดส่วนคะแนนฟอร์มเพิ่มวิชา
+  const wInputs = document.querySelectorAll('.add-weight-input');
+  const wBadge = document.getElementById('addWeightTotalBadge');
+  function updateWeightSum() {
+    if (!wBadge) return;
+    let sum = 0;
+    wInputs.forEach(inp => { sum += parseFloat(inp.value || '0') || 0; });
+    wBadge.textContent = 'รวม ' + sum;
+    wBadge.className = 'badge ' + (Math.abs(sum - 100) < 0.01 ? 'bg-success' : 'bg-warning text-dark');
+  }
+  wInputs.forEach(inp => inp.addEventListener('input', updateWeightSum));
+  updateWeightSum();
+
+  // เปิด tab ตาม hash (#statSummary)
+  if (window.location.hash === '#statSummary') {
+    const btn = document.getElementById('tab-gpa-btn');
+    if (btn && window.bootstrap) new bootstrap.Tab(btn).show();
+  }
+
+  // วาดกราฟสรุป 5 กลุ่มทางสถิติ
+  if (typeof Chart !== 'undefined') {
+    document.querySelectorAll('canvas[data-grade-chart]').forEach(canvas => {
+      const labels = JSON.parse(canvas.dataset.labels || '[]');
+      const counts = JSON.parse(canvas.dataset.counts || '[]');
+      const colors = JSON.parse(canvas.dataset.colors || '[]');
+      new Chart(canvas.getContext('2d'), {
+        type: 'bar',
+        data: {
+          labels: labels,
+          datasets: [{
+            label: 'จำนวนนักเรียน (คน)',
+            data: counts,
+            backgroundColor: colors,
+            borderRadius: 6,
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } }
+        }
+      });
+    });
+  }
+});
+</script>
+{% endblock %}

@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+{% block title %}ข้อมูลการติดต่อ (ห้องของฉัน){% endblock %}
+{% block extra_css %}
+<style>
+  .contact-sheet-table th,
+  .contact-sheet-table td {
+    font-size: 0.82rem;
+    vertical-align: middle;
+    border-color: #334155 !important;
+  }
+  .contact-sheet-title {
+    font-size: 1.05rem;
+    font-weight: 700;
+    text-align: center;
+    background: #fff;
+    border: 1px solid #334155;
+    border-bottom: none;
+    padding: 0.45rem 0.75rem;
+  }
+  .phone-stu { color: #1e3a8a; font-weight: 700; }
+  .phone-parent { color: #334155; }
+  .phone-guard { color: #15803d; font-weight: 700; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <h3 class="mb-0"><i class="bi bi-telephone-fill me-2 text-primary"></i>ข้อมูลการติดต่อ (ห้องของฉัน)</h3>
+    {% if hr_cls %}
+      <small class="text-muted">ห้อง: <strong>{{ hr_cls.name }} ({{ hr_cls.code }})</strong> · ปีการศึกษา {{ cur_yr }} · แสดงทั้งหมด {{ total_students }} คน (จัดหน้าแผ่นละ 20 คน รวมใน 1 Sheet)</small>
+    {% endif %}
+  </div>
+  <div class="d-flex flex-wrap gap-2 align-items-center">
+    {% if hr_code and incomplete_contact_count > 0 %}
+    <form method="post" class="d-inline">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="push_contacts_incomplete_waitlist">
+      <button type="submit" class="btn-waitlist-star" title="ส่งนักเรียนที่เบอร์ติดต่อไม่ครบเข้าว่าที่">
+        <span>✪</span><span class="wl-star-label">เบอร์ติดต่อไม่ครบ ({{ incomplete_contact_count }})</span>
+      </button>
+    </form>
+    {% endif %}
+    {% if hr_code %}
+      <a href="?export=xlsx" class="btn btn-success btn-sm"><i class="bi bi-file-earmark-excel-fill me-1"></i>ส่งออก Excel (แผ่นละ 20 คน)</a>
+    {% endif %}
+    <a href="{% url 'core:homeroom_dashboard' %}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left me-1"></i>กลับแดชบอร์ด</a>
+  </div>
+</div>
+
+{% if not hr_code %}
+<div class="alert alert-warning">ยังไม่ได้กำหนด ชั้น/ห้อง ประจำชั้น ใน <a href="{% url 'core:admin_oauth_settings' %}">ตั้งค่าระบบ</a></div>
+{% else %}
+
+<!-- ตั้งค่าครูที่ปรึกษา + ค้นหา -->
+<div class="card shadow-sm mb-3">
+  <div class="card-body py-2">
+    <div class="row g-2 align-items-center">
+      <div class="col-lg-7 small">
+        <span class="fw-semibold text-secondary"><i class="bi bi-person-lines-fill me-1 text-success"></i>ครูที่ปรึกษาบนหัวตารางทุกหน้า:</span>
+        <span class="ms-1">{% if advisors_line %}{{ advisors_line }}{% else %}<span class="text-muted">ยังไม่ได้กรอกข้อมูลครูที่ปรึกษา</span>{% endif %}</span>
+        <a href="{% url 'core:homeroom_settings' %}#hrSetAdvisors" class="btn btn-outline-primary btn-sm py-0 px-2 ms-2">
+          <i class="bi bi-pencil-fill me-1"></i>ตั้งค่าครูที่ปรึกษา
+        </a>
+      </div>
+      <div class="col-lg-5">
+        <form method="get" class="d-flex gap-2">
+          <input type="text" name="q" value="{{ q }}" class="form-control form-control-sm" placeholder="ค้นหาชื่อ, ชื่อเล่น, เลขประจำตัว, เบอร์โทร...">
+          <button type="submit" class="btn btn-outline-primary btn-sm text-nowrap"><i class="bi bi-search me-1"></i>ค้นหา</button>
+          {% if q %}
+            <a href="{% url 'core:homeroom_contacts' %}" class="btn btn-outline-secondary btn-sm">ล้าง</a>
+          {% endif %}
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ตารางพรีวิวแบ่งแผ่นละ 20 คน -->
+{% for pg in pages_data %}
+<div class="card shadow-sm mb-4">
+  <div class="card-header bg-light d-flex justify-content-between align-items-center py-2">
+    <span class="fw-bold small text-secondary"><i class="bi bi-file-earmark-spreadsheet me-1"></i>แผ่นที่ {{ pg.page_no }} (ลำดับที่ {{ pg.start_idx }}–{{ pg.end_idx }})</span>
+    <span class="badge bg-secondary">{{ pg.rows|length }} / 20 คน</span>
+  </div>
+  <div class="card-body p-2">
+    <div class="contact-sheet-title">
+      หมายเลขโทรศัพท์ ครอบครัว {{ room_short }} ปีการศึกษา {{ cur_yr }}
+    </div>
+    <div class="text-center small fw-semibold py-1 px-2 border border-bottom-0 bg-light" style="border-color:#334155 !important;">
+      ครูที่ปรึกษา: {% if advisors_line %}{{ advisors_line }}{% else %}-{% endif %}
+    </div>
+    <div class="table-responsive">
+      <table class="table table-sm table-bordered contact-sheet-table mb-0">
+        <thead class="table-light text-center">
+          <tr>
+            <th style="width:45px;">เลขที่</th>
+            <th style="width:65px;">เลขปจต.</th>
+            <th colspan="3">นักเรียน</th>
+            <th colspan="2">คุณพ่อ</th>
+            <th colspan="2">คุณแม่</th>
+            <th colspan="3">ผู้ปกครอง</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in pg.rows %}
+          <tr>
+            <td class="text-center fw-bold">{{ r.class_number }}</td>
+            <td class="text-center fw-bold">{{ r.student_id }}</td>
+            <td>
+              {{ r.full_name }}
+              {% if r.is_contact_incomplete %}
+                <form method="post" class="d-inline ms-1">
+                  {% csrf_token %}
+                  <input type="hidden" name="action" value="push_contact_student_waitlist">
+                  <input type="hidden" name="student_id" value="{{ r.student.id }}">
+                  <button type="submit" class="btn-waitlist-star py-0 px-1" style="font-size:.7rem;" title="ส่งเข้าว่าที่ (เบอร์ติดต่อไม่ครบ)">
+                    <span>✪</span>
+                  </button>
+                </form>
+              {% endif %}
+            </td>
+            <td class="text-center">{{ r.nickname }}</td>
+            <td class="text-center text-nowrap phone-stu">{{ r.phone }}</td>
+            <td>{{ r.father_name }}</td>
+            <td class="text-center text-nowrap phone-parent">{{ r.father_phone }}</td>
+            <td>{{ r.mother_name }}</td>
+            <td class="text-center text-nowrap phone-parent">{{ r.mother_phone }}</td>
+            <td>{{ r.guardian_name }}</td>
+            <td class="text-center text-nowrap phone-guard">{{ r.guardian_phone }}</td>
+            <td class="text-center text-nowrap">{{ r.guardian_relation }}</td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="12" class="text-center text-muted py-3">(แผ่นว่างสำรองใน Excel สำหรับจัดหน้าครบ 2 แผ่นใน 1 Sheet)</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endfor %}
+
+{% endif %}
+{% endblock %}

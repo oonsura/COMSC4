@@ -1,0 +1,155 @@
+{% extends 'base.html' %}
+{% block title %}สร้างสรุปการลงคะแนน - {{ effective_site_title|default:site_setting.site_title }}{% endblock %}
+{% block page_header %}การทำงาน — สร้างสรุปการลงคะแนน{% endblock %}
+{% block content %}
+{% include 'homeroom/_assessment_section_tabs.html' %}
+
+<div class="card shadow-sm mb-4">
+  <div class="card-header bg-primary text-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <span class="fw-bold"><i class="bi bi-plus-circle-fill me-2"></i>สร้างสรุปการลงคะแนนใหม่</span>
+    <span class="badge bg-light text-dark">ส่งออก Word &amp; PDF</span>
+  </div>
+  <div class="card-body">
+    <form method="post" enctype="multipart/form-data">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="create_report">
+      <div class="row g-3">
+        <div class="col-md-6">
+          <label class="form-label small fw-bold">ชื่อรายงาน / โครงการ <span class="text-danger">*</span></label>
+          <input type="text" name="title" class="form-control fw-bold" placeholder="เช่น โครงการบรรพชาสามเณร ปีการศึกษา 2569" required>
+        </div>
+        <div class="col-md-3">
+          <label class="form-label small fw-bold">ชื่อย่อย / ช่วง (ปฐมบท / ปัจฉิมบท)</label>
+          <input type="text" name="subtitle" class="form-control" placeholder="เช่น ปฐมบท">
+        </div>
+        <div class="col-md-3">
+          <label class="form-label small fw-bold">วันที่จัดกิจกรรม</label>
+          <input type="text" name="event_date_text" class="form-control" placeholder="เช่น วันที่ 8 – 22 มีนาคม 2569">
+        </div>
+
+        <div class="col-md-4">
+          <label class="form-label small fw-bold">หน่วยงาน / โรงเรียน</label>
+          <input type="text" name="organization_name" class="form-control" value="โรงเรียนเทพศิรินทร์">
+        </div>
+        <div class="col-md-4">
+          <label class="form-label small fw-bold">จัดทำโดย</label>
+          <input type="text" name="prepared_by" class="form-control" value="ศูนย์คอมพิวเตอร์โรงเรียนเทพศิรินทร์">
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small fw-bold">ปีการศึกษา (เช็ค DB)</label>
+          <select name="academic_year" class="form-select">
+            {% for y in academic_years %}
+              <option value="{{ y }}" {% if y == cur_yr %}selected{% endif %}>{{ y }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small fw-bold">สีกราฟแท่ง</label>
+          <input type="color" name="chart_color_hex" class="form-control form-control-color w-100" value="#b45349">
+        </div>
+
+        <div class="col-md-6">
+          <label class="form-label small fw-bold"><i class="bi bi-ui-checks text-primary me-1"></i>ลิงก์ Google Form</label>
+          <input type="url" name="google_form_url" class="form-control" placeholder="https://docs.google.com/forms/d/...">
+        </div>
+        <div class="col-md-6">
+          <label class="form-label small fw-bold"><i class="bi bi-file-earmark-spreadsheet text-success me-1"></i>ลิงก์ Google Sheet (แชร์ทุกคนที่มีลิงก์)</label>
+          <input type="url" name="google_sheet_url" class="form-control" placeholder="https://docs.google.com/spreadsheets/d/...">
+        </div>
+
+        <div class="col-md-4">
+          <label class="form-label small fw-bold"><i class="bi bi-shield-fill text-warning me-1"></i>โลโก้หน้าปก (ไม่บังคับ)</label>
+          <input type="file" name="logo_image" accept="image/*" class="form-control form-control-sm">
+        </div>
+        <div class="col-md-4">
+          <label class="form-label small fw-bold"><i class="bi bi-images text-info me-1"></i>รูปภาพหน้าปก (เลือกได้หลายรูป)</label>
+          <input type="file" name="cover_images" accept="image/*" multiple class="form-control form-control-sm">
+        </div>
+        <div class="col-md-4">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-1 mb-1">
+            <label class="form-label small fw-bold mb-0"><i class="bi bi-upload me-1"></i>อัปโหลดไฟล์ (.xlsx / .xlsm / .csv)</label>
+            <div class="d-flex gap-1">
+              <a href="{% url 'core:teacher_vote_summary_template' %}" class="btn btn-outline-success btn-sm py-0 px-2" style="font-size:0.75rem;">
+                <i class="bi bi-file-earmark-arrow-down me-1"></i>Template (.xlsx)
+              </a>
+              <a href="{% url 'core:teacher_vote_summary_template' %}?fmt=csv" class="btn btn-outline-secondary btn-sm py-0 px-2" style="font-size:0.75rem;">CSV</a>
+            </div>
+          </div>
+          <input type="file" name="uploaded_data_file" accept=".xlsx,.xlsm,.csv" class="form-control form-control-sm">
+          <div class="text-muted" style="font-size:0.72rem;">สลับลำดับคอลัมน์ได้ ระบบจับคู่ตามชื่อหัวข้อ</div>
+        </div>
+      </div>
+
+      <div class="mt-3 d-flex justify-content-end">
+        <button type="submit" class="btn btn-primary fw-bold px-4">
+          <i class="bi bi-check2-circle me-1"></i>สร้างสรุปการลงคะแนน &amp; ดึงข้อมูล
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="card shadow-sm">
+  <div class="card-header bg-light d-flex justify-content-between align-items-center">
+    <span class="fw-bold"><i class="bi bi-folder2-open me-2 text-primary"></i>รายการสรุปการลงคะแนนทั้งหมด ({{ reports|length }} รายการ)</span>
+  </div>
+  <div class="card-body">
+    {% if reports %}
+    <div class="row g-3">
+      {% for r in reports %}
+      <div class="col-md-6 col-xl-4">
+        <div class="card h-100 border shadow-sm">
+          {% with first_img=r.cover_images.first %}
+          {% if first_img %}
+          <img src="{{ first_img.image.url }}" class="card-img-top" style="height:150px; object-fit:cover;" alt="{{ r.title }}">
+          {% endif %}
+          {% endwith %}
+          <div class="card-body d-flex flex-column">
+            <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
+              <h6 class="fw-bold mb-0">{{ r.title }} {% if r.subtitle %}<span class="text-primary">{{ r.subtitle }}</span>{% endif %}</h6>
+              <span class="badge bg-info-subtle text-info-emphasis border">{{ r.academic_year }}</span>
+            </div>
+            {% if r.event_date_text %}<div class="small text-muted mb-2">{{ r.event_date_text }}</div>{% endif %}
+            <div class="d-flex flex-wrap gap-1 mb-3 small">
+              <span class="badge bg-secondary-subtle text-dark">{{ r.questions.count }} หัวข้อ</span>
+              <span class="badge bg-success-subtle text-success">{{ r.get_cached_rows|length }} คำตอบ</span>
+              <span class="badge bg-warning-subtle text-dark">{{ r.cover_images.count }} ภาพหน้าปก</span>
+            </div>
+            <div class="d-flex flex-wrap gap-2 mb-3 small">
+              {% if r.google_form_url %}
+              <a href="{{ r.google_form_url }}" target="_blank" rel="noopener" class="text-decoration-none"><i class="bi bi-box-arrow-up-right me-1"></i>Google Form</a>
+              {% endif %}
+              {% if r.google_sheet_url %}
+              <a href="{{ r.google_sheet_url }}" target="_blank" rel="noopener" class="text-success text-decoration-none"><i class="bi bi-file-earmark-spreadsheet me-1"></i>Google Sheet</a>
+              {% endif %}
+            </div>
+            <div class="mt-auto d-flex flex-wrap gap-1">
+              <a href="{% url 'core:teacher_vote_summary_detail' r.id %}" class="btn btn-sm btn-primary fw-bold flex-grow-1">
+                <i class="bi bi-sliders me-1"></i>จัดการ / ดูสรุป
+              </a>
+              <a href="{% url 'core:teacher_vote_summary_export' r.id 'docx' %}" class="btn btn-sm btn-outline-primary fw-bold" title="ส่งออก Word">
+                <i class="bi bi-file-earmark-word"></i> Word
+              </a>
+              <a href="{% url 'core:teacher_vote_summary_export' r.id 'pdf' %}" class="btn btn-sm btn-outline-danger fw-bold" title="ส่งออก PDF">
+                <i class="bi bi-file-earmark-pdf"></i> PDF
+              </a>
+              <form method="post" class="d-inline" onsubmit="return confirm('ลบรายงานสรุปการลงคะแนนนี้ใช่หรือไม่?');">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="delete_report">
+                <input type="hidden" name="report_id" value="{{ r.id }}">
+                <button type="submit" class="btn btn-sm btn-outline-secondary" title="ลบ"><i class="bi bi-trash"></i></button>
+              </form>
+            </div>
+          </div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="alert alert-light border text-center mb-0">
+      ยังไม่มีรายงานสรุปการลงคะแนน — กรอกแบบฟอร์มด้านบนเพื่อสร้างรายงานแรกได้เลยครับ
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

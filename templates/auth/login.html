@@ -1,16 +1,16 @@
-<!DOCTYPE html>
+{% load static %}<!DOCTYPE html>
 <html lang="th">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>เข้าสู่ระบบ - {{ site_setting.site_title|default:"COMSC4 DEBSIRIN" }}</title>
-  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet">
-  <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <title>เข้าสู่ระบบ - {{ effective_site_title|default:site_setting.site_title }}</title>
+  <link href="{% static 'vendor/bootstrap/bootstrap.min.css' %}" rel="stylesheet">
+  <link href="{% static 'vendor/bootstrap-icons/bootstrap-icons.min.css' %}" rel="stylesheet">
+  <link href="{% static 'vendor/fonts/sarabun.css' %}" rel="stylesheet">
   <style>
     * { font-family: 'Sarabun', sans-serif; }
     body {
-      background: linear-gradient(135deg, #064e3b 0%, #14532d 50%, #1e3a8a 100%);
+      background: linear-gradient(135deg, {{ theme_colors.teacher_sidebar_bg_1|default:"#0f4c5c" }} 0%, {{ theme_colors.teacher_sidebar_bg_2|default:"#1a759f" }} 50%, {{ theme_colors.student_sidebar_bg_1|default:"#14532d" }} 100%);
       min-height: 100vh;
       display: flex;
       align-items: center;
@@ -26,7 +26,7 @@
       box-shadow: 0 25px 65px rgba(0,0,0,0.38);
     }
     .oauth-panel {
-      background: linear-gradient(160deg, #f0fdf4 0%, #fefce8 100%);
+      background: linear-gradient(160deg, {{ theme_colors.student_checkin_bg|default:"#f0fdf4" }} 0%, {{ theme_colors.student_card_header_bg|default:"#fefce8" }} 100%);
       border-right: 1px solid #e2e8f0;
       padding: 2.2rem;
     }
@@ -35,28 +35,34 @@
       background: #ffffff;
     }
     .btn-google {
-      background: #fff;
-      border: 2px solid #16a34a;
-      color: #14532d;
+      background: #ffffff;
+      border: 1.5px solid #dadce0;
+      color: #1f2937;
       font-weight: 700;
       border-radius: 12px;
-      padding: 0.75rem 1rem;
-      transition: all 0.2s;
+      padding: 0.8rem 1.1rem;
+      transition: all 0.2s ease;
     }
     .btn-google:hover {
-      background: #16a34a;
-      color: #fff;
+      background: #f8fafc;
+      border-color: {{ theme_colors.student_primary|default:"#16a34a" }};
+      color: #0f172a;
+      box-shadow: 0 6px 18px rgba(15, 23, 42, 0.12) !important;
+      transform: translateY(-1px);
     }
   </style>
 </head>
 <body>
 <div class="login-box">
-  <div class="bg-dark text-white px-4 py-3 d-flex flex-wrap justify-content-between align-items-center">
+  <div class="text-white px-4 py-3 d-flex flex-wrap justify-content-between align-items-center"
+       style="background: linear-gradient(90deg, {{ theme_colors.teacher_primary|default:'#0284c7' }}, {{ theme_colors.student_primary|default:'#16a34a' }});">
     <div class="d-flex align-items-center gap-2">
       <span class="badge bg-warning text-dark fw-bold">DEBSIRIN</span>
-      <h5 class="mb-0 fw-bold">{{ site_setting.site_title }} — ระบบจัดการการเรียนการสอนวิทยาการคำนวณ</h5>
+      <h5 class="mb-0 fw-bold">{{ effective_site_title|default:site_setting.site_title }}</h5>
     </div>
-    <span class="small text-warning"><i class="bi bi-shield-check me-1"></i>รองรับ 1-Session Guard &amp; Google OAuth @{{ site_setting.allowed_oauth_domain }}</span>
+    <span class="badge bg-light text-dark fw-bold">
+      ภาคเรียนที่ {{ current_semester|default:"2" }} ({{ effective_site_title|default:site_setting.site_title }})
+    </span>
   </div>
 
   {% if messages %}
@@ -70,63 +76,58 @@
   {% endif %}
 
   <div class="row g-0">
-    <!-- ฝั่งซ้าย: นักเรียนล็อกอินด้วย Google OAuth (@debsirin.ac.th) ตามสเปก A.1 -->
-    <div class="col-lg-6 oauth-panel">
-      <div class="d-flex align-items-center gap-2 mb-2">
-        <span class="fw-bold text-success">สำหรับนักเรียน (Google OAuth)</span>
-      </div>
-      <h5 class="fw-bold text-dark mb-2">เข้าสู่ระบบด้วยบัญชี Google โรงเรียน</h5>
+    <!-- ฝั่งซ้าย: เข้าสู่ระบบด้วย Google องค์กรเพื่อการศึกษาจริง -->
+    <div class="col-lg-6 oauth-panel d-flex flex-column justify-content-center">
+      <div class="fw-bold text-success small mb-1">สำหรับนักเรียน และครู/ผู้ดูแลระบบ</div>
+      <h5 class="fw-bold text-dark mb-2">เข้าสู่ระบบด้วยบัญชี Google องค์กรเพื่อการศึกษา</h5>
       <p class="small text-secondary mb-3">
-        ใช้อีเมลโรงเรียนรูปแบบ <code>s[เลขประจำตัว 5 หลัก]@{{ site_setting.allowed_oauth_domain }}</code><br>
-        ตัวอย่าง: เลขประจำตัว <b>51443</b> → <code>s51443@{{ site_setting.allowed_oauth_domain }}</code>
+        ระบบจะส่งไปยืนยันตัวตนกับ <strong>Google จริง</strong> เพื่อตรวจสอบว่าเป็นเจ้าของบัญชี
+        <code>@{{ site_setting.allowed_oauth_domain }}</code> จริง<br>
+        <span class="text-muted">(นักเรียนใช้รูปแบบ <code>s[เลขประจำตัว 5 หลัก]@{{ site_setting.allowed_oauth_domain }}</code>)</span>
       </p>
 
-      <form method="post" action="{% url 'core:google_oauth_login' %}">
-        {% csrf_token %}
-        <div class="mb-3">
-          <label class="form-label fw-semibold small">อีเมล Google โรงเรียนเทพศิรินทร์</label>
-          <div class="input-group">
-            <span class="input-group-text bg-white text-danger"><i class="bi bi-google"></i></span>
-            <input type="email" name="google_email" id="googleEmailInput" class="form-control form-control-lg"
-                   placeholder="เช่น s51443@{{ site_setting.allowed_oauth_domain }}" value="s51443@{{ site_setting.allowed_oauth_domain }}" required>
-          </div>
-          <div class="form-text">ระบบจะตรวจสอบโดเมน <code>@{{ site_setting.allowed_oauth_domain }}</code> และแยกเลขประจำตัว 5 หลักอัตโนมัติ</div>
+      {% if google_oauth_configured %}
+        <a href="{% url 'core:google_oauth_login' %}{% if next_url %}?next={{ next_url|urlencode }}{% endif %}"
+           class="btn btn-google w-100 shadow-sm d-flex align-items-center justify-content-center gap-2"
+           id="googleOAuthSignInBtn">
+          <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true">
+            <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+            <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+            <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+            <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+          </svg>
+          <span>เข้าสู่ระบบด้วย Google (@{{ site_setting.allowed_oauth_domain }})</span>
+        </a>
+        <div class="small text-muted mt-2 text-center">
+          <i class="bi bi-shield-lock-fill text-success me-1"></i>กดปุ่มเพื่อยืนยันตัวตนผ่าน Google OAuth 2.0 / OIDC (PKCE)
         </div>
-        <button type="submit" class="btn btn-google w-100 shadow-sm mb-3">
-          <i class="bi bi-google me-2"></i>ดำเนินการต่อด้วย Google (@{{ site_setting.allowed_oauth_domain }})
+      {% else %}
+        <button type="button" class="btn btn-outline-secondary w-100 py-2 fw-bold" disabled>
+          <i class="bi bi-google me-2"></i>เข้าสู่ระบบด้วย Google (@{{ site_setting.allowed_oauth_domain }})
         </button>
-      </form>
-
-      <div class="border-top pt-3 mt-2">
-        <div class="small fw-bold text-dark mb-2"><i class="bi bi-lightning-charge-fill text-warning me-1"></i>คลิกเลือกบัญชีนักเรียนจริงในระบบเพื่อทดสอบรวดเร็ว:</div>
-        <div class="d-flex flex-wrap gap-1">
-          {% for st in sample_students %}
-          <button type="button" class="btn btn-sm btn-outline-secondary" onclick="fillStudentEmail('{{ st.email }}')">
-            {{ st.email|cut:"@debsirin.ac.th" }} ({{ st.first_name }})
-          </button>
-          {% endfor %}
+        <div class="alert alert-warning small mt-3 mb-0">
+          <i class="bi bi-exclamation-triangle-fill me-1"></i>
+          <strong>ยังไม่ได้ตั้งค่า Google OAuth Client ID / Client Secret:</strong>
+          กรุณากำหนดตัวแปร <code>GOOGLE_OAUTH_CLIENT_ID</code>, <code>GOOGLE_OAUTH_CLIENT_SECRET</code> และ <code>GOOGLE_OAUTH_REDIRECT_URI</code>
+          ใน Environment Variable (<code>.env</code>) หรือเมนูผู้ดูแลระบบ <em>ตั้งค่าทั่วไป สีธีม OAuth &amp; AI</em>
         </div>
-      </div>
+      {% endif %}
     </div>
 
-    <!-- ฝั่งขวา: ผู้ดูแล/ครู และ Admin และนักเรียนกรณีพิเศษ (Username / Password) -->
-    <div class="col-lg-6 staff-panel">
-      <div class="d-flex align-items-center gap-2 mb-2">
-        <span class="fw-bold text-primary">ผู้ดูแล / ครู / Admin และนักเรียนกรณีพิเศษ</span>
-      </div>
-      <h5 class="fw-bold text-dark mb-2">เข้าสู่ระบบด้วย Username และรหัสผ่าน</h5>
-      <p class="small text-secondary mb-3">
-        สำหรับผู้ดูแล/ครู และนักเรียนกรณีพิเศษที่ได้รับสิทธิ์ล็อกอินด้วยรหัสผ่าน (เช่น <code>99999 / 1234</code>)
-      </p>
+    <!-- ฝั่งขวา: ครูผู้สอน / Admin และบัญชีกรณีพิเศษ -->
+    <div class="col-lg-6 staff-panel d-flex flex-column justify-content-center">
+      <div class="fw-bold text-primary small mb-1">สำหรับครูผู้สอน / Admin</div>
+      <h5 class="fw-bold text-dark mb-3">เข้าสู่ระบบด้วย Username หรืออีเมล และรหัสผ่าน</h5>
 
       <form method="post" action="{% url 'core:login' %}">
         {% csrf_token %}
         <input type="hidden" name="login_mode" value="staff">
+        {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
         <div class="mb-3">
-          <label class="form-label fw-semibold small">ชื่อผู้ใช้ (Username หรือ รหัสนักเรียนกรณีพิเศษ)</label>
+          <label class="form-label fw-semibold small">ชื่อผู้ใช้ (Username) หรืออีเมล</label>
           <div class="input-group">
             <span class="input-group-text bg-light"><i class="bi bi-person-badge"></i></span>
-            <input type="text" name="username" id="staffUser" class="form-control" placeholder="admin, teacher หรือ 99999" required>
+            <input type="text" name="username" id="staffUser" class="form-control" placeholder="Username หรืออีเมล" required>
           </div>
         </div>
         <div class="mb-3">
@@ -137,36 +138,11 @@
           </div>
         </div>
         <button type="submit" class="btn btn-primary w-100 py-2 fw-bold rounded-3">
-          <i class="bi bi-box-arrow-in-right me-2"></i>เข้าสู่ระบบด้วยรหัสผ่าน
+          <i class="bi bi-box-arrow-in-right me-2"></i>เข้าสู่ระบบ
         </button>
       </form>
-
-      <div class="border-top pt-3 mt-4">
-        <div class="small fw-bold text-muted mb-2">บัญชีเริ่มต้นสำหรับทดสอบระบบ:</div>
-        <div class="d-flex flex-wrap gap-2">
-          <button type="button" class="btn btn-sm btn-outline-primary flex-fill" onclick="fillStaff('admin','1234')">
-            <i class="bi bi-shield-lock me-1"></i>Admin: <b>admin / 1234</b>
-          </button>
-          <button type="button" class="btn btn-sm btn-outline-info text-dark flex-fill" onclick="fillStaff('teacher','1234')">
-            <i class="bi bi-person-workspace me-1"></i>ครูผู้สอน: <b>teacher / 1234</b>
-          </button>
-          <button type="button" class="btn btn-sm btn-outline-warning text-dark w-100" onclick="fillStaff('99999','1234')">
-            <i class="bi bi-person-check-fill me-1"></i>นักเรียนกรณีพิเศษ: <b>99999 / 1234</b> (นายสมชาย ใจดี ม.4/1 เลขที่สุดท้าย)
-          </button>
-        </div>
-      </div>
     </div>
   </div>
 </div>
-
-<script>
-function fillStudentEmail(email) {
-  document.getElementById('googleEmailInput').value = email;
-}
-function fillStaff(u, p) {
-  document.getElementById('staffUser').value = u;
-  document.getElementById('staffPass').value = p;
-}
-</script>
 </body>
 </html>

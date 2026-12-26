@@ -1,0 +1,361 @@
+{% extends 'base.html' %}
+{% load static %}
+{% block title %}แบบวิเคราะห์ลักษณะ (44 ข้อ) — ห้องของฉัน ({{ hr_cls.name|default:hr_code }}){% endblock %}
+
+{% block extra_css %}
+<style>
+  .likert-scale-group {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 6px;
+  }
+  .likert-btn {
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    padding: 6px 4px;
+    text-align: center;
+    cursor: pointer;
+    background: #fff;
+    transition: all .15s;
+    font-size: .78rem;
+  }
+  .likert-btn:hover { background: #eff6ff; border-color: #60a5fa; }
+  .likert-radio:checked + .likert-btn {
+    background: #2563eb;
+    color: #fff;
+    border-color: #1d4ed8;
+    font-weight: 700;
+    box-shadow: 0 2px 6px rgba(37, 99, 235, .25);
+  }
+  .mbti-hero-badge {
+    font-size: 2.4rem;
+    letter-spacing: 3px;
+    font-weight: 800;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <h4 class="mb-0 fw-bold">
+      <i class="bi bi-stars text-primary me-2"></i>แบบวิเคราะห์ลักษณะ (บุคลิกภาพ &amp; ความทรหดอดทน 44 ข้อ)
+    </h4>
+    <div class="text-muted small">ห้อง {{ hr_cls.name|default:hr_code }} · ปีการศึกษา {{ cur_yr }} · Big Five (20 ข้อ) + MBTI (16 ข้อ) + Grit (8 ข้อ)</div>
+  </div>
+  {% if existing_response %}
+    <span class="badge bg-success fs-6"><i class="bi bi-check-circle-fill me-1"></i>ส่งแบบวิเคราะห์แล้ว</span>
+  {% else %}
+    <span class="badge bg-info text-dark fs-6">ยังไม่ได้ส่งแบบประเมิน</span>
+  {% endif %}
+</div>
+
+{% if config.instructions %}
+<div class="alert alert-info py-2 px-3 small mb-3">
+  <i class="bi bi-info-circle-fill me-1"></i>{{ config.instructions }}
+</div>
+{% endif %}
+
+<!-- ส่วนแสดงผลลัพธ์ (อัปเดตทันทีหลังกดส่ง JSON API หรือโหลดจาก DB) -->
+<div id="personalityResultBox" class="{% if not existing_response or not config.show_result_to_student %}d-none{% endif %} mb-4">
+  <div class="card shadow-sm border-primary border-opacity-25">
+    <div class="card-header bg-primary bg-opacity-10 d-flex justify-content-between align-items-center">
+      <strong class="text-primary"><i class="bi bi-person-lines-fill me-1"></i>ผลการวิเคราะห์ลักษณะของคุณ</strong>
+      <span class="small text-muted" id="resTimestampLabel">
+        {% if existing_response %}อัปเดตล่าสุด {{ existing_response.completed_at|date:"d/m/Y H:i" }}{% endif %}
+      </span>
+    </div>
+    <div class="card-body">
+      <div class="row g-3 align-items-stretch">
+        <!-- MBTI & Grit -->
+        <div class="col-lg-6">
+          <div class="border rounded p-3 mb-3 bg-light">
+            <div class="d-flex justify-content-between align-items-center">
+              <div>
+                <div class="small text-muted">แนวโน้มบุคลิกภาพ MBTI</div>
+                <div class="fw-bold text-primary fs-5" id="resMbtiTitle">-</div>
+              </div>
+              <span class="badge bg-primary mbti-hero-badge px-3 py-2" id="resMbtiType">----</span>
+            </div>
+            <p class="small mb-1 mt-2" id="resMbtiDesc">-</p>
+            <div class="small text-success fw-semibold" id="resMbtiTip"></div>
+            <div id="resMbtiAxes" class="mt-2 d-flex flex-column gap-1"></div>
+          </div>
+
+          <div class="border rounded p-3 bg-light">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+              <div>
+                <div class="small text-muted">ความทรหดอดทน &amp; เป้าหมายระยะยาว (GRIT)</div>
+                <div class="fw-bold fs-4 text-success"><span id="resGritScore">0.00</span> / 5.00</div>
+              </div>
+              <span class="badge bg-success fs-6" id="resGritLevel">-</span>
+            </div>
+            <div class="small mb-2" id="resGritDesc">-</div>
+            <div class="row g-2 small">
+              <div class="col-6">
+                <div class="bg-white border rounded p-2 text-center">
+                  <div class="text-muted">ความคงเส้นคงวา (CI)</div>
+                  <div class="fw-bold fs-6 text-primary" id="resGritCI">-</div>
+                </div>
+              </div>
+              <div class="col-6">
+                <div class="bg-white border rounded p-2 text-center">
+                  <div class="text-muted">ความเพียรพยายาม (PE)</div>
+                  <div class="fw-bold fs-6 text-success" id="resGritPE">-</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Big 5 Radar + Bars -->
+        <div class="col-lg-6">
+          <div class="border rounded p-3 h-100 d-flex flex-column">
+            <div class="fw-bold small text-primary mb-2">บุคลิกภาพ 5 องค์ประกอบ (Big Five Personality)</div>
+            <div style="height:240px;">
+              <canvas id="studentBig5Radar"></canvas>
+            </div>
+            <div id="resBig5List" class="mt-2 small d-flex flex-column gap-1"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ฟอร์มแบบสอบถาม 44 ข้อ -->
+{% if not config.is_open %}
+  <div class="alert alert-danger py-2">
+    <i class="bi bi-lock-fill me-1"></i>ขณะนี้ครูที่ปรึกษาปิดการทำแบบวิเคราะห์ลักษณะแล้ว
+  </div>
+{% elif existing_response and not config.allow_retake %}
+  <div class="alert alert-secondary py-2">
+    <i class="bi bi-check2-circle me-1"></i>คุณได้ส่งคำตอบครบ 44 ข้อเรียบร้อยแล้ว (ครูที่ปรึกษาตั้งค่าให้ส่งได้ 1 ครั้ง)
+  </div>
+{% else %}
+<form id="personality44Form" method="post" onsubmit="return submitPersonalityJson(event);">
+  {% csrf_token %}
+  <div class="card shadow-sm mb-3 sticky-top" style="top:10px; z-index:20;">
+    <div class="card-body py-2">
+      <div class="d-flex justify-content-between align-items-center small mb-1">
+        <span class="fw-bold text-primary">ความคืบหน้า: ตอบแล้ว <span id="ansProgressCount">0</span> / {{ questions|length }} ข้อ</span>
+        <span class="text-muted">1 = ไม่เห็นด้วยอย่างยิ่ง · 2 = ไม่เห็นด้วย · 3 = ปานกลาง · 4 = เห็นด้วย · 5 = เห็นด้วยอย่างยิ่ง</span>
+      </div>
+      <div class="progress" style="height:8px;">
+        <div class="progress-bar bg-primary" id="ansProgressBar" style="width:0%;"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="questionsListWrap"></div>
+
+  <div id="personalityApiAlert" class="d-none my-3"></div>
+
+  <div class="text-end my-3">
+    <button type="submit" id="btnSubmitPersonality" class="btn btn-primary px-4 fw-bold">
+      <i class="bi bi-send-check-fill me-1"></i>ส่งคำตอบและวิเคราะห์ผล 44 ข้อ
+    </button>
+  </div>
+</form>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/chart.umd.min.js' %}"></script>
+<script>
+const QUESTIONS_DATA = {{ questions_json|safe }};
+const EXISTING_ANSWERS = {{ existing_answers_json|safe }};
+const EXISTING_RESULT = {{ existing_result_json|safe }};
+const SHOW_RESULT_TO_STUDENT = {{ config.show_result_to_student|yesno:"true,false" }};
+const SUBMIT_API_URL = "{% url 'core:api_student_homeroom_personality_submit' %}";
+const CSRF_TOKEN = document.querySelector('#personality44Form [name=csrfmiddlewaretoken]')?.value || '';
+
+const SECTION_META = {
+  BIG5: { title: 'ส่วนที่ 1: บุคลิกภาพ 5 มิติ (Big Five · ข้อ 1–20)', badge: 'bg-primary' },
+  MBTI: { title: 'ส่วนที่ 2: แนวโน้มการรับรู้และตัดสินใจ (MBTI · ข้อ 21–36)', badge: 'bg-info text-dark' },
+  GRIT: { title: 'ส่วนที่ 3: ความมุ่งมั่นและความทรหดอดทน (Grit · ข้อ 37–44)', badge: 'bg-success' },
+};
+
+const LIKERT_LABELS = [
+  { val: 1, text: '1 น้อยที่สุด' },
+  { val: 2, text: '2 น้อย' },
+  { val: 3, text: '3 ปานกลาง' },
+  { val: 4, text: '4 มาก' },
+  { val: 5, text: '5 มากที่สุด' },
+];
+
+let big5Chart = null;
+
+function renderQuestionsForm() {
+  const wrap = document.getElementById('questionsListWrap');
+  if (!wrap) return;
+  let currentCat = '';
+  let html = '';
+  QUESTIONS_DATA.forEach(q => {
+    if (q.category !== currentCat) {
+      if (currentCat) html += '</div></div>';
+      currentCat = q.category;
+      const sm = SECTION_META[currentCat] || { title: currentCat, badge: 'bg-secondary' };
+      html += `<div class="card shadow-sm mb-3"><div class="card-header bg-light fw-bold"><span class="badge ${sm.badge} me-2">${currentCat}</span>${sm.title}</div><div class="card-body d-flex flex-column gap-2">`;
+    }
+    const saved = String(EXISTING_ANSWERS[String(q.id)] || '');
+    html += `
+      <div class="border rounded p-2 bg-light-subtle q-item-row" data-qid="${q.id}">
+        <div class="fw-semibold small mb-2">${q.id}. ${q.text}</div>
+        <div class="likert-scale-group">
+          ${LIKERT_LABELS.map(opt => `
+            <div>
+              <input type="radio" class="btn-check likert-radio" name="q_${q.id}" id="q_${q.id}_${opt.val}" value="${opt.val}" ${saved === String(opt.val) ? 'checked' : ''} required>
+              <label class="likert-btn w-100 d-block" for="q_${q.id}_${opt.val}">${opt.text}</label>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
+  });
+  if (currentCat) html += '</div></div>';
+  wrap.innerHTML = html;
+
+  wrap.querySelectorAll('.likert-radio').forEach(el => {
+    el.addEventListener('change', updateProgress);
+  });
+  updateProgress();
+}
+
+function updateProgress() {
+  const total = QUESTIONS_DATA.length;
+  let answered = 0;
+  QUESTIONS_DATA.forEach(q => {
+    if (document.querySelector(`input[name="q_${q.id}"]:checked`)) answered += 1;
+  });
+  const cntEl = document.getElementById('ansProgressCount');
+  const barEl = document.getElementById('ansProgressBar');
+  if (cntEl) cntEl.textContent = answered;
+  if (barEl) barEl.style.width = `${total ? Math.round(answered / total * 100) : 0}%`;
+}
+
+function renderResultDashboard(result) {
+  if (!result || !result.mbti) return;
+  const box = document.getElementById('personalityResultBox');
+  if (box && SHOW_RESULT_TO_STUDENT) box.classList.remove('d-none');
+
+  document.getElementById('resMbtiType').textContent = result.mbti.type;
+  document.getElementById('resMbtiTitle').textContent = result.mbti.title;
+  document.getElementById('resMbtiDesc').textContent = result.mbti.description;
+  document.getElementById('resMbtiTip').textContent = 'คำแนะนำ: ' + result.mbti.tip;
+
+  const axesWrap = document.getElementById('resMbtiAxes');
+  axesWrap.innerHTML = ['EI', 'SN', 'TF', 'JP'].map(axKey => {
+    const ax = result.mbti.axes[axKey];
+    return `
+      <div style="font-size:.76rem;">
+        <div class="d-flex justify-content-between">
+          <span>${ax.pos_label}</span>
+          <strong class="text-primary">${ax.letter} (${ax.preference_pct}%)</strong>
+          <span>${ax.neg_label}</span>
+        </div>
+        <div class="progress" style="height:6px;">
+          <div class="progress-bar bg-primary" style="width:${ax.pos_pct}%"></div>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  document.getElementById('resGritScore').textContent = Number(result.grit.overall).toFixed(2);
+  const gBadge = document.getElementById('resGritLevel');
+  gBadge.textContent = result.grit.level;
+  gBadge.className = `badge bg-${result.grit.badge} fs-6`;
+  document.getElementById('resGritDesc').textContent = result.grit.description;
+  document.getElementById('resGritCI').textContent = Number(result.grit.ci).toFixed(2);
+  document.getElementById('resGritPE').textContent = Number(result.grit.pe).toFixed(2);
+
+  const b5Keys = ['O', 'C', 'E', 'A', 'N'];
+  document.getElementById('resBig5List').innerHTML = b5Keys.map(k => {
+    const it = result.big5[k];
+    return `<div><b>${it.short}:</b> ${it.avg.toFixed(2)} (${it.level}) — <span class="text-muted">${it.description}</span></div>`;
+  }).join('');
+
+  if (typeof Chart !== 'undefined') {
+    const canvas = document.getElementById('studentBig5Radar');
+    if (big5Chart) big5Chart.destroy();
+    big5Chart = new Chart(canvas.getContext('2d'), {
+      type: 'radar',
+      data: {
+        labels: b5Keys.map(k => result.big5[k].short),
+        datasets: [{
+          label: 'คะแนนเฉลี่ย (เต็ม 5)',
+          data: b5Keys.map(k => result.big5[k].avg),
+          backgroundColor: 'rgba(37, 99, 235, 0.2)',
+          borderColor: '#2563eb',
+          pointBackgroundColor: '#2563eb',
+          borderWidth: 2,
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: { r: { min: 0, max: 5, ticks: { stepSize: 1 } } },
+        plugins: { legend: { display: false } }
+      }
+    });
+  }
+}
+
+async function submitPersonalityJson(ev) {
+  ev.preventDefault();
+  const alertEl = document.getElementById('personalityApiAlert');
+  const answers = {};
+  for (const q of QUESTIONS_DATA) {
+    const checked = document.querySelector(`input[name="q_${q.id}"]:checked`);
+    if (!checked) {
+      alertEl.className = 'alert alert-warning my-3 py-2 small';
+      alertEl.textContent = `กรุณาตอบคำถามข้อที่ ${q.id} ให้ครบก่อนส่ง`;
+      alertEl.classList.remove('d-none');
+      document.querySelector(`.q-item-row[data-qid="${q.id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return false;
+    }
+    answers[String(q.id)] = parseInt(checked.value, 10);
+  }
+
+  const btn = document.getElementById('btnSubmitPersonality');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch(SUBMIT_API_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRFToken': CSRF_TOKEN,
+      },
+      body: JSON.stringify({ answers }),
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      alertEl.className = 'alert alert-danger my-3 py-2 small';
+      alertEl.textContent = data.error || 'เกิดข้อผิดพลาดในการบันทึกข้อมูล';
+      alertEl.classList.remove('d-none');
+      return false;
+    }
+    alertEl.className = 'alert alert-success my-3 py-2 small';
+    alertEl.textContent = data.message || 'บันทึกผลเรียบร้อยแล้ว';
+    alertEl.classList.remove('d-none');
+    if (data.show_result && data.result) {
+      renderResultDashboard(data.result);
+      document.getElementById('personalityResultBox')?.scrollIntoView({ behavior: 'smooth' });
+    }
+  } catch (err) {
+    // fallback to standard form POST
+    document.getElementById('personality44Form').submit();
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+  return false;
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  renderQuestionsForm();
+  if (EXISTING_RESULT && EXISTING_RESULT.mbti && SHOW_RESULT_TO_STUDENT) {
+    renderResultDashboard(EXISTING_RESULT);
+  }
+});
+</script>
+{% endblock %}

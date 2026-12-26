@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% block title %}สุ่ม ID LOTTO - COMSC4{% endblock %}
+{% block title %}สุ่ม ID LOTTO - {{ effective_site_title|default:site_setting.site_title }}{% endblock %}
 {% block page_header %}ระบบสุ่มนักเรียน ID LOTTO{% endblock %}
 {% block extra_css %}
 <style>
@@ -37,13 +37,6 @@
     <div class="card mb-3">
       <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
         <span><i class="bi bi-sliders text-warning me-2"></i>ตั้งค่ารอบการสุ่ม ID LOTTO</span>
-        <form method="post">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="toggle_main_menu">
-          <button type="submit" class="btn btn-sm {% if site_setting.lotto_menu_open %}btn-success{% else %}btn-secondary{% endif %}">
-            เมนูนักเรียน: {% if site_setting.lotto_menu_open %}เปิด{% else %}ปิด{% endif %}
-          </button>
-        </form>
       </div>
       <div class="card-body">
         <form method="post">

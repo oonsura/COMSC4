@@ -1,0 +1,40 @@
+{% extends 'base.html' %}
+{% block title %}{{ algo_meta.title }} - {{ effective_site_title|default:site_setting.site_title }}{% endblock %}
+{% block page_header %}{{ algo_meta.title }}{% endblock %}
+{% block content %}
+<div class="card mb-3 border-start border-4 border-primary shadow-sm">
+  <div class="card-body py-2 px-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <i class="bi {{ algo_meta.icon }} text-primary fs-5"></i>
+      <span class="fw-bold">{{ algo_meta.title }}</span>
+      <span class="text-muted small">{{ algo_meta.summary }}</span>
+    </div>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      {% for gm in game_menus %}
+        {% if is_teacher_view %}
+          <a href="{% url 'core:teacher_algo_game' gm.slug %}"
+             class="btn btn-sm {% if gm.slug == algo_meta.slug %}btn-primary fw-bold{% else %}btn-outline-secondary{% endif %}">
+            {{ gm.title }}
+          </a>
+        {% else %}
+          <a href="{% url 'core:student_algo_game' gm.slug %}"
+             class="btn btn-sm {% if gm.slug == algo_meta.slug %}btn-primary fw-bold{% else %}btn-outline-secondary{% endif %}">
+            {{ gm.title }}
+          </a>
+        {% endif %}
+      {% endfor %}
+      {% if is_teacher_view %}
+      <form method="post" class="d-inline ms-1">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="toggle_menu">
+        <button type="submit" class="btn btn-sm {% if menu_is_open %}btn-outline-danger{% else %}btn-success{% endif %} fw-bold">
+          {% if menu_is_open %}ปิดเมนูฝั่งนักเรียน{% else %}เปิดเมนูฝั่งนักเรียน{% endif %}
+        </button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+{% include 'components/_algo_interactive_lab.html' with algo_type=algo_meta.key load_algo_js=True %}
+{% endblock %}

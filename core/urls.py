@@ -1,5 +1,5 @@
 from django.urls import path
-from . import views
+from . import homeroom_views, views
 
 app_name = 'core'
 
@@ -8,6 +8,7 @@ urlpatterns = [
     path('', views.home_redirect_view, name='home'),
     path('login/', views.login_view, name='login'),
     path('login/google-oauth/', views.google_oauth_login_view, name='google_oauth_login'),
+    path('login/google-oauth/callback/', views.google_oauth_callback_view, name='google_oauth_callback'),
     path('login/session-conflict/', views.session_conflict_view, name='session_conflict'),
     path('logout/', views.logout_view, name='logout'),
 
@@ -17,11 +18,15 @@ urlpatterns = [
     path('student/lessons/', views.student_lessons_view, name='student_lessons'),
     path('student/quiz/<int:quiz_id>/', views.student_take_quiz_view, name='student_take_quiz'),
     path('student/activities/', views.student_activities_view, name='student_activities'),
+    path('api/activities/<int:activity_id>/ws/state/', views.api_activity_ws_state, name='api_activity_ws_state'),
+    path('api/activities/<int:activity_id>/ws/submit/', views.api_activity_ws_submit, name='api_activity_ws_submit'),
     path('student/attendance/', views.student_attendance_view, name='student_attendance'),
+    path('api/student/self-seat/', views.api_student_self_seat, name='api_student_self_seat'),
     path('student/scores/', views.student_scores_view, name='student_scores'),
 
     # หน้าเกมและกิจกรรมเสริมสำหรับนักเรียน
     path('student/sorting/', views.student_sorting_view, name='student_sorting'),
+    path('student/games/<slug:algo_slug>/', views.student_algo_game_view, name='student_algo_game'),
     path('student/bingo/', views.student_bingo_list_view, name='student_bingo_list'),
     path('student/bingo/<int:room_id>/', views.student_bingo_play_view, name='student_bingo_play'),
     path('student/lotto/', views.student_lotto_view, name='student_lotto'),
@@ -29,10 +34,21 @@ urlpatterns = [
     # หน้าสำหรับผู้ดูแล/ครู (Teacher / Staff)
     path('teacher/dashboard/', views.teacher_dashboard_view, name='teacher_dashboard'),
     path('teacher/students/', views.teacher_students_view, name='teacher_students'),
+    path('teacher/students/report/', views.teacher_students_report_view, name='teacher_students_report'),
     path('teacher/students/import/', views.teacher_import_students_view, name='teacher_import_students'),
+    path('teacher/students/eduprint-import/', views.teacher_eduprint_import_view, name='teacher_eduprint_import'),
     path('teacher/students/template/', views.teacher_students_template_view, name='teacher_students_template'),
+    path('api/eduprint/status/', views.api_eduprint_status, name='api_eduprint_status'),
+    path('api/eduprint/sync/', views.api_eduprint_sync, name='api_eduprint_sync'),
+    path('api/eduprint/rooms/', views.api_eduprint_rooms, name='api_eduprint_rooms'),
+    path('api/eduprint/students/', views.api_eduprint_students, name='api_eduprint_students'),
+    path('api/eduprint/students/<str:student_id>/', views.api_eduprint_student_detail, name='api_eduprint_student_detail'),
     path('teacher/students/<int:user_id>/edit/', views.teacher_student_edit_view, name='teacher_student_edit'),
+    path('teacher/students/<int:user_id>/impersonate/', views.teacher_impersonate_student_view, name='teacher_impersonate_student'),
+    path('teacher/stop-impersonate/', views.stop_impersonate_student_view, name='stop_impersonate_student'),
     path('teacher/lessons-quizzes/', views.teacher_lessons_quizzes_view, name='teacher_lessons_quizzes'),
+    path('teacher/lesson-access/', views.teacher_lesson_access_view, name='teacher_lesson_access'),
+    path('api/lessons/<int:lesson_id>/track/', views.api_lesson_track, name='api_lesson_track'),
     path('teacher/activities/', views.teacher_activities_view, name='teacher_activities'),
     path('teacher/activities/new/', views.teacher_activity_editor_view, name='teacher_activity_create'),
     path('teacher/activities/<int:activity_id>/edit/', views.teacher_activity_editor_view, name='teacher_activity_edit'),
@@ -42,8 +58,49 @@ urlpatterns = [
     path('teacher/attendance/', views.teacher_attendance_view, name='teacher_attendance'),
     path('teacher/scores/', views.teacher_scores_view, name='teacher_scores'),
 
+    # เมนูการทำงาน (สร้างสรุปการลงคะแนนจาก Google Form & Sheet)
+    path('teacher/work/vote-summary/', views.teacher_vote_summary_list_view, name='teacher_vote_summary_list'),
+    path('teacher/work/vote-summary/template/', views.teacher_vote_summary_template_view, name='teacher_vote_summary_template'),
+    path('teacher/work/vote-summary/<int:report_id>/', views.teacher_vote_summary_detail_view, name='teacher_vote_summary_detail'),
+    path('teacher/work/vote-summary/<int:report_id>/template/', views.teacher_vote_summary_template_view, name='teacher_vote_summary_report_template'),
+    path('teacher/work/vote-summary/<int:report_id>/export/<str:fmt>/', views.teacher_vote_summary_export_view, name='teacher_vote_summary_export'),
+
+    # เมนู "ห้องของฉัน" (Admin / ครูประจำชั้น)
+    path('homeroom/dashboard/', homeroom_views.homeroom_dashboard_view, name='homeroom_dashboard'),
+    path('homeroom/members/', homeroom_views.homeroom_members_view, name='homeroom_members'),
+    path('homeroom/members/report/', homeroom_views.homeroom_members_report_view, name='homeroom_members_report'),
+    path('homeroom/members/<int:student_id>/print/', homeroom_views.homeroom_member_print_view, name='homeroom_member_print'),
+    path('homeroom/contacts/', homeroom_views.homeroom_contacts_view, name='homeroom_contacts'),
+    path('homeroom/profile-summary/', homeroom_views.homeroom_profile_summary_view, name='homeroom_profile_summary'),
+    path('homeroom/personality-summary/', homeroom_views.homeroom_personality_summary_view, name='homeroom_personality_summary'),
+    path('homeroom/polls/', homeroom_views.homeroom_polls_view, name='homeroom_polls'),
+    path('homeroom/waitlist/', homeroom_views.homeroom_waitlist_view, name='homeroom_waitlist'),
+    path('homeroom/waitlist/template/', homeroom_views.homeroom_waitlist_template_view, name='homeroom_waitlist_template'),
+    path('homeroom/duty/', homeroom_views.homeroom_duty_view, name='homeroom_duty'),
+    path('homeroom/groups/', homeroom_views.homeroom_groups_view, name='homeroom_groups'),
+    path('homeroom/finance/', homeroom_views.homeroom_finance_view, name='homeroom_finance'),
+    path('homeroom/grades/', homeroom_views.homeroom_grades_view, name='homeroom_grades'),
+    path('homeroom/grades/template/', homeroom_views.homeroom_grades_template_view, name='homeroom_grades_template'),
+    path('homeroom/settings/', homeroom_views.homeroom_settings_view, name='homeroom_settings'),
+    path('homeroom/settings/profile-template/', homeroom_views.homeroom_profile_template_view, name='homeroom_profile_template'),
+    path('homeroom/profile-preview/', homeroom_views.homeroom_profile_preview_view, name='homeroom_profile_preview'),
+
+    # เมนู "ห้องของฉัน" (นักเรียนในห้องประจำชั้น)
+    path('student/homeroom/profile/', homeroom_views.student_homeroom_profile_view, name='student_homeroom_profile'),
+    path('student/homeroom/personality/', homeroom_views.student_homeroom_personality_view, name='student_homeroom_personality'),
+    path('api/homeroom/personality/submit/', homeroom_views.api_student_homeroom_personality_submit, name='api_student_homeroom_personality_submit'),
+    path('student/homeroom/members/', homeroom_views.student_homeroom_members_view, name='student_homeroom_members'),
+    path('student/homeroom/contacts/', homeroom_views.student_homeroom_contacts_view, name='student_homeroom_contacts'),
+    path('student/homeroom/duty/', homeroom_views.student_homeroom_duty_view, name='student_homeroom_duty'),
+    path('student/homeroom/groups/', homeroom_views.student_homeroom_groups_view, name='student_homeroom_groups'),
+    path('student/homeroom/waitlist/', homeroom_views.student_homeroom_waitlist_view, name='student_homeroom_waitlist'),
+    path('student/homeroom/polls/', homeroom_views.student_homeroom_polls_view, name='student_homeroom_polls'),
+    path('student/homeroom/finance/', homeroom_views.student_homeroom_finance_view, name='student_homeroom_finance'),
+    path('student/homeroom/grades/', homeroom_views.student_homeroom_grades_view, name='student_homeroom_grades'),
+
     # หน้าจัดการระบบเกมสำหรับผู้ดูแล/ครู
     path('teacher/sorting/', views.teacher_sorting_manage_view, name='teacher_sorting_manage'),
+    path('teacher/games/<slug:algo_slug>/', views.teacher_algo_game_view, name='teacher_algo_game'),
     path('teacher/sorting/<int:activity_id>/summary/', views.teacher_sorting_summary_view, name='teacher_sorting_summary'),
     path('teacher/sorting/<int:activity_id>/export-csv/', views.teacher_sorting_export_csv_view, name='teacher_sorting_export_csv'),
     path('teacher/bingo/', views.teacher_bingo_manage_view, name='teacher_bingo_manage'),
@@ -81,7 +138,12 @@ urlpatterns = [
     path('api/activities/upload-media/', views.api_activity_upload_media, name='api_activity_upload_media'),
     path('api/activities/verify-gdrive/', views.api_activity_verify_gdrive, name='api_activity_verify_gdrive'),
     path('api/activities/<int:activity_id>/ai-check/', views.api_activity_ai_check, name='api_activity_ai_check'),
+    path('api/activities/<int:activity_id>/ai-generate-answer/', views.api_activity_ai_generate_answer, name='api_activity_ai_generate_answer'),
     path('api/activities/<int:activity_id>/toggle-answer-item/', views.api_activity_toggle_answer_item, name='api_activity_toggle_answer_item'),
     path('api/activities/<int:activity_id>/group-move/', views.api_activity_group_move, name='api_activity_group_move'),
+    path('api/activities/reorder/', views.api_activity_reorder, name='api_activity_reorder'),
+    path('api/lessons/autosave/', views.api_lesson_autosave, name='api_lesson_autosave'),
+    path('api/lessons/reorder/', views.api_lesson_reorder, name='api_lesson_reorder'),
     path('api/student/ui-pref/', views.api_student_ui_pref, name='api_student_ui_pref'),
+    path('api/teacher/ui-pref/', views.api_teacher_ui_pref, name='api_teacher_ui_pref'),
 ]

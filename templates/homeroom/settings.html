@@ -1,0 +1,759 @@
+{% extends "base.html" %}
+{% block title %}ตั้งค่าห้องของฉัน{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <h3 class="mb-0"><i class="bi bi-sliders me-2 text-primary"></i>ตั้งค่าห้องของฉัน</h3>
+    {% if hr_cls %}<small class="text-muted">ห้องประจำชั้น: <strong>{{ hr_cls.name }} ({{ hr_cls.code }})</strong></small>{% endif %}
+  </div>
+  <a href="{% url 'core:homeroom_dashboard' %}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left me-1"></i>กลับแดชบอร์ด</a>
+</div>
+
+<ul class="nav nav-tabs mb-3" id="hrSettingsTabs" role="tablist">
+  <li class="nav-item" role="presentation">
+    <button class="nav-link active fw-semibold" data-bs-toggle="tab" data-bs-target="#hrSetDuties" type="button" role="tab">
+      <i class="bi bi-tools me-1 text-warning"></i>1. หน้าที่ในว่าที่ ({{ duties|length }})
+    </button>
+  </li>
+  <li class="nav-item" role="presentation">
+    <button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#hrSetHolidays" type="button" role="tab">
+      <i class="bi bi-calendar-event me-1 text-danger"></i>2. วันหยุด ({{ holidays|length }})
+    </button>
+  </li>
+  <li class="nav-item" role="presentation">
+    <button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#hrSetProfile" type="button" role="tab">
+      <i class="bi bi-card-checklist me-1 text-info"></i>3. รายละเอียดส่วนตัว ({{ profile_fields|length }})
+    </button>
+  </li>
+  <li class="nav-item" role="presentation">
+    <button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#hrSetAdvisors" type="button" role="tab">
+      <i class="bi bi-person-lines-fill me-1 text-success"></i>4. ครูที่ปรึกษา ({{ advisors|length }})
+    </button>
+  </li>
+  <li class="nav-item" role="presentation">
+    <button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#hrSetBackup" type="button" role="tab">
+      <i class="bi bi-cloud-arrow-down me-1 text-primary"></i>5. รูปภาพ &amp; สำรองข้อมูล
+    </button>
+  </li>
+  <li class="nav-item" role="presentation">
+    <button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#hrSetPersonality" type="button" role="tab">
+      <i class="bi bi-stars me-1 text-primary"></i>6. วิเคราะห์ลักษณะ ({{ personality_questions|length }})
+    </button>
+  </li>
+</ul>
+
+<div class="tab-content" id="hrSettingsTabContent">
+  <!-- 1. หน้าที่ในว่าที่ -->
+  <div class="tab-pane fade show active" id="hrSetDuties" role="tabpanel">
+    <div class="card shadow-sm">
+      <div class="card-header bg-white fw-bold"><i class="bi bi-tools me-1 text-warning"></i>1. หน้าที่ในว่าที่ (กำหนดจำนวนว่าที่ที่ใช้ลดลงต่อหน้าที่)</div>
+      <div class="card-body">
+        <form method="post" class="row g-2 mb-3 align-items-end">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="add_duty">
+          <div class="col-md-4">
+            <label class="form-label small fw-semibold mb-1">ชื่อหน้าที่ / ตำแหน่ง *</label>
+            <input type="text" name="name" class="form-control form-control-sm" placeholder="ชื่อหน้าที่ในว่าที่ *" required>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small fw-semibold mb-1">รายละเอียดเพิ่มเติม</label>
+            <input type="text" name="description" class="form-control form-control-sm" placeholder="รายละเอียดเพิ่มเติม">
+          </div>
+          <div class="col-md-2">
+            <label class="form-label small fw-semibold mb-1">ใช้กี่ว่าที่</label>
+            <input type="number" name="waitlist_cost" class="form-control form-control-sm" value="1" min="1" max="20" required>
+          </div>
+          <div class="col-md-2">
+            <button type="submit" class="btn btn-primary btn-sm w-100">เพิ่มหน้าที่</button>
+          </div>
+        </form>
+        <div class="table-responsive">
+          <table class="table table-sm align-middle mb-0">
+            <thead class="table-light">
+              <tr>
+                <th>ชื่อหน้าที่ / ตำแหน่ง</th>
+                <th>รายละเอียด</th>
+                <th style="width:120px;">ใช้กี่ว่าที่</th>
+                <th class="text-end" style="width:140px;">จัดการ</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for d in duties %}
+              <tr>
+                <td>
+                  <form method="post" id="dutyEditForm{{ d.id }}" class="m-0">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="update_duty">
+                    <input type="hidden" name="duty_id" value="{{ d.id }}">
+                  </form>
+                  <input type="text" form="dutyEditForm{{ d.id }}" name="name" value="{{ d.name }}" class="form-control form-control-sm fw-semibold" required>
+                </td>
+                <td>
+                  <input type="text" form="dutyEditForm{{ d.id }}" name="description" value="{{ d.description }}" class="form-control form-control-sm" placeholder="รายละเอียดเพิ่มเติม">
+                </td>
+                <td>
+                  <div class="input-group input-group-sm">
+                    <input type="number" form="dutyEditForm{{ d.id }}" name="waitlist_cost" value="{{ d.waitlist_cost|default:1 }}" min="1" max="20" class="form-control form-control-sm text-center" required>
+                    <span class="input-group-text">ว่าที่</span>
+                  </div>
+                </td>
+                <td class="text-end text-nowrap">
+                  <button type="submit" form="dutyEditForm{{ d.id }}" class="btn btn-outline-primary btn-sm py-0 px-2">บันทึก</button>
+                  <form method="post" class="d-inline" onsubmit="return confirm('ยืนยันลบหน้าที่นี้?')">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="delete_duty">
+                    <input type="hidden" name="duty_id" value="{{ d.id }}">
+                    <button type="submit" class="btn btn-outline-danger btn-sm py-0 px-2" title="ลบ" aria-label="ลบ"><i class="bi bi-trash-fill"></i></button>
+                  </form>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. วันหยุด (ค่าเริ่มต้น สอบกลางภาค, สอบปลายภาค, หยุด, เรียนรด.) -->
+  <div class="tab-pane fade" id="hrSetHolidays" role="tabpanel">
+    <div class="card shadow-sm">
+      <div class="card-header bg-white fw-bold"><i class="bi bi-calendar-event me-1 text-danger"></i>2. ประเภทวันหยุด สีพื้นหลังปฏิทิน และปฏิทินวันหยุด</div>
+      <div class="card-body">
+        <form method="post" class="row g-2 mb-3 align-items-end">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="add_holiday_type">
+          <div class="col-md-5">
+            <label class="form-label small fw-semibold mb-1">ชื่อประเภทวันหยุด *</label>
+            <input type="text" name="name" class="form-control form-control-sm" placeholder="เพิ่มประเภทวันหยุดใหม่ *" required>
+          </div>
+          <div class="col-md-2">
+            <label class="form-label small fw-semibold mb-1">สีป้าย</label>
+            <input type="color" name="color_hex" class="form-control form-control-color form-control-sm w-100" value="#f59e0b">
+          </div>
+          <div class="col-md-2">
+            <label class="form-label small fw-semibold mb-1">สีพื้นช่องปฏิทิน</label>
+            <input type="color" name="bg_color_hex" class="form-control form-control-color form-control-sm w-100" value="#fef3c7">
+          </div>
+          <div class="col-md-3">
+            <button type="submit" class="btn btn-outline-primary btn-sm w-100">เพิ่มประเภท</button>
+          </div>
+        </form>
+
+        <div class="table-responsive mb-3">
+          <table class="table table-sm table-bordered align-middle mb-0">
+            <thead class="table-light">
+              <tr>
+                <th>ประเภทวันหยุด</th>
+                <th>ตัวอย่างช่องปฏิทิน</th>
+                <th style="width:100px;">สีป้าย</th>
+                <th style="width:120px;">สีพื้นปฏิทิน</th>
+                <th class="text-end" style="width:130px;">จัดการ</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for ht in holiday_types %}
+              <tr>
+                <td>
+                  <form method="post" id="htForm{{ ht.id }}" class="m-0">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="update_holiday_type">
+                    <input type="hidden" name="type_id" value="{{ ht.id }}">
+                  </form>
+                  {% if ht.is_default %}
+                    <strong>{{ ht.name }}</strong>
+                    <span class="badge bg-light text-dark border ms-1">ค่าเริ่มต้น</span>
+                  {% else %}
+                    <input type="text" form="htForm{{ ht.id }}" name="name" value="{{ ht.name }}" class="form-control form-control-sm fw-semibold">
+                  {% endif %}
+                </td>
+                <td style="background-color: {{ ht.bg_color_hex|default:'#fff7ed' }};">
+                  <span class="badge" style="background:{{ ht.color_hex }};">{{ ht.name }}</span>
+                </td>
+                <td>
+                  <input type="color" form="htForm{{ ht.id }}" name="color_hex" value="{{ ht.color_hex }}" class="form-control form-control-color form-control-sm w-100">
+                </td>
+                <td>
+                  <input type="color" form="htForm{{ ht.id }}" name="bg_color_hex" value="{{ ht.bg_color_hex|default:'#fff7ed' }}" class="form-control form-control-color form-control-sm w-100">
+                </td>
+                <td class="text-end text-nowrap">
+                  <button type="submit" form="htForm{{ ht.id }}" class="btn btn-outline-primary btn-sm py-0 px-2">บันทึกสี</button>
+                  {% if not ht.is_default %}
+                  <form method="post" class="d-inline m-0" onsubmit="return confirm('ยืนยันลบประเภทวันหยุดนี้?')">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="delete_holiday_type">
+                    <input type="hidden" name="type_id" value="{{ ht.id }}">
+                    <button type="submit" class="btn btn-outline-danger btn-sm py-0 px-2" title="ลบ" aria-label="ลบ"><i class="bi bi-trash-fill"></i></button>
+                  </form>
+                  {% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+
+        {% if hr_code %}
+        <hr>
+        <div class="fw-semibold small mb-2">กำหนดช่วงวันหยุดในปฏิทิน (ห้อง {{ hr_code }})</div>
+        <form method="post" class="row g-2 mb-3">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="add_holiday_range">
+          <div class="col-md-4"><input type="date" name="start_date" class="form-control form-control-sm" required></div>
+          <div class="col-md-4"><input type="date" name="end_date" class="form-control form-control-sm" placeholder="ถึงวันที่"></div>
+          <div class="col-md-4">
+            <select name="holiday_type_id" class="form-select form-select-sm">
+              {% for ht in holiday_types %}
+                <option value="{{ ht.id }}">{{ ht.name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-md-5"><input type="text" name="title" class="form-control form-control-sm" placeholder="ชื่อวันหยุด (เว้นใช้ชื่อประเภท)"></div>
+          <div class="col-md-4"><input type="text" name="note" class="form-control form-control-sm" placeholder="หมายเหตุ"></div>
+          <div class="col-md-3"><button type="submit" class="btn btn-warning btn-sm w-100">บันทึกวันหยุด</button></div>
+        </form>
+        <div style="max-height:240px;overflow:auto;">
+          <table class="table table-sm mb-0">
+            <tbody>
+              {% for h in holidays %}
+              <tr>
+                <td>{{ h.holiday_date|date:"d/m/Y" }}</td>
+                <td><span class="badge" style="background:{{ h.holiday_type.color_hex|default:'#f59e0b' }};">{{ h.title }}</span></td>
+                <td class="text-end">
+                  <form method="post" class="d-inline" onsubmit="return confirm('ยืนยันลบวันหยุดนี้?')">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="delete_holiday">
+                    <input type="hidden" name="holiday_id" value="{{ h.id }}">
+                    <button type="submit" class="btn btn-outline-danger btn-sm py-0 px-2" title="ลบ" aria-label="ลบ"><i class="bi bi-trash-fill"></i></button>
+                  </form>
+                </td>
+              </tr>
+              {% empty %}
+              <tr><td class="text-muted small">ยังไม่ได้กำหนดวันหยุดเฉพาะ</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. แบบกรอกรายละเอียดส่วนตัว -->
+  <div class="tab-pane fade" id="hrSetProfile" role="tabpanel">
+    <div class="card shadow-sm">
+      <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span class="fw-bold"><i class="bi bi-card-checklist me-1 text-info"></i>3. รายละเอียดส่วนตัว ({{ profile_fields|length }} หัวข้อ)</span>
+        <div class="d-flex flex-wrap gap-2">
+          <a href="{% url 'core:homeroom_profile_preview' %}" class="btn btn-sm btn-primary fw-semibold">
+            <i class="bi bi-eye me-1"></i>ดูตัวอย่างฟอร์ม
+          </a>
+          <form method="post" class="m-0">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="load_standard_profile_fields">
+            <button type="submit" class="btn btn-sm btn-outline-success fw-semibold">
+              <i class="bi bi-stars me-1"></i>โหลดค่ามาตรฐาน 50 หัวข้อ
+            </button>
+          </form>
+        </div>
+      </div>
+      <div class="card-body">
+        <!-- เปิด / ปิดเมนูแบบกรอกรายละเอียดส่วนตัวให้นักเรียน -->
+        <form method="post" class="border rounded p-3 bg-primary bg-opacity-10 border-primary border-opacity-25 mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="save_profile_open_toggle">
+          <div class="form-check form-switch mb-0">
+            <input class="form-check-input" type="checkbox" name="homeroom_profile_open" value="1" id="chkProfileOpenToggle"
+                   {% if setting.homeroom_profile_open %}checked{% endif %}>
+            <label class="form-check-label fw-bold" for="chkProfileOpenToggle">
+              เปิดเมนู &ldquo;รายละเอียดส่วนตัว&rdquo; ให้นักเรียนกรอกข้อมูล
+            </label>
+            <div class="text-muted small">ปิดสวิตช์เมื่อต้องการซ่อนแบบฟอร์มจากฝั่งนักเรียน</div>
+          </div>
+          <button type="submit" class="btn btn-primary btn-sm px-3 fw-bold">
+            <i class="bi bi-save me-1"></i>บันทึกสถานะ
+          </button>
+        </form>
+
+        <!-- นำเข้าจาก Excel / CSV / Google Sheet -->
+        <div id="importCsvSection" class="border rounded p-3 bg-light mb-3">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+            <div class="fw-bold small text-primary">
+              <i class="bi bi-file-earmark-arrow-up me-1"></i>นำเข้าข้อมูล (Excel / CSV / Sheet)
+            </div>
+            <div class="d-flex flex-wrap gap-1">
+              <a href="{% url 'core:homeroom_profile_template' %}" class="btn btn-outline-success btn-sm fw-semibold">
+                <i class="bi bi-file-earmark-arrow-down me-1"></i>Template (.xlsx)
+              </a>
+              <a href="{% url 'core:homeroom_profile_template' %}?fmt=csv" class="btn btn-outline-secondary btn-sm">
+                <i class="bi bi-filetype-csv me-1"></i>CSV
+              </a>
+            </div>
+          </div>
+          <div class="text-muted small mb-2">
+            สลับลำดับคอลัมน์และเลือกใส่เฉพาะหัวข้อที่ต้องการได้ (ต้องมีคอลัมน์ <code>เลขประจำตัว</code>)
+          </div>
+          <form method="post" enctype="multipart/form-data" class="row g-2 align-items-end">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="import_profile_csv">
+            <div class="col-md-5">
+              <label class="form-label small mb-1">อัปโหลดไฟล์ (.xlsx / .xlsm / .csv)</label>
+              <input type="file" name="csv_file" accept=".xlsx,.xlsm,.csv,text/csv" class="form-control form-control-sm">
+            </div>
+            <div class="col-md-5">
+              <label class="form-label small mb-1">หรือวางข้อมูล CSV / Tab จาก Sheet</label>
+              <textarea name="csv_text" rows="2" class="form-control form-control-sm font-monospace" placeholder="เลขประจำตัว,ชื่อเล่น,เบอร์โทร..."></textarea>
+            </div>
+            <div class="col-md-2">
+              <button type="submit" class="btn btn-success btn-sm w-100 fw-semibold"><i class="bi bi-upload me-1"></i>นำเข้าข้อมูล</button>
+            </div>
+          </form>
+        </div>
+
+        <form method="post" class="row g-2 mb-3 align-items-end">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="add_profile_field">
+          <div class="col-md-1">
+            <label class="form-label small mb-1">ลำดับ</label>
+            <input type="number" name="order_no" class="form-control form-control-sm" value="51" min="1">
+          </div>
+          <div class="col-md-2">
+            <label class="form-label small mb-1">หมวดหมู่</label>
+            <input type="text" name="section_name" class="form-control form-control-sm" value="หมวด 1: ข้อมูลส่วนตัวและสุขภาพ">
+          </div>
+          <div class="col-md-2">
+            <label class="form-label small mb-1">หัวข้อ *</label>
+            <input type="text" name="label" class="form-control form-control-sm" required placeholder="เช่น กรุ๊ปเลือด / โรคประจำตัว">
+          </div>
+          <div class="col-md-2">
+            <label class="form-label small mb-1">ประเภทช่อง</label>
+            <select name="field_type" class="form-select form-select-sm">
+              {% for val, lbl in field_type_choices %}
+                <option value="{{ val }}">{{ lbl }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-md-2">
+            <label class="form-label small mb-1">ตัวเลือก (แยกบรรทัด)</label>
+            <textarea name="options_text" rows="1" class="form-control form-control-sm" placeholder="สำหรับ Select / Checkbox"></textarea>
+          </div>
+          <div class="col-md-1">
+            <label class="form-label small mb-1">คำแนะนำ</label>
+            <input type="text" name="placeholder" class="form-control form-control-sm">
+          </div>
+          <div class="col-md-1">
+            <div class="form-check">
+              <input class="form-check-input" type="checkbox" name="is_required" value="1" id="pfReqChk" checked>
+              <label class="form-check-label small" for="pfReqChk">บังคับ</label>
+            </div>
+          </div>
+          <div class="col-md-1">
+            <button type="submit" class="btn btn-primary btn-sm w-100">เพิ่ม</button>
+          </div>
+        </form>
+
+        <div class="table-responsive" style="max-height:420px; overflow-y:auto;">
+          <table class="table table-sm table-bordered align-middle mb-0">
+            <thead class="table-light sticky-top">
+              <tr><th>ลำดับ</th><th>หมวดหมู่</th><th>หัวข้อ</th><th>คีย์</th><th>ประเภท</th><th>บังคับ</th><th>สถานะ</th><th class="text-end">จัดการ</th></tr>
+            </thead>
+            <tbody>
+              {% for pf in profile_fields %}
+              <tr>
+                <td>{{ pf.order_no }}</td>
+                <td class="small text-muted">{{ pf.section_name }}</td>
+                <td class="fw-semibold">{{ pf.label }}</td>
+                <td><code>{{ pf.field_key }}</code></td>
+                <td>{{ pf.get_field_type_display }}</td>
+                <td>{% if pf.is_required %}<span class="badge bg-danger">บังคับ</span>{% else %}<span class="badge bg-secondary">ไม่บังคับ</span>{% endif %}</td>
+                <td>{% if pf.is_active %}<span class="badge bg-success">เปิดใช้</span>{% else %}<span class="badge bg-secondary">ปิด</span>{% endif %}</td>
+                <td class="text-end text-nowrap">
+                  <div class="d-inline-flex align-items-center gap-1">
+                    <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2" data-field="{{ pf.edit_json }}" onclick="openEditProfileFieldModal(this)" title="แก้ไข" aria-label="แก้ไข"><i class="bi bi-pencil-fill"></i></button>
+                    <form method="post" class="d-inline-flex align-items-center m-0">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="toggle_profile_field">
+                      <input type="hidden" name="field_id" value="{{ pf.id }}">
+                      <div class="form-check form-switch mb-0 d-inline-flex align-items-center">
+                        <input class="form-check-input" type="checkbox" role="switch" id="pfToggle{{ pf.id }}" {% if pf.is_active %}checked{% endif %} onchange="this.form.submit()" title="เปิด/ปิดใช้งาน">
+                        <label class="form-check-label small ms-1" for="pfToggle{{ pf.id }}">{% if pf.is_active %}เปิด{% else %}ปิด{% endif %}</label>
+                      </div>
+                    </form>
+                    {% if pf.field_key != 'nickname' %}
+                    <form method="post" class="d-inline m-0" onsubmit="return confirm('ยืนยันลบหัวข้อนี้?')">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="delete_profile_field">
+                      <input type="hidden" name="field_id" value="{{ pf.id }}">
+                      <button type="submit" class="btn btn-outline-danger btn-sm py-0 px-2" title="ลบ" aria-label="ลบ"><i class="bi bi-trash-fill"></i></button>
+                    </form>
+                    {% endif %}
+                  </div>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. ครูที่ปรึกษา (ค่าเริ่มต้น 2 คน กดเพิ่มได้) -->
+  <div class="tab-pane fade" id="hrSetAdvisors" role="tabpanel">
+    <div class="card shadow-sm">
+      <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span class="fw-bold"><i class="bi bi-person-lines-fill me-1 text-success"></i>4. ข้อมูลครูที่ปรึกษาประจำห้อง (แสดงในหน้าข้อมูลการติดต่อและหัวตาราง Excel ทุกหน้า)</span>
+        <button type="button" class="btn btn-sm btn-outline-success" onclick="addAdvisorRow()">
+          <i class="bi bi-plus-circle me-1"></i>เพิ่มครูที่ปรึกษา
+        </button>
+      </div>
+      <div class="card-body">
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="save_advisors">
+          <div class="table-responsive mb-3">
+            <table class="table table-sm table-bordered align-middle mb-0">
+              <thead class="table-light text-center">
+                <tr>
+                  <th style="width:60px;">คนที่</th>
+                  <th>ชื่อ-นามสกุลครูที่ปรึกษา *</th>
+                  <th style="width:200px;">เบอร์โทร</th>
+                  <th style="width:200px;">ห้องพักครู</th>
+                  <th style="width:70px;">ลบ</th>
+                </tr>
+              </thead>
+              <tbody id="advisorsTbody">
+                {% for adv in advisors %}
+                <tr class="advisor-row">
+                  <td class="text-center fw-bold adv-idx">{{ forloop.counter }}</td>
+                  <td><input type="text" name="advisor_name" value="{{ adv.full_name }}" class="form-control form-control-sm" placeholder="เช่น ครูสุรชัย ..."></td>
+                  <td><input type="text" name="advisor_phone" value="{{ adv.phone }}" class="form-control form-control-sm" placeholder="08X-XXX-XXXX"></td>
+                  <td><input type="text" name="advisor_office" value="{{ adv.office_room }}" class="form-control form-control-sm" placeholder="เช่น ห้องพักครูหมวดวิทย์"></td>
+                  <td class="text-center">
+                    <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="removeAdvisorRow(this)" title="ลบ" aria-label="ลบ"><i class="bi bi-trash-fill"></i></button>
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          <div class="text-end">
+            <button type="submit" class="btn btn-success btn-sm"><i class="bi bi-save me-1"></i>บันทึกข้อมูลครูที่ปรึกษา</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5. ระบบรูปภาพ & สำรองข้อมูล/คัดลอกข้ามปีการศึกษา -->
+  <div class="tab-pane fade" id="hrSetBackup" role="tabpanel">
+    <div class="row g-3">
+      <div class="col-md-6">
+        <div class="card shadow-sm h-100">
+          <div class="card-header bg-white fw-bold"><i class="bi bi-person-badge me-1 text-warning"></i>นโยบายการตรวจสอบรูปประจำตัวนักเรียน</div>
+          <div class="card-body">
+            <form method="post">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="save_photo_policy">
+              <div class="form-check form-switch mb-3">
+                <input class="form-check-input" type="checkbox" role="switch" id="strictPhotoWlSwitch"
+                       name="homeroom_photo_strict_waitlist" value="1"
+                       {% if setting.homeroom_photo_strict_waitlist %}checked{% endif %}>
+                <label class="form-check-label fw-semibold" for="strictPhotoWlSwitch">
+                  ส่งเข้าตารางว่าที่ทันทีเมื่อรูปไม่ผ่านเกณฑ์
+                </label>
+              </div>
+              <p class="small text-muted mb-3">
+                เมื่อปิดตัวเลือกนี้ ระบบจะแจ้งเตือนให้นักเรียนถ่ายรูปใหม่ และส่งรูปเข้าคิวรอครูพิจารณาอนุมัติเอง (Override) ที่หน้าสมาชิก โดยยังไม่ส่งรายชื่อเข้าว่าที่ทันที
+              </p>
+              <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-save me-1"></i>บันทึกนโยบายตรวจรูป</button>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-md-6">
+        <div class="card shadow-sm h-100">
+          <div class="card-header bg-white fw-bold"><i class="bi bi-file-earmark-zip me-1 text-success"></i>สำรองข้อมูลทั้งห้อง (Backup ZIP) &amp; ปีการศึกษาใหม่</div>
+          <div class="card-body">
+            <div class="mb-3 pb-3 border-bottom">
+              <div class="small fw-semibold mb-2">ดาวน์โหลดไฟล์สำรองข้อมูลห้องของฉันครบชุด (Excel 3 ชุด + ข้อมูลตั้งค่า JSON)</div>
+              <a href="?export=backup_zip" class="btn btn-success btn-sm">
+                <i class="bi bi-download me-1"></i>ดาวน์โหลด Backup ทั้งห้อง (ZIP)
+              </a>
+            </div>
+            <form method="post" class="row g-2 align-items-end">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="copy_settings_from_year">
+              <div class="col-md-5">
+                <label class="form-label small fw-semibold mb-1">คัดลอกตั้งค่าจากปีการศึกษา</label>
+                <input type="text" name="source_year" list="srcYearsList" class="form-control form-control-sm" placeholder="เช่น 2568" required>
+                <datalist id="srcYearsList">
+                  {% for sy in available_source_years %}<option value="{{ sy }}">{% endfor %}
+                </datalist>
+              </div>
+              <div class="col-md-4">
+                <label class="form-label small fw-semibold mb-1">ห้องต้นทาง</label>
+                <select name="source_room" class="form-select form-select-sm">
+                  {% for c in all_classrooms %}
+                    <option value="{{ c.code }}" {% if c.code == hr_code %}selected{% endif %}>{{ c.name }} ({{ c.code }})</option>
+                  {% endfor %}
+                </select>
+              </div>
+              <div class="col-md-3 d-grid">
+                <button type="submit" class="btn btn-outline-primary btn-sm">คัดลอกตั้งค่า</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 6. แบบวิเคราะห์ลักษณะ (44 ข้อ: Big 5 + MBTI + Grit) -->
+  <div class="tab-pane fade" id="hrSetPersonality" role="tabpanel">
+    <div class="card shadow-sm mb-3">
+      <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span class="fw-bold"><i class="bi bi-stars me-1 text-primary"></i>6. ตั้งค่าแบบวิเคราะห์บุคลิกภาพและความทรหดอดทน (44 ข้อ: Big 5 + MBTI + Grit)</span>
+        <a href="{% url 'core:homeroom_personality_summary' %}" class="btn btn-sm btn-primary fw-semibold">
+          <i class="bi bi-bar-chart-fill me-1"></i>ไปหน้าสรุปวิเคราะห์ลักษณะ ({{ personality_completed_students|length }} คนตอบแล้ว)
+        </a>
+      </div>
+      <div class="card-body">
+        {% if personality_config %}
+        <form method="post" class="row g-3">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="save_personality_config">
+          <div class="col-md-4">
+            <div class="form-check form-switch border rounded p-2 px-3 bg-light h-100">
+              <input class="form-check-input ms-0 me-2" type="checkbox" name="is_open" value="1" id="pCfgOpen" {% if personality_config.is_open %}checked{% endif %}>
+              <label class="form-check-label fw-semibold small" for="pCfgOpen">เปิดเมนู &ldquo;แบบวิเคราะห์ลักษณะ&rdquo; ให้นักเรียน</label>
+              <div class="text-muted" style="font-size:.75rem;">หากปิด เมนูแบบวิเคราะห์ลักษณะจะถูกซ่อนจากฝั่งนักเรียนทันที</div>
+            </div>
+          </div>
+          <div class="col-md-4">
+            <div class="form-check form-switch border rounded p-2 px-3 bg-light h-100">
+              <input class="form-check-input ms-0 me-2" type="checkbox" name="allow_retake" value="1" id="pCfgRetake" {% if personality_config.allow_retake %}checked{% endif %}>
+              <label class="form-check-label fw-semibold small" for="pCfgRetake">อนุญาตให้นักเรียนแก้ไข / ทำซ้ำได้</label>
+              <div class="text-muted" style="font-size:.75rem;">หากปิด นักเรียนจะส่งได้เพียงครั้งเดียว</div>
+            </div>
+          </div>
+          <div class="col-md-4">
+            <div class="form-check form-switch border rounded p-2 px-3 bg-light h-100">
+              <input class="form-check-input ms-0 me-2" type="checkbox" name="show_result_to_student" value="1" id="pCfgShowRes" {% if personality_config.show_result_to_student %}checked{% endif %}>
+              <label class="form-check-label fw-semibold small" for="pCfgShowRes">แสดงผลวิเคราะห์ให้นักเรียนเห็นทันที</label>
+              <div class="text-muted" style="font-size:.75rem;">แสดงกราฟ Big 5, MBTI 4 ตัวอักษร และคะแนน Grit</div>
+            </div>
+          </div>
+          <div class="col-12">
+            <label class="form-label small fw-bold mb-1">คำชี้แจงเพิ่มเติมสำหรับนักเรียน (ถ้ามี)</label>
+            <textarea name="instructions" rows="2" class="form-control form-control-sm" placeholder="เช่น ให้นักเรียนเลือกคำตอบที่ตรงกับนิสัยจริงของตนเองมากที่สุด ไม่มีถูกหรือผิด">{{ personality_config.instructions }}</textarea>
+          </div>
+          <div class="col-12 d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <button type="submit" class="btn btn-primary btn-sm px-4 fw-bold">
+              <i class="bi bi-save me-1"></i>บันทึกการตั้งค่าแบบวิเคราะห์ลักษณะ
+            </button>
+            <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-toggle="collapse" data-bs-target="#collapsePersonality44Q">
+              <i class="bi bi-list-ol me-1"></i>ดูรายการคำถามทั้ง {{ personality_questions|length }} ข้อ (Schema &amp; Reverse Score)
+            </button>
+          </div>
+        </form>
+        {% else %}
+          <div class="alert alert-warning mb-0">กรุณาตั้งค่าห้องประจำชั้นก่อนเปิดใช้งานแบบวิเคราะห์ลักษณะ</div>
+        {% endif %}
+
+        <div class="collapse mt-3" id="collapsePersonality44Q">
+          <div class="table-responsive border rounded" style="max-height:360px;">
+            <table class="table table-sm table-hover align-middle mb-0 small">
+              <thead class="table-light sticky-top">
+                <tr>
+                  <th class="text-center" style="width:55px;">ข้อ</th>
+                  <th class="text-center" style="width:85px;">หมวด</th>
+                  <th class="text-center" style="width:70px;">มิติ</th>
+                  <th class="text-center" style="width:105px;">กลับคะแนน</th>
+                  <th>ข้อความคำถาม</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for q in personality_questions %}
+                <tr>
+                  <td class="text-center fw-bold">{{ q.id }}</td>
+                  <td class="text-center"><span class="badge {% if q.category == 'BIG5' %}bg-primary{% elif q.category == 'MBTI' %}bg-info text-dark{% else %}bg-success{% endif %}">{{ q.category }}</span></td>
+                  <td class="text-center font-monospace fw-bold">{{ q.trait }}</td>
+                  <td class="text-center">
+                    {% if q.isReversed %}
+                      <span class="badge bg-warning text-dark">กลับคะแนน (6-x)</span>
+                    {% else %}
+                      <span class="text-muted">ปกติ</span>
+                    {% endif %}
+                  </td>
+                  <td>{{ q.text }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {% if personality_completed_students %}
+        <div class="mt-3 pt-3 border-top">
+          <h6 class="small fw-bold text-secondary mb-2">นักเรียนที่ทำแบบวิเคราะห์แล้ว ({{ personality_completed_students|length }} คน) — ล้างข้อมูลเพื่อให้ทำใหม่เฉพาะรายบุคคล</h6>
+          <div class="d-flex flex-wrap gap-2">
+            {% for pr in personality_completed_students %}
+            <form method="post" class="d-inline" onsubmit="return confirm('ล้างผลแบบวิเคราะห์ลักษณะของ {{ pr.student.get_full_name }} ?');">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="reset_student_personality">
+              <input type="hidden" name="student_id" value="{{ pr.student_id }}">
+              <button type="submit" class="btn btn-outline-secondary btn-sm py-0 px-2" title="คลิกเพื่อล้างคำตอบให้ทำใหม่">
+                {{ pr.student.class_number|default:"-" }}. {{ pr.student.first_name }} <span class="badge bg-primary">{{ pr.mbti_type }}</span> <i class="bi bi-arrow-counterclockwise text-danger ms-1"></i>
+              </button>
+            </form>
+            {% endfor %}
+          </div>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal แก้ไขหัวข้อแบบกรอกรายละเอียดส่วนตัว -->
+<div class="modal fade" id="editProfileFieldModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-lg">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h6 class="modal-title"><i class="bi bi-pencil-square me-1 text-primary"></i>แก้ไขหัวข้อแบบกรอกรายละเอียดส่วนตัว</h6>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="update_profile_field">
+        <input type="hidden" name="field_id" id="editPfId">
+        <div class="modal-body">
+          <div class="row g-2">
+            <div class="col-md-2">
+              <label class="form-label small fw-semibold mb-1">ลำดับ</label>
+              <input type="number" name="order_no" id="editPfOrder" min="1" class="form-control form-control-sm" required>
+            </div>
+            <div class="col-md-5">
+              <label class="form-label small fw-semibold mb-1">หมวดหมู่</label>
+              <input type="text" name="section_name" id="editPfSection" class="form-control form-control-sm">
+            </div>
+            <div class="col-md-5">
+              <label class="form-label small fw-semibold mb-1">คีย์ฟิลด์</label>
+              <input type="text" id="editPfKey" class="form-control form-control-sm bg-light font-monospace" readonly>
+            </div>
+            <div class="col-md-8">
+              <label class="form-label small fw-semibold mb-1">ชื่อหัวข้อ *</label>
+              <input type="text" name="label" id="editPfLabel" class="form-control form-control-sm" required>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-semibold mb-1">ประเภทช่องกรอก</label>
+              <select name="field_type" id="editPfType" class="form-select form-select-sm">
+                {% for val, lbl in field_type_choices %}
+                  <option value="{{ val }}">{{ lbl }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-12">
+              <label class="form-label small fw-semibold mb-1">คำแนะนำช่องกรอก (Placeholder)</label>
+              <input type="text" name="placeholder" id="editPfPlaceholder" class="form-control form-control-sm">
+            </div>
+            <div class="col-12">
+              <label class="form-label small fw-semibold mb-1">ตัวเลือก (แยกบรรทัด สำหรับ Select / Checkbox)</label>
+              <textarea name="options_text" id="editPfOptions" rows="4" class="form-control form-control-sm"></textarea>
+            </div>
+            <div class="col-12 d-flex gap-4 pt-1">
+              <div class="form-check">
+                <input class="form-check-input" type="checkbox" name="is_required" value="1" id="editPfRequired">
+                <label class="form-check-label small fw-semibold" for="editPfRequired">บังคับกรอก (*)</label>
+              </div>
+              <div class="form-check">
+                <input class="form-check-input" type="checkbox" name="is_active" value="1" id="editPfActive">
+                <label class="form-check-label small fw-semibold" for="editPfActive">เปิดใช้งาน</label>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer py-2">
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">ปิด</button>
+          <button type="submit" class="btn btn-primary btn-sm">บันทึกการแก้ไข</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block extra_js %}
+<script>
+function openEditProfileFieldModal(btn) {
+  const raw = btn.getAttribute('data-field');
+  if (!raw) return;
+  const d = JSON.parse(raw);
+  document.getElementById('editPfId').value = d.id || '';
+  document.getElementById('editPfOrder').value = d.order_no || 1;
+  document.getElementById('editPfSection').value = d.section_name || '';
+  document.getElementById('editPfKey').value = d.field_key || '';
+  document.getElementById('editPfLabel').value = d.label || '';
+  document.getElementById('editPfType').value = d.field_type || 'text';
+  document.getElementById('editPfPlaceholder').value = d.placeholder || '';
+  document.getElementById('editPfOptions').value = d.options_text || '';
+  document.getElementById('editPfRequired').checked = Boolean(d.is_required);
+  document.getElementById('editPfActive').checked = Boolean(d.is_active);
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('editProfileFieldModal')).show();
+}
+document.addEventListener('DOMContentLoaded', () => {
+  const h = window.location.hash;
+  let hashTarget = sessionStorage.getItem('hrSettingsActiveTab');
+  if (h === '#importCsvSection' || h === '#hrSetProfile') {
+    hashTarget = '#hrSetProfile';
+  } else if (h === '#hrSetAdvisors') {
+    hashTarget = '#hrSetAdvisors';
+  } else if (h === '#hrSetBackup') {
+    hashTarget = '#hrSetBackup';
+  } else if (h === '#hrSetPersonality') {
+    hashTarget = '#hrSetPersonality';
+  }
+  if (hashTarget) {
+    const btn = document.querySelector(`#hrSettingsTabs button[data-bs-target="${hashTarget}"]`);
+    if (btn) bootstrap.Tab.getOrCreateInstance(btn).show();
+  }
+  document.querySelectorAll('#hrSettingsTabs button[data-bs-toggle="tab"]').forEach(btn => {
+    btn.addEventListener('shown.bs.tab', ev => {
+      sessionStorage.setItem('hrSettingsActiveTab', ev.target.getAttribute('data-bs-target'));
+    });
+  });
+});
+
+function refreshAdvisorIndices() {
+  document.querySelectorAll('#advisorsTbody .advisor-row .adv-idx').forEach((el, idx) => {
+    el.textContent = idx + 1;
+  });
+}
+
+function addAdvisorRow() {
+  const tb = document.getElementById('advisorsTbody');
+  if (!tb) return;
+  const tr = document.createElement('tr');
+  tr.className = 'advisor-row';
+  tr.innerHTML = `
+    <td class="text-center fw-bold adv-idx"></td>
+    <td><input type="text" name="advisor_name" class="form-control form-control-sm" placeholder="เช่น ครู..."></td>
+    <td><input type="text" name="advisor_phone" class="form-control form-control-sm" placeholder="08X-XXX-XXXX"></td>
+    <td><input type="text" name="advisor_office" class="form-control form-control-sm" placeholder="เช่น ห้องพักครู..."></td>
+    <td class="text-center"><button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="removeAdvisorRow(this)" title="ลบ" aria-label="ลบ"><i class="bi bi-trash-fill"></i></button></td>
+  `;
+  tb.appendChild(tr);
+  refreshAdvisorIndices();
+}
+
+function removeAdvisorRow(btn) {
+  const tb = document.getElementById('advisorsTbody');
+  if (!tb) return;
+  const rows = tb.querySelectorAll('.advisor-row');
+  if (rows.length <= 1) return;
+  btn.closest('.advisor-row')?.remove();
+  refreshAdvisorIndices();
+}
+</script>
+{% endblock %}

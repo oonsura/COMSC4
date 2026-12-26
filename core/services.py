@@ -8,12 +8,14 @@
 6. Initial Data Seeder (นำเข้ารายชื่อนักเรียนโรงเรียนเทพศิรินทร์จาก data.txt + สร้างกฎคะแนนมาตรฐาน)
 """
 import base64
+import hashlib
 import io
 import json
 import math
 import os
 import random
 import re
+import secrets
 import time as py_time
 import urllib.parse
 import urllib.request
@@ -44,13 +46,163 @@ from .models import (
 
 
 # =============================================================================
-# 1. ระบบหมุนและ Crop รูปประจำตัว (A.4 Image Rotate & Crop)
+# 1. ระบบหมุน ตรวจสอบใบหน้า และ Crop รูปประจำตัว (A.4 + Homeroom Photo Validation)
 # =============================================================================
-def process_cropped_or_rotated_avatar(user, uploaded_file=None, cropped_base64=None, rotate_deg=0):
+class StudentPhotoValidationError(ValueError):
+    """Error raised when uploaded student portrait fails clarity/frontal/sunglasses/hat checks."""
+
+    def __init__(self, errors):
+        self.errors = list(errors or [])
+        super().__init__(' / '.join(self.errors))
+
+
+_CASCADE_CACHE = {}
+
+
+def _get_haar_cascade(filename):
+    import cv2
+    if filename not in _CASCADE_CACHE:
+        path = os.path.join(cv2.data.haarcascades, filename)
+        _CASCADE_CACHE[filename] = cv2.CascadeClassifier(path)
+    return _CASCADE_CACHE[filename]
+
+
+def validate_and_autocrop_student_photo(pil_img):
+    """
+    ตรวจสอบคุณภาพและใบหน้านักเรียนด้วย OpenCV + NumPy:
+    - ความละเอียด ความคมชัด และแสงสว่าง
+    - ใบหน้าหน้าตรง (ไม่หันข้าง และมีเพียง 1 คน)
+    - ดวงตาชัดเจน (ไม่สวมแว่นดำ)
+    - ศีรษะ/หน้าผากไม่สวมหมวกหรือถูกบดบัง
+    และทำการ Crop อัตโนมัติรอบใบหน้าให้ได้สัดส่วนใกล้เคียงกัน (480x480)
+    """
+    import cv2
+    import numpy as np
+
+    errors = []
+    w, h = pil_img.size
+    if min(w, h) < 160:
+        errors.append('ความละเอียดรูปภาพต่ำเกินไป (ต้องกว้างและสูงอย่างน้อย 160px)')
+
+    rgb = np.array(pil_img)
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+
+    lap_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+    mean_bright = float(gray.mean())
+    if lap_var < 25.0:
+        errors.append('ภาพไม่คมชัดหรือเบลอ กรุณาอัปโหลดรูปที่เห็นรายละเอียดชัดเจน')
+    if mean_bright < 35.0:
+        errors.append('ภาพมืดเกินไป ไม่เห็นรายละเอียดใบหน้าชัดเจน')
+    elif mean_bright > 245.0:
+        errors.append('ภาพสว่างจ้าเกินไป ไม่เห็นรายละเอียดใบหน้าชัดเจน')
+
+    face_cascade = _get_haar_cascade('haarcascade_frontalface_default.xml')
+    alt_cascade = _get_haar_cascade('haarcascade_frontalface_alt2.xml')
+    prof_cascade = _get_haar_cascade('haarcascade_profileface.xml')
+    eye_glass_cascade = _get_haar_cascade('haarcascade_eye_tree_eyeglasses.xml')
+    eye_cascade = _get_haar_cascade('haarcascade_eye.xml')
+
+    faces = face_cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(48, 48))
+    if len(faces) == 0:
+        faces = alt_cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=4, minSize=(48, 48))
+
+    min_area = 0.015 * float(w * h)
+    valid_faces = [tuple(int(v) for v in f) for f in faces if (f[2] * f[3]) >= min_area and min(f[2], f[3]) >= 48]
+
+    face_box = None
+    if not valid_faces:
+        prof_l = prof_cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=4, minSize=(48, 48))
+        prof_r = prof_cascade.detectMultiScale(cv2.flip(gray, 1), scaleFactor=1.1, minNeighbors=4, minSize=(48, 48))
+        if len(prof_l) > 0 or len(prof_r) > 0:
+            errors.append('ใบหน้าหันข้าง กรุณาถ่ายภาพหน้าตรงให้เห็นใบหน้าชัดเจน')
+        else:
+            errors.append('ไม่พบใบหน้าหน้าตรงที่ชัดเจน (อาจหันข้าง ใส่หมวก สวมแว่นดำ หรือภาพไม่ชัด)')
+    else:
+        valid_faces.sort(key=lambda b: b[2] * b[3], reverse=True)
+        largest_area = valid_faces[0][2] * valid_faces[0][3]
+        prominent = [b for b in valid_faces if (b[2] * b[3]) >= 0.45 * largest_area]
+        if len(prominent) > 1:
+            errors.append('พบใบหน้ามากกว่า 1 คนในภาพ กรุณาอัปโหลดรูปเดี่ยวของตนเองเท่านั้น')
+
+        fx, fy, fw, fh = valid_faces[0]
+        face_box = (fx, fy, fw, fh)
+        face_gray = gray[max(0, fy):min(h, fy + fh), max(0, fx):min(w, fx + fw)]
+
+        if face_gray.size > 0 and float(cv2.Laplacian(face_gray, cv2.CV_64F).var()) < 20.0:
+            errors.append('รายละเอียดบนใบหน้าไม่คมชัด กรุณาถ่ายภาพใหม่')
+
+        # ตรวจสอบดวงตา / แว่นตาดำ
+        eye_band = face_gray[int(0.18 * fh):int(0.50 * fh), int(0.10 * fw):int(0.90 * fw)]
+        cheek_band = face_gray[int(0.55 * fh):int(0.82 * fh), int(0.20 * fw):int(0.80 * fw)]
+        upper_face = face_gray[0:int(0.62 * fh), :]
+        eyes_1 = eye_glass_cascade.detectMultiScale(upper_face, scaleFactor=1.08, minNeighbors=3, minSize=(14, 14)) if upper_face.size > 0 else ()
+        eyes_2 = eye_cascade.detectMultiScale(upper_face, scaleFactor=1.08, minNeighbors=3, minSize=(14, 14)) if upper_face.size > 0 else ()
+        eyes_found = max(len(eyes_1), len(eyes_2))
+
+        if eye_band.size > 0 and cheek_band.size > 0:
+            eye_mean = float(eye_band.mean())
+            cheek_mean = float(cheek_band.mean())
+            dark_ratio = float((eye_band < 52).mean())
+            if eyes_found == 0 and (eye_mean < 52.0 or (cheek_mean - eye_mean) > 34.0 or dark_ratio > 0.52):
+                errors.append('ตรวจพบแว่นกันแดดหรือบริเวณดวงตามืด ไม่เห็นดวงตาชัดเจน')
+
+        # ตรวจสอบหมวก / สิ่งบดบังหน้าผากและศีรษะ
+        crown_y1 = max(0, fy - int(0.30 * fh))
+        crown_y2 = min(h, fy + int(0.22 * fh))
+        crown_band = gray[crown_y1:crown_y2, max(0, fx):min(w, fx + fw)]
+        if crown_band.shape[0] >= 12 and crown_band.shape[1] >= 24 and cheek_band.size > 0:
+            sobel_y = np.abs(cv2.Sobel(crown_band, cv2.CV_64F, 0, 1, ksize=3))
+            strong_thresh = max(35.0, float(sobel_y.mean() + 1.8 * sobel_y.std()))
+            max_row_edge_ratio = float((sobel_y > strong_thresh).mean(axis=1).max())
+            upper_half_mean = float(crown_band[:crown_band.shape[0] // 2, :].mean())
+            cheek_mean = float(cheek_band.mean())
+            if max_row_edge_ratio >= 0.60 and abs(cheek_mean - upper_half_mean) > 38.0:
+                errors.append('ตรวจพบหมวกหรือสิ่งบดบังศีรษะ/หน้าผาก กรุณาถอดหมวกก่อนถ่ายภาพ')
+            elif upper_half_mean < 42.0 and (cheek_mean - upper_half_mean) > 58.0:
+                errors.append('ตรวจพบหมวกหรือเงามืดบดบังศีรษะ/หน้าผาก กรุณาถอดหมวกก่อนถ่ายภาพ')
+
+    # Crop อัตโนมัติให้ได้ขนาดและสัดส่วนใบหน้ามาตรฐานเดียวกัน (480x480)
+    if face_box:
+        fx, fy, fw, fh = face_box
+        cx = fx + fw / 2.0
+        cy = fy + fh * 0.44
+        side = max(int(round(max(fw, fh) / 0.46)), 160)
+        x1 = int(round(cx - side / 2.0))
+        y1 = int(round(cy - side / 2.0))
+        x2 = x1 + side
+        y2 = y1 + side
+        pad_l = max(0, -x1)
+        pad_t = max(0, -y1)
+        pad_r = max(0, x2 - w)
+        pad_b = max(0, y2 - h)
+        if pad_l or pad_t or pad_r or pad_b:
+            padded = cv2.copyMakeBorder(rgb, pad_t, pad_b, pad_l, pad_r, cv2.BORDER_REPLICATE)
+            cropped_arr = padded[y1 + pad_t:y2 + pad_t, x1 + pad_l:x2 + pad_l]
+            cropped_img = Image.fromarray(cropped_arr)
+        else:
+            cropped_img = pil_img.crop((x1, y1, x2, y2))
+    else:
+        side = min(w, h)
+        left = (w - side) // 2
+        top = (h - side) // 2
+        cropped_img = pil_img.crop((left, top, left + side, top + side))
+
+    cropped_img = cropped_img.resize((480, 480), Image.Resampling.LANCZOS)
+    return {
+        'valid': (len(errors) == 0),
+        'errors': errors,
+        'face_box': face_box,
+        'cropped_img': cropped_img,
+    }
+
+
+def process_cropped_or_rotated_avatar(
+    user, uploaded_file=None, cropped_base64=None, rotate_deg=0, enforce_face_check=False
+):
     """
     รองรับทั้ง:
     1) ภาพที่ผ่านการหมุนและ Crop 1:1 จากหน้าเว็บ (Canvas Data URL Base64)
-    2) ไฟล์รูปภาพอัปโหลดปกติ + ระบุองศาการหมุน (0, 90, 180, 270 หรือองศาใดๆ) แล้ว Center-Crop 1:1
+    2) ไฟล์รูปภาพอัปโหลดปกติ + ระบุองศาการหมุน แล้วตรวจสอบใบหน้า + Auto-Crop ให้สัดส่วนเท่ากัน + บีบอัดขนาดไฟล์
     """
     raw_bytes = None
     if cropped_base64 and ',' in cropped_base64:
@@ -71,16 +223,15 @@ def process_cropped_or_rotated_avatar(user, uploaded_file=None, cropped_base64=N
     if rotate_deg and not cropped_base64:
         pil_img = pil_img.rotate(-float(rotate_deg), expand=True, resample=Image.Resampling.BICUBIC)
 
-    # บังคับสัดส่วน 1:1 (Square Center Crop)
-    w, h = pil_img.size
-    side = min(w, h)
-    left = (w - side) // 2
-    top = (h - side) // 2
-    pil_img = pil_img.crop((left, top, left + side, top + side))
-    pil_img = pil_img.resize((480, 480), Image.Resampling.LANCZOS)
+    res = validate_and_autocrop_student_photo(pil_img)
+    if enforce_face_check and not res['valid']:
+        raise StudentPhotoValidationError(res['errors'])
 
+    pil_img = res['cropped_img']
+
+    # บีบอัดและปรับขนาดให้เหมาะสมสำหรับทั้งเว็บและ Excel
     buf = io.BytesIO()
-    pil_img.save(buf, format='JPEG', quality=88, optimize=True)
+    pil_img.save(buf, format='JPEG', quality=82, optimize=True, progressive=True)
     out_bytes = buf.getvalue()
 
     safe_id = re.sub(r'[^a-zA-Z0-9_-]', '_', str(user.student_id or user.username))
@@ -96,16 +247,18 @@ def process_cropped_or_rotated_avatar(user, uploaded_file=None, cropped_base64=N
 # =============================================================================
 # 2. ระบบช่วงคะแนน ระบบให้คะแนนตามกฎคะแนนอัตโนมัติ และเช็คหนังสือ/สมุด
 # =============================================================================
-def get_active_score_period(academic_year=None):
-    """คืนช่วงคะแนนที่ยังเปิดใช้งานอยู่ (ยังไม่สรุปคะแนน) ในปีการศึกษาปัจจุบัน หากไม่มีให้สร้างช่วงถัดไปอัตโนมัติ"""
+def get_active_score_period(academic_year=None, semester=None):
+    """คืนช่วงคะแนนที่ยังเปิดใช้งานอยู่ (ยังไม่สรุปคะแนน) ในปีการศึกษาและภาคเรียนปัจจุบัน หากไม่มีให้สร้างช่วงถัดไปอัตโนมัติ"""
     yr = (academic_year or get_current_academic_year()).strip()
-    period = ScorePeriod.objects.filter(academic_year=yr, is_finalized=False).order_by('order_no', 'id').first()
+    sem = (semester or get_current_semester()).strip() or '2'
+    period = ScorePeriod.objects.filter(academic_year=yr, semester=sem, is_finalized=False).order_by('order_no', 'id').first()
     if period:
         return period
-    max_ord = ScorePeriod.objects.filter(academic_year=yr).aggregate(m=Max('order_no'))['m'] or 0
+    max_ord = ScorePeriod.objects.filter(academic_year=yr, semester=sem).aggregate(m=Max('order_no'))['m'] or 0
     return ScorePeriod.objects.create(
         name=f'ช่วงคะแนนที่ {max_ord + 1}',
         academic_year=yr,
+        semester=sem,
         order_no=max_ord + 1,
         max_score=20.0,
         is_finalized=False,
@@ -123,7 +276,17 @@ def finalize_score_period(period, teacher_user=None):
     return period, next_period
 
 
-def award_points_by_rule(student, rule_code, default_name, default_points, source_module, custom_reason='', awarded_by=None, score_period=None):
+def award_points_by_rule(
+    student,
+    rule_code,
+    default_name,
+    default_points,
+    source_module,
+    custom_reason='',
+    awarded_by=None,
+    score_period=None,
+    attendance_session=None,
+):
     target_period = score_period or get_active_score_period()
     if target_period.is_finalized:
         raise ValueError(f'ช่วงคะแนน "{target_period.name}" สรุปคะแนนและล็อกไว้แล้ว ไม่สามารถบวกหรือลบคะแนนได้')
@@ -144,6 +307,7 @@ def award_points_by_rule(student, rule_code, default_name, default_points, sourc
         student=student,
         rule=rule,
         score_period=target_period,
+        attendance_session=attendance_session,
         academic_year=getattr(target_period, 'academic_year', '') or get_current_academic_year(),
         points=pts,
         reason=reason,
@@ -181,6 +345,11 @@ def toggle_student_material_check(
             ).order_by('-id').first()
             if chk is not None:
                 chk.session = session
+                existing_log_ids = [lid for lid in (chk.book_score_log_id, chk.notebook_score_log_id) if lid]
+                if existing_log_ids:
+                    ScoreLog.objects.filter(pk__in=existing_log_ids, attendance_session__isnull=True).update(
+                        attendance_session=session
+                    )
         if chk is None:
             chk = StudentMaterialCheck.objects.create(
                 classroom=classroom,
@@ -226,6 +395,7 @@ def toggle_student_material_check(
         new_book = chk.has_book if has_book is None else bool(has_book)
         new_notebook = chk.has_notebook if has_notebook is None else bool(has_notebook)
 
+    eff_session = session or chk.session
     for kind, desired, rule_code, rule_name in [
         ('book', new_book, 'bring_book', 'นำหนังสือเรียนมาเรียน'),
         ('notebook', new_notebook, 'bring_notebook', 'นำสมุดมาเรียน'),
@@ -242,6 +412,7 @@ def toggle_student_material_check(
                 source_module='material',
                 custom_reason=f'{rule_name} ({classroom.name} วันที่ {cdate.strftime("%d/%m/%Y")})',
                 awarded_by=teacher_user,
+                attendance_session=eff_session,
             )
             setattr(chk, log_field, log)
         elif not desired and cur_log:
@@ -1075,6 +1246,88 @@ def draw_next_bingo_number(room, mode='normal', chosen_number=None, student=None
 # =============================================================================
 # 5. AI สร้างข้อสอบวิทยาการคำนวณ (Gemini API / Claude API / Smart CS Bank)
 # =============================================================================
+SMART_CS_TOPIC_TEMPLATES = {
+    'linear_search': [
+        {
+            'q': 'การค้นหาข้อมูลแบบเรียงลำดับ (Linear Search) มีหลักการทำงานอย่างไร?',
+            'a': 'ตรวจสอบข้อมูลทีละตัวตั้งแต่ตำแหน่งแรกไปเรื่อย ๆ จนกว่าจะพบหรือครบทุกตำแหน่ง',
+            'b': 'แบ่งครึ่งชุดข้อมูลตรงกลางแล้วตัดทิ้งครึ่งหนึ่งทุกครั้ง',
+            'c': 'สลับข้อมูลคู่ที่อยู่ติดกันจนกว่าข้อมูลจะเรียงจากน้อยไปมาก',
+            'd': 'ต้องเรียงลำดับข้อมูลให้เรียบร้อยก่อนจึงจะค้นหาได้',
+            'ans': 'A',
+            'exp': 'Linear Search ไล่เปรียบเทียบค่าเป้าหมายกับสมาชิกทีละตำแหน่งตั้งแต่ต้นจนจบ ใช้ได้ทั้งข้อมูลที่เรียงแล้วและยังไม่เรียง',
+        },
+        {
+            'q': 'ชุดข้อมูล [14, 7, 25, 9, 18] หากใช้ Linear Search ค้นหาเลข 9 ต้องเปรียบเทียบกี่ครั้ง?',
+            'a': '4 ครั้ง', 'b': '1 ครั้ง', 'c': '2 ครั้ง', 'd': '5 ครั้ง', 'ans': 'A',
+            'exp': 'ตรวจที่ index 0 (14), index 1 (7), index 2 (25), index 3 (9) รวม 4 ครั้งจึงพบข้อมูล',
+        },
+        {
+            'q': 'กรณีแย่ที่สุด (Worst Case) ของการค้นหาแบบเรียงลำดับในข้อมูล n ตัว คือข้อใด?',
+            'a': 'ไม่พบข้อมูล หรือข้อมูลอยู่ที่ตำแหน่งสุดท้าย ต้องตรวจครบ n ครั้ง',
+            'b': 'ข้อมูลอยู่ที่ตำแหน่งแรกสุด ตรวจเพียง 1 ครั้ง',
+            'c': 'ตรวจเพียง log2(n) ครั้ง',
+            'd': 'ต้องตรวจ n x n ครั้ง',
+            'ans': 'A',
+            'exp': 'หากข้อมูลอยู่ที่ตำแหน่งสุดท้ายหรือไม่พบเลย Linear Search ต้องเปรียบเทียบครบทั้ง n ตัว',
+        },
+    ],
+    'binary_search': [
+        {
+            'q': 'การค้นหาข้อมูลแบบเรียงทวิภาค (Binary Search) มีเงื่อนไขสำคัญอย่างไรก่อนเริ่มค้นหา?',
+            'a': 'ข้อมูลในชุดนั้นต้องถูกเรียงลำดับไว้แล้ว',
+            'b': 'ข้อมูลต้องมีจำนวนสมาชิกเป็นเลขคู่เสมอ',
+            'c': 'ข้อมูลต้องมีค่าน้อยกว่า 100 เท่านั้น',
+            'd': 'ข้อมูลต้องเรียงแบบสุ่มเพื่อความยุติธรรม',
+            'ans': 'A',
+            'exp': 'Binary Search อาศัยการเปรียบเทียบค่ากลางแล้วตัดครึ่งที่ไม่ใช่ทิ้ง จึงต้องเรียงลำดับข้อมูลก่อน',
+        },
+        {
+            'q': 'ใน Binary Search หาก low = 0 และ high = 6 ค่า index กึ่งกลาง (mid) คือข้อใด?',
+            'a': '3', 'b': '2', 'c': '4', 'd': '6', 'ans': 'A',
+            'exp': 'คำนวณ mid = (low + high) // 2 = (0 + 6) // 2 = 3',
+        },
+        {
+            'q': 'หากค่าเป้าหมายน้อยกว่าค่าที่ตำแหน่ง mid ในชุดข้อมูลที่เรียงจากน้อยไปมาก ต้องปรับขอบเขตอย่างไร?',
+            'a': 'ปรับ high = mid - 1 เพื่อค้นหาเฉพาะฝั่งซ้าย',
+            'b': 'ปรับ low = mid + 1 เพื่อค้นหาเฉพาะฝั่งขวา',
+            'c': 'สิ้นสุดการค้นหาทันทีว่าไม่พบ',
+            'd': 'นำ mid + 1 และ high - 1 พร้อมกัน',
+            'ans': 'A',
+            'exp': 'เพราะข้อมูลเรียงจากน้อยไปมาก ค่าที่น้อยกว่า A[mid] ย่อมอยู่ทางซ้าย (index < mid) จึงปรับ high = mid - 1',
+        },
+    ],
+    'leap_year': [
+        {
+            'q': 'ปีอธิกสุรทิน (Leap Year) ในปีนั้นเดือนกุมภาพันธ์มีกี่วัน และปีนั้นมีทั้งหมดกี่วัน?',
+            'a': 'เดือนกุมภาพันธ์มี 29 วัน และทั้งปีมี 366 วัน',
+            'b': 'เดือนกุมภาพันธ์มี 28 วัน และทั้งปีมี 365 วัน',
+            'c': 'เดือนกุมภาพันธ์มี 30 วัน และทั้งปีมี 366 วัน',
+            'd': 'เดือนกุมภาพันธ์มี 29 วัน และทั้งปีมี 365 วัน',
+            'ans': 'A',
+            'exp': 'ปีอธิกสุรทินเพิ่มวันที่ 29 กุมภาพันธ์เข้ามา ทำให้มี 366 วันใน 1 ปี',
+        },
+        {
+            'q': 'ข้อใดคือเงื่อนไขที่ถูกต้องในการตรวจสอบปี ค.ศ. ว่าเป็นปีอธิกสุรทินหรือไม่?',
+            'a': 'หารด้วย 400 ลงตัว หรือ (หารด้วย 4 ลงตัว แต่หารด้วย 100 ไม่ลงตัว)',
+            'b': 'หารด้วย 4 ลงตัวเพียงอย่างเดียวไม่มีข้อยกเว้น',
+            'c': 'หารด้วย 100 ลงตัวทุกปีถือเป็นปีอธิกสุรทิน',
+            'd': 'นำปี พ.ศ. มาหารด้วย 4 ลงตัวโดยไม่ต้องแปลงเป็น ค.ศ.',
+            'ans': 'A',
+            'exp': 'เช่น ค.ศ. 1900 หารด้วย 4 และ 100 ลงตัวแต่หาร 400 ไม่ลงตัว จึงไม่ใช่ปีอธิกสุรทิน ส่วน ค.ศ. 2000 หาร 400 ลงตัวจึงเป็นปีอธิกสุรทิน',
+        },
+        {
+            'q': 'หากต้องการตรวจสอบปี พ.ศ. 2567 ว่าเป็นปีอธิกสุรทินหรือไม่ ขั้นแรกควรทำอย่างไร?',
+            'a': 'แปลงเป็นปี ค.ศ. ก่อน โดยนำ 2567 - 543 = ค.ศ. 2024 แล้วนำไปตรวจเงื่อนไข',
+            'b': 'นำ 2567 หาร 4 ทันที',
+            'c': 'นำ 2567 + 543 ก่อนตรวจ',
+            'd': 'นำ 2567 หาร 12 ดูเศษ',
+            'ans': 'A',
+            'exp': 'กฎปีอธิกสุรทินอ้างอิงตามปีคริสต์ศักราช จึงต้องลบ 543 เพื่อแปลงจาก พ.ศ. เป็น ค.ศ. (2567 - 543 = 2024 ซึ่งเป็นปีอธิกสุรทิน)',
+        },
+    ],
+}
+
 SMART_CS_QUESTION_TEMPLATES = [
     {
         'q': 'อัลกอริทึมการเรียงลำดับข้อมูล (Sorting Algorithm) ใดที่เปรียบเทียบข้อมูลคู่ที่อยู่ติดกันแล้วสลับตำแหน่งไปเรื่อย ๆ จนกว่าจะเรียงเสร็จ?',
@@ -1183,8 +1436,20 @@ def generate_ai_quiz_questions(topic_prompt, count=5):
         except Exception:
             pass
 
-    # Fallback: Smart CS Generator ที่สับเปลี่ยนตัวเลือกอัตโนมัติ
-    pool = list(SMART_CS_QUESTION_TEMPLATES)
+    # Fallback: Smart CS Generator ที่เลือกคลังโจทย์ตรงหัวข้อก่อนแล้วสับเปลี่ยนตัวเลือกอัตโนมัติ
+    tp_lower = (topic_prompt or '').lower()
+    topic_key = None
+    if any(k in tp_lower for k in ('ทวิภาค', 'binary', 'กึ่งกลาง')):
+        topic_key = 'binary_search'
+    elif any(k in tp_lower for k in ('ค้นหาแบบเรียงลำดับ', 'ค้นหาข้อมูลแบบเรียงลำดับ', 'linear', 'เชิงเส้น')):
+        topic_key = 'linear_search'
+    elif any(k in tp_lower for k in ('อธิกสุรทิน', 'leap')):
+        topic_key = 'leap_year'
+
+    if topic_key and topic_key in SMART_CS_TOPIC_TEMPLATES:
+        pool = list(SMART_CS_TOPIC_TEMPLATES[topic_key]) + list(SMART_CS_QUESTION_TEMPLATES)
+    else:
+        pool = list(SMART_CS_QUESTION_TEMPLATES)
     results = []
     for i in range(count):
         base = dict(pool[i % len(pool)])
@@ -1208,6 +1473,41 @@ def generate_ai_quiz_questions(topic_prompt, count=5):
 # =============================================================================
 # 6. นำเข้าข้อมูลเริ่มต้นจากโปรเจกต์เดิม (DebsirinLotto & DSbasicsorting)
 # =============================================================================
+ATTENDANCE_CONSIDER_RULES = [
+    ('attendance_material_fail', 'ตรวจสอบ (ไม่นำหนังสือ/สมุด)', ScoreRule.TYPE_MINUS, 2.0, 'กฎพิจารณาคะแนนเช็คชื่อ: ตรวจสอบหนังสือ/สมุด', True),
+    ('attendance_last_x', 'X คนสุดท้าย (ลงทะเบียนช้า)', ScoreRule.TYPE_MINUS, 2.0, 'กฎพิจารณาคะแนนเช็คชื่อ: X คนสุดท้าย', True),
+    ('attendance_absent', 'ขาดเรียน (เช็คชื่อ)', ScoreRule.TYPE_MINUS, 2.0, 'กฎพิจารณาคะแนนเช็คชื่อ: ขาดเรียน', True),
+]
+
+SYSTEM_RULE_LINK_CHOICES = [
+    ('attendance_on_time', 'เช็คชื่อ: เข้าเรียนตรงเวลา'),
+    ('bring_book', 'เช็คชื่อ: นำหนังสือเรียนมาเรียน'),
+    ('bring_notebook', 'เช็คชื่อ: นำสมุดมาเรียน'),
+    ('attendance_material_fail', 'เช็คชื่อ: ตรวจสอบ (ไม่นำหนังสือ/สมุด)'),
+    ('attendance_last_x', 'เช็คชื่อ: X คนสุดท้าย (ลงทะเบียนช้า)'),
+    ('attendance_absent', 'เช็คชื่อ: ขาดเรียน'),
+    ('sorting_top_exam', 'กิจกรรม: เรียงลำดับสูงสุดในรอบสอบ'),
+    ('bingo_winner', 'เกม: ชนะเกม Bingo'),
+    ('lotto_picked', 'เกม: ถูกสุ่มจาก Lotto'),
+    ('quiz_passed', 'แบบทดสอบ AI: ผ่านเกณฑ์'),
+]
+
+
+def ensure_attendance_consider_rules():
+    """สร้างกฎคะแนน 3 กลุ่มสำหรับหน้าเช็คชื่อ (ตรวจสอบ, X คนสุดท้าย, ขาดเรียน) ค่าเริ่มต้น -2 คะแนน"""
+    rules_map = {}
+    for code, name, rtype, pts, note, is_auto in ATTENDANCE_CONSIDER_RULES:
+        rule, created = ScoreRule.objects.get_or_create(
+            code=code,
+            defaults={'name': name, 'rule_type': rtype, 'points': pts, 'note': note, 'is_auto': is_auto}
+        )
+        if not created and not rule.is_auto and (rule.note or '').startswith('กฎพิจารณาคะแนนเช็คชื่อ:'):
+            rule.is_auto = True
+            rule.save(update_fields=['is_auto'])
+        rules_map[code] = rule
+    return rules_map
+
+
 def seed_initial_comsc4_data():
     """
     สร้างข้อมูลเริ่มต้นให้พร้อมใช้งานทันทีเมื่อรัน run.bat:
@@ -1223,9 +1523,26 @@ def seed_initial_comsc4_data():
 
     # 1. สร้าง Admin และ Teacher เริ่มต้น
     if not User.objects.filter(username='admin').exists():
-        User.objects.create_superuser('admin', '1234', first_name='ผู้ดูแลระบบสูงสุด', last_name='COMSC4', role=User.ROLE_ADMIN, email='admin@debsirin.ac.th', allow_password_login=True)
+        User.objects.create_superuser(
+            'admin', '1234', first_name='ผู้ดูแลระบบสูงสุด', last_name='COMSC4',
+            role=User.ROLE_ADMIN, email='oonsura@debsirin.ac.th',
+            allow_google_oauth=True, allow_password_login=True,
+        )
     else:
-        User.objects.filter(username='admin').update(allow_password_login=True)
+        adm_obj = User.objects.filter(username='admin').first()
+        if adm_obj:
+            upd = []
+            if not adm_obj.allow_password_login:
+                adm_obj.allow_password_login = True
+                upd.append('allow_password_login')
+            if not adm_obj.allow_google_oauth:
+                adm_obj.allow_google_oauth = True
+                upd.append('allow_google_oauth')
+            if not adm_obj.email or adm_obj.email.lower() == 'admin@debsirin.ac.th':
+                adm_obj.email = 'oonsura@debsirin.ac.th'
+                upd.append('email')
+            if upd:
+                adm_obj.save(update_fields=upd)
     if not User.objects.filter(username='teacher').exists():
         User.objects.create_user('teacher', '1234', first_name='ครูผู้สอน', last_name='วิทยาการคำนวณ', role=User.ROLE_TEACHER, email='teacher@debsirin.ac.th', allow_password_login=True)
     else:
@@ -1248,6 +1565,7 @@ def seed_initial_comsc4_data():
             code=code,
             defaults={'name': name, 'rule_type': rtype, 'points': pts, 'note': note, 'is_auto': is_auto}
         )
+    ensure_attendance_consider_rules()
 
     # 3. สร้างห้องเรียน 01 - 14 (กระดานดำอยู่ล่างสุดเป็นค่าเริ่มต้น)
     rooms_map = {}
@@ -1371,15 +1689,8 @@ def seed_initial_comsc4_data():
             academic_year=cur_yr,
             unit_number=1,
             title='อัลกอริทึมการจัดเรียงข้อมูล (Bubble, Selection, Insertion Sort)',
-            summary='เรียนรู้หลักการทำงานของอัลกอริทึมการเรียงลำดับข้อมูลพื้นฐานทั้ง 3 รูปแบบ พร้อมเปรียบเทียบจำนวนรอบการทำงาน',
-            content_html=(
-                '<h5>1. Bubble Sort (การเรียงลำดับแบบฟองสบู่)</h5>'
-                '<p>เปรียบเทียบข้อมูลคู่ที่อยู่ติดกันทีละคู่ หากลำดับไม่ถูกต้องจะสลับที่กันทันที ทำซ้ำทีละรอบจนข้อมูลเรียงครบ</p>'
-                '<h5>2. Selection Sort (การเรียงลำดับแบบเลือก)</h5>'
-                '<p>ค้นหาข้อมูลที่มีค่าน้อยที่สุด (หรือมากที่สุด) ในส่วนที่ยังไม่ได้เรียง แล้วนำมาสลับไว้ในตำแหน่งเริ่มต้นของรอบนั้น</p>'
-                '<h5>3. Insertion Sort (การเรียงลำดับแบบแทรก)</h5>'
-                '<p>นำข้อมูลตัวถัดไปมาแทรกลงในตำแหน่งที่เหมาะสมของกลุ่มข้อมูลด้านซ้ายที่เรียงลำดับไว้แล้ว</p>'
-            ),
+            summary='เรียนรู้หลักการและขั้นตอนการจัดเรียงข้อมูลพื้นฐานทั้ง 3 รูปแบบ (นับลำดับเริ่มที่ 1) พร้อมตารางเปรียบเทียบแบบเข้าใจง่าย',
+            content_html=DEFAULT_UNIT1_SORTING_OVERVIEW_HTML,
             created_by=teacher_user,
         )
         quiz = AIQuiz.objects.create(
@@ -1407,6 +1718,8 @@ def seed_initial_comsc4_data():
                 correct_choice=qd['ans'],
                 explanation=qd['exp'],
             )
+
+    ensure_default_algorithm_lessons(academic_year=cur_yr, created_by=teacher_user)
 
     seed_sample_activities_room01(teacher_user)
 
@@ -1974,13 +2287,12 @@ def bulk_grade_activity_submissions(activity, room_code='all', teacher_user=None
             feedback=sub.feedback[:300],
         )
 
-        ScoreLog.objects.create(
-            student=sub.student,
-            score_period=target_period,
-            points=score_val,
+        sync_submission_score_log(
+            sub,
+            score_val,
             reason=f'ให้คะแนนผลงานกิจกรรม "{activity.title}" (ครั้งที่ {batch_no}: {score_val:g} คะแนน)',
-            source_module='activity',
-            awarded_by=teacher_user,
+            teacher_user=teacher_user,
+            target_period=target_period,
         )
 
     batch = ActivityBulkGradeBatch.objects.create(
@@ -1998,12 +2310,192 @@ def bulk_grade_activity_submissions(activity, room_code='all', teacher_user=None
 # =============================================================================
 # 8. โครงสร้างคะแนนรายช่วง (รวมตรงไม่หาร vs เฉลี่ยสัดส่วน)
 # =============================================================================
+def get_effective_period_max_score(period, raw_activity_sum=None):
+    """คำนวณคะแนนเต็มอ้างอิงของช่วงคะแนน (โหมดรวมตรงใช้ผลรวมคะแนนเต็มใบงานทั้งหมดในช่วงนั้น หากยังไม่มีใบงานใช้ max_score ของช่วง)"""
+    if not period:
+        return 0.0
+    target_max = round(float(period.max_score or 0.0), 2)
+    if period.score_calc_mode == ScorePeriod.CALC_PROPORTIONAL:
+        return target_max
+    if raw_activity_sum is None:
+        raw_activity_sum = float(
+            LearningActivity.objects.filter(score_period=period).aggregate(s=Sum('max_score'))['s'] or 0.0
+        )
+    else:
+        raw_activity_sum = float(raw_activity_sum or 0.0)
+    return round(raw_activity_sum, 2) if raw_activity_sum > 0 else target_max
+
+
+def _find_legacy_activity_score_log(student, activity):
+    """ค้นหา ScoreLog ของใบงานเดิมที่ยังไม่ผูก FK (ไม่นับรายการ [CONSIDER:...])"""
+    title = (activity.title or '').strip()
+    if not title:
+        return None
+    title_token = f'"{title}"'
+    return (
+        ScoreLog.objects.filter(
+            student=student,
+            source_module='activity',
+            activity_submission__isnull=True,
+        )
+        .filter(Q(activity=activity) | Q(activity__isnull=True, reason__contains=title_token) | Q(activity__isnull=True, reason__contains=f'คะแนน {title}'))
+        .exclude(reason__contains='[CONSIDER:')
+        .order_by('-id')
+        .first()
+    )
+
+
+def sync_submission_score_log(submission, score_val, reason='', teacher_user=None, target_period=None):
+    """บันทึกหรืออัปเดต ScoreLog ของการส่งใบงานโดยไม่สร้างรายการซ้ำเมื่อแก้คะแนน"""
+    act = submission.activity
+    resolved_period = target_period or act.score_period or get_active_score_period(act.academic_year or None)
+    if resolved_period and resolved_period.is_finalized:
+        raise ValueError(f'ช่วงคะแนน "{resolved_period.name}" สรุปคะแนนและล็อกไว้แล้ว ไม่สามารถให้คะแนนเพิ่มได้')
+
+    log = ScoreLog.objects.filter(student=submission.student, activity_submission=submission).order_by('-id').first()
+    if log is None:
+        log = _find_legacy_activity_score_log(submission.student, act)
+
+    acad_year = getattr(resolved_period, 'academic_year', '') or act.academic_year or get_current_academic_year()
+    clean_reason = (reason or f'ให้คะแนนผลงาน "{act.title}"')[:255]
+    pts = float(score_val or 0.0)
+    if log is not None:
+        log.score_period = resolved_period
+        log.activity = act
+        log.activity_submission = submission
+        log.academic_year = acad_year
+        log.points = pts
+        log.reason = clean_reason
+        log.source_module = 'activity'
+        if teacher_user is not None:
+            log.awarded_by = teacher_user
+        log.save()
+        return log
+
+    return ScoreLog.objects.create(
+        student=submission.student,
+        score_period=resolved_period,
+        activity=act,
+        activity_submission=submission,
+        academic_year=acad_year,
+        points=pts,
+        reason=clean_reason,
+        source_module='activity',
+        awarded_by=teacher_user,
+    )
+
+
+def sync_presentation_draw_score_log(draw_obj, score_val, reason='', teacher_user=None, target_period=None):
+    """บันทึกหรืออัปเดต ScoreLog จากการให้คะแนนนำเสนอผลงาน"""
+    if draw_obj.submission_id and draw_obj.submission is not None:
+        return sync_submission_score_log(
+            draw_obj.submission,
+            score_val,
+            reason=reason,
+            teacher_user=teacher_user,
+            target_period=target_period,
+        )
+    act = draw_obj.activity
+    resolved_period = target_period or act.score_period or get_active_score_period(act.academic_year or None)
+    if resolved_period and resolved_period.is_finalized:
+        raise ValueError(f'ช่วงคะแนน "{resolved_period.name}" สรุปคะแนนและล็อกไว้แล้ว ไม่สามารถให้คะแนนเพิ่มได้')
+
+    log = _find_legacy_activity_score_log(draw_obj.student, act)
+    acad_year = getattr(resolved_period, 'academic_year', '') or act.academic_year or get_current_academic_year()
+    clean_reason = (reason or f'คะแนนนำเสนอใบงาน "{act.title}"')[:255]
+    pts = float(score_val or 0.0)
+    if log is not None:
+        log.score_period = resolved_period
+        log.activity = act
+        log.academic_year = acad_year
+        log.points = pts
+        log.reason = clean_reason
+        log.source_module = 'activity'
+        if teacher_user is not None:
+            log.awarded_by = teacher_user
+        log.save()
+        return log
+
+    return ScoreLog.objects.create(
+        student=draw_obj.student,
+        score_period=resolved_period,
+        activity=act,
+        academic_year=acad_year,
+        points=pts,
+        reason=clean_reason,
+        source_module='activity',
+        awarded_by=teacher_user,
+    )
+
+
+def sync_activities_score_period(activities, new_period):
+    """ซิงค์ score_period ของ ScoreLog ทั้งหมดที่ผูกกับใบงาน (รวมรายการเก่า) เมื่อย้ายหรือถอดใบงานออกจากช่วง"""
+    act_list = list(activities or [])
+    if not act_list:
+        return
+    act_ids = [a.id for a in act_list if getattr(a, 'id', None)]
+    if not act_ids:
+        return
+
+    affected_sids = set(
+        ActivitySubmission.objects.filter(activity_id__in=act_ids, score_awarded__isnull=False)
+        .values_list('student_id', flat=True)
+    )
+    fk_logs = list(
+        ScoreLog.objects.filter(
+            Q(activity_id__in=act_ids) | Q(activity_submission__activity_id__in=act_ids)
+        ).select_related('activity_submission')
+    )
+    new_pid = new_period.id if new_period else None
+    new_yr = getattr(new_period, 'academic_year', '') if new_period else ''
+
+    for log in fk_logs:
+        affected_sids.add(log.student_id)
+        update_fields = []
+        if log.activity_id is None and log.activity_submission_id and log.activity_submission:
+            log.activity_id = log.activity_submission.activity_id
+            update_fields.append('activity_id')
+        if log.score_period_id != new_pid:
+            log.score_period_id = new_pid
+            update_fields.append('score_period_id')
+        if new_yr and log.academic_year != new_yr:
+            log.academic_year = new_yr
+            update_fields.append('academic_year')
+        if update_fields:
+            ScoreLog.objects.filter(pk=log.pk).update(**{f: getattr(log, f) for f in update_fields})
+
+    # Backfill legacy activity ScoreLogs that have activity=None
+    for act in act_list:
+        title = (act.title or '').strip()
+        if not title:
+            continue
+        legacy_qs = (
+            ScoreLog.objects.filter(
+                source_module='activity',
+                activity__isnull=True,
+                activity_submission__isnull=True,
+            )
+            .filter(Q(reason__contains=f'"{title}"') | Q(reason__contains=f'คะแนน {title}'))
+            .exclude(reason__contains='[CONSIDER:')
+        )
+        for log in legacy_qs:
+            affected_sids.add(log.student_id)
+            upd = {'activity_id': act.id, 'score_period_id': new_pid}
+            if new_yr and log.academic_year != new_yr:
+                upd['academic_year'] = new_yr
+            ScoreLog.objects.filter(pk=log.pk).update(**upd)
+
+    if affected_sids:
+        for st in User.objects.filter(pk__in=affected_sids):
+            st.recalculate_total_score()
+
+
 def compute_period_structure(period):
     """คำนวณโครงสร้างกิจกรรม น้ำหนัก และคะแนนรวมของช่วงคะแนน (รวมแบบไม่หาร vs เฉลี่ยสัดส่วน)"""
     acts = list(
         LearningActivity.objects.filter(score_period=period)
         .annotate(submission_count=Count('submissions'))
-        .order_by('id')
+        .order_by('order_no', 'id')
     )
     raw_activity_sum = round(sum(float(a.max_score or 0.0) for a in acts), 2)
     target_max = round(float(period.max_score or 0.0), 2)
@@ -2014,7 +2506,7 @@ def compute_period_structure(period):
         a.share_pct = round((m * 100.0 / raw_activity_sum), 1) if raw_activity_sum > 0 else 0.0
         a.effective_max = round((m * target_max / raw_activity_sum), 2) if (is_prop and raw_activity_sum > 0) else round(m, 2)
 
-    effective_activity_max = target_max if (is_prop and raw_activity_sum > 0) else raw_activity_sum
+    effective_activity_max = get_effective_period_max_score(period, raw_activity_sum=raw_activity_sum)
     diff_from_target = round(raw_activity_sum - target_max, 2)
 
     return {
@@ -2028,18 +2520,63 @@ def compute_period_structure(period):
     }
 
 
-def compute_student_period_scores(period, logs_qs):
-    """คำนวณคะแนนนักเรียนแยกตามกิจกรรม / บวก(+) / ลบ(-) / รวมในช่วง ตามโหมดของ ScorePeriod"""
+def compute_student_period_scores(period, logs_qs, student_ids=None):
+    """คำนวณคะแนนนักเรียนแยกตามใบงาน / คะแนนพิเศษ(+) / คะแนนติดลบ(-) / รวมในช่วง ตามโหมดของ ScorePeriod"""
+    period_id = period.id if period else None
     raw_buckets = {}
-    for sid, src, pts in logs_qs.values_list('student_id', 'source_module', 'points'):
+    seen_sub_ids = set()
+    seen_student_act = set()
+    legacy_reasons_by_sid = {}
+
+    for sid, src, pts, reason, act_id, act_pid, sub_id in logs_qs.values_list(
+        'student_id',
+        'source_module',
+        'points',
+        'reason',
+        'activity_id',
+        'activity__score_period_id',
+        'activity_submission_id',
+    ):
+        if act_id is not None and period_id is not None and act_pid != period_id:
+            continue
         b = raw_buckets.setdefault(sid, {'raw_activity': 0.0, 'plus': 0.0, 'minus': 0.0})
         val = float(pts or 0.0)
-        if src == 'activity':
+        r_txt = reason or ''
+        is_consider = '[CONSIDER:' in r_txt
+        if src == 'activity' and not is_consider and val >= 0:
             b['raw_activity'] += val
+            if sub_id:
+                seen_sub_ids.add(sub_id)
+            if act_id:
+                seen_student_act.add((sid, act_id))
+            legacy_reasons_by_sid.setdefault(sid, []).append(r_txt)
         elif val >= 0:
             b['plus'] += val
         else:
             b['minus'] += val
+
+    if period_id is not None:
+        sub_qs = ActivitySubmission.objects.filter(
+            activity__score_period_id=period_id,
+            score_awarded__isnull=False,
+        )
+        if student_ids is not None:
+            sid_list = list(student_ids)
+            if not sid_list:
+                sub_qs = sub_qs.none()
+            else:
+                sub_qs = sub_qs.filter(student_id__in=sid_list)
+        for sub_id, sid, act_id, act_title, sub_score in sub_qs.values_list(
+            'id', 'student_id', 'activity_id', 'activity__title', 'score_awarded'
+        ):
+            if sub_id in seen_sub_ids or (sid, act_id) in seen_student_act:
+                continue
+            title_token = f'"{act_title}"'
+            legacy_list = legacy_reasons_by_sid.get(sid, ())
+            if any((title_token in r_str or f'คะแนน {act_title}' in r_str) for r_str in legacy_list):
+                continue
+            b = raw_buckets.setdefault(sid, {'raw_activity': 0.0, 'plus': 0.0, 'minus': 0.0})
+            b['raw_activity'] += float(sub_score or 0.0)
 
     is_prop = bool(period and period.score_calc_mode == ScorePeriod.CALC_PROPORTIONAL)
     raw_max_sum = 0.0
@@ -2280,13 +2817,12 @@ def bulk_grade_filtered_ungraded_submissions(
                 score_awarded=score_val,
                 feedback=sub.feedback[:300],
             )
-            ScoreLog.objects.create(
-                student=sub.student,
-                score_period=target_period,
-                points=score_val,
+            sync_submission_score_log(
+                sub,
+                score_val,
                 reason=f'ให้คะแนนผลงาน "{act.title}" (ครั้งที่ {batch_no}: {score_val:g} คะแนน)',
-                source_module='activity',
-                awarded_by=teacher_user,
+                teacher_user=teacher_user,
+                target_period=target_period,
             )
             graded_count += 1
 
@@ -2508,8 +3044,9 @@ def get_latest_attendance_room_code():
 def get_group_source_activities_for_room(room_code='all'):
     """คืนรายการกิจกรรมกลุ่มที่มีการจัดแบ่งสมาชิกกลุ่มไว้แล้ว (สำหรับอ้างอิงกิจกรรมเดี่ยวหรือลงโทษเข้าสายทั้งกลุ่ม)"""
     cur_yr = get_current_academic_year()
+    cur_sem = get_current_semester()
     rc = _normalize_bulk_room_code(room_code)
-    qs = LearningActivity.objects.filter(is_group_activity=True, academic_year=cur_yr)
+    qs = LearningActivity.objects.filter(is_group_activity=True, academic_year=cur_yr, semester=cur_sem)
     if rc != 'all':
         qs = qs.filter(group_members__group__room_code=rc)
     else:
@@ -2520,13 +3057,16 @@ def get_group_source_activities_for_room(room_code='all'):
 def get_room_group_activity_and_members_map(room_code, group_activity_id=None):
     """คืน (group_act, student_id->ActivityGroup, group_id->list[User]) สำหรับห้องเรียนที่ระบุ"""
     cur_yr = get_current_academic_year()
+    cur_sem = get_current_semester()
     rc = (room_code or '01').strip() or '01'
     if rc.isdigit():
         rc = rc.zfill(2)
 
     group_act = None
     if group_activity_id and str(group_activity_id).isdigit():
-        cand = LearningActivity.objects.filter(pk=int(group_activity_id), is_group_activity=True).first()
+        cand = LearningActivity.objects.filter(
+            pk=int(group_activity_id), is_group_activity=True, academic_year=cur_yr, semester=cur_sem
+        ).first()
         if cand and ActivityGroupMember.objects.filter(activity=cand, group__room_code=rc).exists():
             group_act = cand
     if not group_act:
@@ -2534,6 +3074,7 @@ def get_room_group_activity_and_members_map(room_code, group_activity_id=None):
             LearningActivity.objects.filter(
                 is_group_activity=True,
                 academic_year=cur_yr,
+                semester=cur_sem,
                 group_members__group__room_code=rc,
             )
             .distinct()
@@ -2763,6 +3304,178 @@ def evaluate_student_submission_with_ai(activity, student, work_title='', work_t
     }
 
 
+def _score_single_qa_item(q_item, ans_text):
+    """ประเมินคำตอบรายข้อเบื้องต้นเทียบกับคำถามและแนวคำตอบ พร้อมวิเคราะห์กระบวนการตอบ"""
+    from .ai_answer_keys import build_itemized_process_analysis
+
+    q_no = int(q_item.get('no') or 1)
+    q_txt = str(q_item.get('question') or '').strip()
+    model_ans = str(q_item.get('model_answer') or '').strip()
+    max_pts = float(q_item.get('max_points') or 1.0)
+    ans = (ans_text or '').strip()
+    raw_norm, dense = _normalize_compare_text(ans)
+
+    def _finish(st_code, earned_pts, fb_txt):
+        proc = build_itemized_process_analysis(q_item, ans, st_code, earned_pts, max_pts)
+        return {
+            'no': q_no,
+            'question': q_txt,
+            'answer': ans,
+            'max_points': max_pts,
+            'earned': earned_pts,
+            'status': st_code,
+            'feedback': fb_txt,
+            'thinking_process': proc['thinking_process'],
+            'strengths': proc['strengths'],
+            'missing_points': proc['missing_points'],
+            'model_hint': proc['model_hint'],
+        }
+
+    placeholders = {
+        'ไม่รู้', 'ไม่ทราบ', 'ไม่มี', 'ทดสอบ', 'test', 'asdf', 'qwer',
+        'xxx', 'none', 'na', 'null', '-', '.', '..', '...', '?',
+    }
+    if not dense:
+        return _finish('empty', 0.0, 'ยังไม่ได้พิมพ์คำตอบข้อนี้')
+    if dense in placeholders or raw_norm in placeholders or (len(dense) >= 3 and len(set(dense)) == 1):
+        return _finish('warning', 0.0, 'คำตอบยังไม่ครบถ้วนหรือเป็นข้อความทดสอบ กรุณาอธิบายคำตอบให้ชัดเจน')
+
+    off_topic_markers = ('หิวข้าว', 'กินข้าว', 'หมูปิ้ง', 'เล่นเกม', 'ง่วงนอน', 'สบายดี', 'อะไรก็ได้')
+    if any(mk in dense for mk in off_topic_markers):
+        return _finish('warning', round(max_pts * 0.2, 2), 'คำตอบดูไม่สอดคล้องกับคำถามข้อนี้ กรุณาปรับให้ตรงประเด็น')
+
+    asks_number = bool(re.search(r'(กี่|เท่าไร|เท่าใด|ค่าของ|ผลลัพธ์|คำนวณ)', q_txt))
+    asks_code = bool(re.search(r'(เขียนโค้ด|เขียนโปรแกรม|คำสั่ง|printf|scanf|if|for|while|do)', q_txt, re.IGNORECASE))
+    has_digit = bool(re.search(r'\d', ans))
+    has_code_syntax = bool(re.search(r'(#include|printf|scanf|int\s+|float\s+|char\s+|if\s*\(|for\s*\(|while\s*\(|do\s*\{|[;{}=%+\-*/<>])', ans, re.IGNORECASE))
+
+    ref_text = f'{q_txt} {model_ans}'.strip()
+    _, ref_dense = _normalize_compare_text(ref_text)
+    gram_overlap = len(_char_ngrams(dense, 3) & _char_ngrams(ref_dense, 3)) if ref_dense else 0
+    ascii_q = set(re.findall(r'[a-z0-9_]{2,}', ref_text.lower()))
+    ascii_a = set(re.findall(r'[a-z0-9_]{2,}', ans.lower()))
+    tok_overlap = len(ascii_q & ascii_a)
+
+    model_hit_ratio = 1.0
+    if model_ans:
+        _, m_dense = _normalize_compare_text(model_ans)
+        if m_dense:
+            m_grams = _char_ngrams(m_dense, 3)
+            a_grams = _char_ngrams(dense, 3)
+            model_hit_ratio = (len(m_grams & a_grams) / max(1, len(m_grams)))
+
+    if asks_code and has_code_syntax and len(dense) >= 8:
+        status, ratio, fb = 'pass', 1.0, 'มีโครงสร้างโค้ด/คำสั่งสอดคล้องกับโจทย์'
+    elif asks_number and has_digit and len(dense) >= 2:
+        status, ratio, fb = 'pass', 1.0, 'ระบุคำตอบ/ผลลัพธ์เชิงตัวเลขสอดคล้องกับโจทย์'
+    elif len(dense) >= 12 and (gram_overlap > 0 or tok_overlap > 0 or model_hit_ratio >= 0.15):
+        if model_ans and model_hit_ratio < 0.08 and tok_overlap == 0:
+            status, ratio, fb = 'partial', 0.7, 'อธิบายชัดเจน แต่ควรเสริมคำสำคัญให้ตรงแนวคำตอบมากขึ้น'
+        else:
+            status, ratio, fb = 'pass', 1.0, 'คำตอบครบถ้วนและสอดคล้องกับคำถาม'
+    elif len(dense) >= 6:
+        status, ratio, fb = 'partial', 0.65, 'คำตอบสั้นพอใช้ได้ แนะนำให้อธิบายรายละเอียดเพิ่มเติม'
+    else:
+        status, ratio, fb = 'warning', 0.3, 'คำตอบสั้นเกินไป แนะนำให้ขยายความให้ชัดเจนขึ้น'
+
+    return _finish(status, round(max_pts * ratio, 2), fb)
+
+
+def evaluate_qa_itemized_answers(activity, student, qa_answers_map, has_file=False):
+    """
+    ตรวจคำตอบแบบรายข้อ (textbox รายข้อ) และสรุปคะแนนประเมินเบื้องต้นให้ครูยืนยันอีกครั้ง
+    """
+    questions = activity.get_qa_questions_list()
+    if not questions:
+        combined_text = '\n'.join(str(v) for v in (qa_answers_map or {}).values() if str(v).strip())
+        res = evaluate_student_submission_with_ai(
+            activity, student, work_title='', work_text=combined_text, has_file=has_file
+        )
+        max_sc = float(activity.max_score or 5.0)
+        if not combined_text.strip() and not has_file:
+            p_sc = 0.0
+        elif res['is_sufficient'] and res['is_relevant']:
+            p_sc = max_sc
+        else:
+            p_sc = round(max_sc * 0.5, 1)
+        res.update({
+            'prelim_score': p_sc,
+            'max_score': max_sc,
+            'items': [],
+            'qa_answers_list': [],
+            'formatted_work_text': combined_text,
+        })
+        return res
+
+    item_results = []
+    qa_answers_list = []
+    formatted_lines = []
+    for q in questions:
+        q_no = int(q['no'])
+        ans_val = str((qa_answers_map or {}).get(q_no) or '').strip()
+        qa_answers_list.append({'no': q_no, 'question': q['question'], 'answer': ans_val})
+        if ans_val:
+            formatted_lines.append(f'ข้อ {q_no}: {ans_val}')
+        item_results.append(_score_single_qa_item(q, ans_val))
+
+    formatted_work_text = '\n'.join(formatted_lines).strip()
+    sim_info = check_submission_peer_similarity(activity, student, formatted_work_text)
+
+    max_sc = float(activity.max_score or 5.0)
+    raw_sum = sum(float(it['earned']) for it in item_results)
+    sum_item_max = sum(float(it['max_points']) for it in item_results)
+    if sum_item_max > 0 and abs(sum_item_max - max_sc) > 0.05:
+        prelim_score = (raw_sum / sum_item_max) * max_sc
+    else:
+        prelim_score = raw_sum
+    prelim_score = min(max_sc, max(0.0, prelim_score))
+    if abs(prelim_score - round(prelim_score)) < 0.05:
+        prelim_score = float(round(prelim_score))
+    else:
+        prelim_score = round(prelim_score, 1)
+
+    pass_cnt = sum(1 for it in item_results if it['status'] == 'pass')
+    empty_cnt = sum(1 for it in item_results if it['status'] == 'empty')
+    warn_cnt = sum(1 for it in item_results if it['status'] == 'warning')
+    is_sufficient = (empty_cnt == 0 and warn_cnt == 0)
+    is_relevant = (warn_cnt < len(item_results))
+    status = 'warning' if (empty_cnt > 0 or warn_cnt > 0 or sim_info['is_similar']) else 'pass'
+
+    if empty_cnt > 0:
+        ai_feedback = (
+            f'ตรวจเบื้องต้น {len(item_results)} ข้อ (ครบ/ดี {pass_cnt} ข้อ, ยังไม่ได้ตอบ {empty_cnt} ข้อ) — '
+            f'คะแนนประเมินเบื้องต้น {prelim_score:g}/{max_sc:g} (รอครูยืนยัน)'
+        )
+    elif warn_cnt > 0:
+        ai_feedback = (
+            f'ตรวจเบื้องต้น {len(item_results)} ข้อ (มี {warn_cnt} ข้อควรอธิบายเพิ่ม) — '
+            f'คะแนนประเมินเบื้องต้น {prelim_score:g}/{max_sc:g} (รอครูยืนยัน)'
+        )
+    else:
+        ai_feedback = (
+            f'ตรวจเบื้องต้นครบทั้ง {len(item_results)} ข้อ (ตรงประเด็น {pass_cnt}/{len(item_results)} ข้อ) — '
+            f'คะแนนประเมินเบื้องต้น {prelim_score:g}/{max_sc:g} (รอครูยืนยัน)'
+        )
+
+    return {
+        'ok': True,
+        'status': status,
+        'is_sufficient': is_sufficient,
+        'is_relevant': is_relevant,
+        'ai_feedback': ai_feedback,
+        'ai_engine': 'Smart Itemized Q&A Check',
+        'is_similar': sim_info['is_similar'],
+        'similarity_percent': sim_info['similarity_percent'],
+        'similarity_score': sim_info['similarity_score'],
+        'similarity_warning': sim_info['similarity_warning'],
+        'prelim_score': prelim_score,
+        'max_score': max_sc,
+        'items': item_results,
+        'qa_answers_list': qa_answers_list,
+        'formatted_work_text': formatted_work_text,
+    }
+
+
 def get_valid_student_bingo_picks(room, student):
     """คืนรายการตัวเลขบนตาราง Bingo ของนักเรียนที่เลือกออกเลขได้ตามกติกา (ไม่ใช่มุม/กลาง และไม่ทำให้ตนเอง Bingo ทันที)"""
     card = BingoCard.objects.filter(room=room, student=student).first()
@@ -2932,6 +3645,104 @@ def delete_sorting_activity_and_recalculate(activity):
     return deleted_logs_count, recalculated_count
 
 
+@transaction.atomic
+def delete_attendance_session_and_recalculate(sess):
+    """ลบประวัติการเช็คชื่อ พร้อมลบคะแนนเช็คชื่อ คะแนนหนังสือ/สมุด และคะแนนที่ให้ในรอบนั้นทั้งหมด แล้วคำนวณคะแนนรวมใหม่"""
+    if sess is None:
+        return 0, 0
+    ts_candidates = [dt for dt in (sess.summarized_at, sess.opened_at, sess.created_at) if dt]
+    ref_dt = max(ts_candidates) if ts_candidates else None
+    sess_date = (
+        timezone.localtime(ref_dt).date()
+        if (ref_dt and timezone.is_aware(ref_dt))
+        else (ref_dt.date() if ref_dt else timezone.localdate())
+    )
+    tz = timezone.get_current_timezone()
+    day_start = timezone.make_aware(datetime.combine(sess_date, datetime.min.time()), tz)
+    day_end = day_start + timedelta(days=1)
+
+    other_same_day_exists = (
+        AttendanceSession.objects.filter(classroom=sess.classroom)
+        .exclude(pk=sess.pk)
+        .filter(
+            Q(summarized_at__gte=day_start, summarized_at__lt=day_end)
+            | Q(opened_at__gte=day_start, opened_at__lt=day_end)
+            | Q(created_at__gte=day_start, created_at__lt=day_end)
+        )
+        .exists()
+    )
+
+    mat_qs = StudentMaterialCheck.objects.filter(session=sess)
+    if not other_same_day_exists:
+        mat_qs = StudentMaterialCheck.objects.filter(
+            Q(session=sess)
+            | Q(classroom=sess.classroom, check_date=sess_date, session__isnull=True)
+        )
+    mat_checks = list(mat_qs)
+    mat_log_ids = set()
+    for m in mat_checks:
+        if m.book_score_log_id:
+            mat_log_ids.add(m.book_score_log_id)
+        if m.notebook_score_log_id:
+            mat_log_ids.add(m.notebook_score_log_id)
+
+    legacy_log_ids = set()
+    for rec in sess.records.all():
+        rec_dt = rec.checked_at or sess.created_at
+        cand_qs = ScoreLog.objects.filter(
+            student_id=rec.student_id,
+            attendance_session__isnull=True,
+            source_module='attendance',
+            reason__startswith=f'เช็คชื่อคาบ "{sess.title}"',
+        )
+        if rec_dt:
+            cand_qs = cand_qs.filter(
+                created_at__gte=rec_dt - timedelta(minutes=10),
+                created_at__lte=rec_dt + timedelta(minutes=10),
+            )
+        legacy_log_ids.update(cand_qs.values_list('id', flat=True))
+
+    if not other_same_day_exists:
+        batch_prefix = f'ATT{sess.classroom.code}_{sess_date.strftime("%Y%m%d")}_'
+        legacy_log_ids.update(
+            ScoreLog.objects.filter(
+                attendance_session__isnull=True,
+                source_module='attendance',
+                reason__contains=f'[BATCH:{batch_prefix}',
+            ).values_list('id', flat=True)
+        )
+
+    log_filter = Q(attendance_session=sess)
+    if mat_log_ids or legacy_log_ids:
+        log_filter |= Q(pk__in=(mat_log_ids | legacy_log_ids))
+
+    matched_logs = list(ScoreLog.objects.filter(log_filter).select_related('score_period'))
+    for log in matched_logs:
+        if log.score_period_id and log.score_period.is_finalized:
+            raise ValueError(
+                'ไม่สามารถลบประวัติการเช็คชื่อนี้ได้ เนื่องจากคะแนนบางส่วนอยู่ในช่วงคะแนนที่สรุปและล็อกไว้แล้ว'
+            )
+
+    affected_sids = {log.student_id for log in matched_logs}
+    affected_sids.update(m.student_id for m in mat_checks)
+    affected_sids.update(sess.records.values_list('student_id', flat=True))
+
+    deleted_logs_count = len(matched_logs)
+    if matched_logs:
+        ScoreLog.objects.filter(pk__in=[l.id for l in matched_logs]).delete()
+    if mat_checks:
+        StudentMaterialCheck.objects.filter(pk__in=[m.id for m in mat_checks]).delete()
+
+    sess.delete()
+
+    recalculated_count = 0
+    if affected_sids:
+        for st in User.objects.filter(pk__in=affected_sids):
+            st.recalculate_total_score()
+            recalculated_count += 1
+    return deleted_logs_count, recalculated_count
+
+
 DEFAULT_SCORE_RANK_TIERS = [
     {'order_no': 1, 'code': 'member', 'name': 'Member', 'operator': 'gte', 'min_percent': 0.0, 'color_hex': '#64748b', 'default_icon_path': '/static/ranks/trophy_member.png'},
     {'order_no': 2, 'code': 'bronze', 'name': 'Bronze', 'operator': 'gt', 'min_percent': 20.0, 'color_hex': '#c2410c', 'default_icon_path': '/static/ranks/trophy_bronze.png'},
@@ -2986,7 +3797,8 @@ def compute_student_rank_overview(student, periods=None, tiers=None):
         tiers = ensure_default_score_rank_tiers()
     if periods is None:
         st_yr = (getattr(student, 'academic_year', '') or get_current_academic_year()).strip()
-        periods = list(ScorePeriod.objects.filter(academic_year=st_yr).order_by('order_no', 'id'))
+        cur_sem = get_current_semester()
+        periods = list(ScorePeriod.objects.filter(academic_year=st_yr, semester=cur_sem).order_by('order_no', 'id'))
     tiers_asc = sorted(tiers, key=lambda t: (float(t.min_percent or 0.0), int(t.order_no or 0)))
 
     def _find_next_tier(cur_tier):
@@ -3001,11 +3813,15 @@ def compute_student_rank_overview(student, periods=None, tiers=None):
     overall_score = 0.0
     overall_max = 0.0
     for p in periods:
-        p_stats = compute_student_period_scores(p, ScoreLog.objects.filter(student=student, score_period=p)).get(
+        p_stats = compute_student_period_scores(
+            p,
+            ScoreLog.objects.filter(student=student, score_period=p),
+            student_ids=[student.id],
+        ).get(
             student.id, {'raw_activity': 0.0, 'activity': 0.0, 'plus': 0.0, 'minus': 0.0, 'net': 0.0}
         )
         net_pts = float(p_stats['net'] or 0.0)
-        p_max = float(p.max_score or 0.0)
+        p_max = get_effective_period_max_score(p)
         pct = round(max(0.0, min(100.0, (net_pts / p_max) * 100.0)), 2) if p_max > 0 else 0.0
         p_rank = resolve_score_rank(pct, tiers)
         period_entries.append({
@@ -3053,22 +3869,30 @@ def build_room_period_stats_tabs(student, room_code, periods=None, tiers=None):
         tiers = ensure_default_score_rank_tiers()
     st_yr = (getattr(student, 'academic_year', '') or get_current_academic_year()).strip()
     if periods is None:
-        periods = list(ScorePeriod.objects.filter(academic_year=st_yr).order_by('order_no', 'id'))
+        periods = list(ScorePeriod.objects.filter(academic_year=st_yr, semester=get_current_semester()).order_by('order_no', 'id'))
 
     students = list(User.objects.filter(role=User.ROLE_STUDENT, academic_year=st_yr, room_code=room_code, is_active=True))
+    student_id_list = [st.id for st in students]
     tabs = []
     for p in periods:
-        p_map = compute_student_period_scores(p, ScoreLog.objects.filter(score_period=p, student__room_code=room_code))
-        p_max = float(p.max_score or 0.0)
+        p_map = compute_student_period_scores(
+            p,
+            ScoreLog.objects.filter(score_period=p, student__room_code=room_code),
+            student_ids=student_id_list,
+        )
+        p_max = get_effective_period_max_score(p)
         raw_rows = []
         for st in students:
-            st_stats = p_map.get(st.id, {'net': 0.0})
+            st_stats = p_map.get(st.id, {'activity': 0.0, 'plus': 0.0, 'minus': 0.0, 'net': 0.0})
             net_pts = round(float(st_stats.get('net') or 0.0), 2)
             pct = round(max(0.0, min(100.0, (net_pts / p_max) * 100.0)), 2) if p_max > 0 else 0.0
             rank_tier = resolve_score_rank(pct, tiers)
             raw_rows.append({
                 'student': st,
                 'is_me': (st.id == student.id),
+                'activity_pts': round(float(st_stats.get('activity') or 0.0), 2),
+                'plus_pts': round(float(st_stats.get('plus') or 0.0), 2),
+                'minus_pts': round(float(st_stats.get('minus') or 0.0), 2),
                 'net_pts': net_pts,
                 'percent': pct,
                 'rank': rank_tier,
@@ -3091,6 +3915,7 @@ def build_room_period_stats_tabs(student, room_code, periods=None, tiers=None):
         period_logs = list(student.score_logs.filter(score_period=p).select_related('rule', 'score_period'))
         tabs.append({
             'period': p,
+            'max_score': p_max,
             'rows': raw_rows,
             'my_row': my_row,
             'total_students': len(raw_rows),
@@ -3123,6 +3948,26 @@ def save_user_ui_preferences(user, updates):
 def get_current_academic_year():
     """คืนค่าปีการศึกษาปัจจุบันจาก SystemSetting"""
     return (SystemSetting.get().current_academic_year or '2569').strip() or '2569'
+
+
+def get_current_semester():
+    """คืนค่าภาคเรียนปัจจุบัน ('1' = CLANG, '2' = COMSC4)"""
+    sem = (SystemSetting.get().current_semester or '2').strip()
+    return sem if sem in ('1', '2') else '2'
+
+
+def is_student_allowed_in_current_semester(student):
+    """ตรวจสอบว่าห้องเรียนของนักเรียนได้รับอนุญาตให้เข้าใช้งานในภาคเรียนปัจจุบันหรือไม่"""
+    setting = SystemSetting.get()
+    cur_sem = (setting.current_semester or '2').strip() or '2'
+    rc = getattr(student, 'room_code', '') or ''
+    if setting.is_room_allowed_for_semester(rc, semester=cur_sem):
+        return True, ''
+    course = setting.get_effective_course_name(cur_sem)
+    return False, (
+        f'ห้องเรียนของคุณ ({student.room_display}) ไม่ได้เปิดให้เข้าใช้งานในภาคเรียนที่ {cur_sem} ({course}) '
+        f'กรุณาติดต่อผู้ดูแลระบบหรือครูผู้สอน'
+    )
 
 
 def ensure_academic_year_exists(year=None, make_current=False, created_by=None):
@@ -3303,6 +4148,8 @@ def copy_lessons_and_activities_to_academic_year(
     target_year,
     lesson_ids=None,
     activity_ids=None,
+    target_period_id=None,
+    allow_duplicate=False,
     created_by=None,
 ):
     """คัดลอกบทเรียนและกิจกรรมจากปีการศึกษาที่ผ่านมาเข้าสู่ปีการศึกษาเป้าหมาย (ไม่คัดลอกผลงาน/คะแนนนักเรียน)"""
@@ -3319,6 +4166,8 @@ def copy_lessons_and_activities_to_academic_year(
     lessons_skipped = 0
     activities_copied = 0
     activities_skipped = 0
+    created_lesson_ids = []
+    created_activity_ids = []
 
     if lesson_ids is None:
         lessons_qs = LessonContent.objects.filter(academic_year=src_yr).order_by('unit_number', 'id')
@@ -3330,15 +4179,18 @@ def copy_lessons_and_activities_to_academic_year(
         )
 
     for orig in lessons_qs:
-        if LessonContent.objects.filter(academic_year=tgt_yr, copied_from=orig).exists():
+        if not allow_duplicate and LessonContent.objects.filter(academic_year=tgt_yr, copied_from=orig).exists():
             lessons_skipped += 1
             continue
         new_lesson = LessonContent(
             title=orig.title,
             academic_year=tgt_yr,
+            semester=getattr(orig, 'semester', '') or get_current_semester(),
             unit_number=orig.unit_number,
             summary=orig.summary,
             content_html=orig.content_html,
+            interactive_module=orig.interactive_module,
+            pdf_display_mode=orig.pdf_display_mode,
             video_url=orig.video_url,
             is_published=orig.is_published,
             copied_from=orig,
@@ -3347,43 +4199,65 @@ def copy_lessons_and_activities_to_academic_year(
         att_name, att_cf = _clone_field_file(orig.attachment)
         if att_name and att_cf:
             new_lesson.attachment.save(att_name, att_cf, save=False)
+        pdf_name, pdf_cf = _clone_field_file(orig.document_pdf)
+        if pdf_name and pdf_cf:
+            new_lesson.document_pdf.save(pdf_name, pdf_cf, save=False)
         new_lesson.save()
         lessons_copied += 1
+        created_lesson_ids.append(new_lesson.id)
 
-    target_periods = list(ScorePeriod.objects.filter(academic_year=tgt_yr).order_by('order_no', 'id'))
+    if created_lesson_ids:
+        for sem_val in ('1', '2'):
+            renumber_lessons_units(tgt_yr, semester=sem_val)
+
+    cur_sem = get_current_semester()
+    target_periods = list(ScorePeriod.objects.filter(academic_year=tgt_yr, semester=cur_sem).order_by('order_no', 'id'))
     period_by_order = {p.order_no: p for p in target_periods}
     period_by_name = {p.name: p for p in target_periods}
-    fallback_period = target_periods[0] if target_periods else get_active_score_period(tgt_yr)
+    explicit_period = None
+    if target_period_id and str(target_period_id).isdigit():
+        explicit_period = ScorePeriod.objects.filter(pk=int(target_period_id), academic_year=tgt_yr).first()
+    fallback_period = explicit_period or (target_periods[0] if target_periods else get_active_score_period(tgt_yr, semester=cur_sem))
 
     if activity_ids is None:
-        acts_qs = LearningActivity.objects.filter(academic_year=src_yr).select_related('score_period').order_by('id')
+        acts_qs = LearningActivity.objects.filter(academic_year=src_yr).select_related('score_period').order_by('order_no', 'id')
     else:
         clean_aids = [int(x) for x in activity_ids if str(x).isdigit()]
         acts_qs = (
             LearningActivity.objects.filter(academic_year=src_yr, pk__in=clean_aids)
             .select_related('score_period')
-            .order_by('id')
+            .order_by('order_no', 'id')
             if clean_aids else LearningActivity.objects.none()
         )
 
     for orig_act in acts_qs:
-        if LearningActivity.objects.filter(academic_year=tgt_yr, copied_from=orig_act).exists():
+        if not allow_duplicate and LearningActivity.objects.filter(academic_year=tgt_yr, copied_from=orig_act).exists():
             activities_skipped += 1
             continue
-        mapped_period = fallback_period
-        if orig_act.score_period:
-            mapped_period = (
-                period_by_order.get(orig_act.score_period.order_no)
-                or period_by_name.get(orig_act.score_period.name)
-                or fallback_period
-            )
+        if explicit_period:
+            mapped_period = explicit_period
+            next_ord = (
+                LearningActivity.objects.filter(academic_year=tgt_yr, score_period=mapped_period).aggregate(m=Max('order_no'))['m'] or 0
+            ) + 1
+        else:
+            mapped_period = fallback_period
+            if orig_act.score_period:
+                mapped_period = (
+                    period_by_order.get(orig_act.score_period.order_no)
+                    or period_by_name.get(orig_act.score_period.name)
+                    or fallback_period
+                )
+            next_ord = orig_act.order_no
         new_act = LearningActivity(
             title=orig_act.title,
+            order_no=next_ord,
             description=orig_act.description,
             content_html=orig_act.content_html,
             pdf_display_mode=orig_act.pdf_display_mode,
             activity_type=orig_act.activity_type,
+            interactive_worksheet=orig_act.interactive_worksheet,
             academic_year=tgt_yr,
+            semester=getattr(mapped_period, 'semester', '') or getattr(orig_act, 'semester', '') or cur_sem,
             allowed_file_extensions=orig_act.allowed_file_extensions,
             storage_destination=orig_act.storage_destination,
             gdrive_folder_url=orig_act.gdrive_folder_url,
@@ -3410,6 +4284,7 @@ def copy_lessons_and_activities_to_academic_year(
         if ws_name and ws_cf:
             new_act.worksheet_pdf.save(ws_name, ws_cf, save=False)
         new_act.save()
+        created_activity_ids.append(new_act.id)
 
         for ans in orig_act.answer_key_items.order_by('order_no', 'id'):
             new_ans = ActivityAnswerKeyItem(
@@ -3449,7 +4324,65 @@ def copy_lessons_and_activities_to_academic_year(
         'lessons_skipped': lessons_skipped,
         'activities_copied': activities_copied,
         'activities_skipped': activities_skipped,
+        'created_lesson_ids': created_lesson_ids,
+        'created_activity_ids': created_activity_ids,
     }
+
+
+@transaction.atomic
+def update_academic_year_info(target_year, new_title='', new_year_code=''):
+    """แก้ไขข้อมูลปีการศึกษา (ชื่อคำอธิบาย และ/หรือ รหัสปีการศึกษา พร้อมอัปเดตตารางที่อ้างอิง)"""
+    old_yr = (target_year or '').strip()[:20]
+    ay = AcademicYear.objects.filter(year=old_yr).first()
+    if not ay:
+        raise ValueError(f'ไม่พบปีการศึกษา "{old_yr}" ในระบบ')
+
+    clean_title = (new_title or '').strip()[:120]
+    clean_code = (new_year_code or '').strip()[:20]
+
+    if clean_code and clean_code != old_yr:
+        if AcademicYear.objects.filter(year=clean_code).exclude(pk=ay.pk).exists():
+            raise ValueError(f'ปีการศึกษา "{clean_code}" มีอยู่ในระบบแล้ว')
+        ay.year = clean_code
+        AcademicYear.objects.filter(copied_from_year=old_yr).update(copied_from_year=clean_code)
+        setting = SystemSetting.get()
+        if (setting.current_academic_year or '').strip() == old_yr:
+            setting.current_academic_year = clean_code
+            setting.save(update_fields=['current_academic_year', 'updated_at'])
+        User.objects.filter(role=User.ROLE_STUDENT, academic_year=old_yr).update(academic_year=clean_code)
+        for model_cls in (
+            LessonContent,
+            AIQuiz,
+            LearningActivity,
+            ActivitySubmission,
+            AttendanceSession,
+            ScorePeriod,
+            ScoreLog,
+            SortingActivity,
+            BingoRoom,
+            LottoSession,
+            StudentMaterialCheck,
+        ):
+            model_cls.objects.filter(academic_year=old_yr).update(academic_year=clean_code)
+
+    if clean_title:
+        ay.title = clean_title
+    ay.save()
+    return ay
+
+
+@transaction.atomic
+def delete_students_queryset(qs):
+    """ลบรายชื่อนักเรียนตาม QuerySet พร้อมลบไฟล์รูปโปรไฟล์อย่างปลอดภัย"""
+    target_qs = qs.filter(role=User.ROLE_STUDENT)
+    ids = []
+    for stu in target_qs:
+        _delete_field_file_safely(stu, 'profile_photo')
+        ids.append(stu.id)
+    if not ids:
+        return 0
+    User.objects.filter(pk__in=ids, role=User.ROLE_STUDENT).delete()
+    return len(ids)
 
 
 @transaction.atomic
@@ -4133,3 +5066,1721 @@ def delete_all_data_for_academic_year(academic_year):
         'freed_display': format_bytes_human(freed_bytes),
         'deleted_records': deleted_records,
     }
+
+
+# =============================================================================
+# 14. ชุดจำลองอัลกอริทึม 6 หัวข้อ + ระบบจัดลำดับบทเรียนและใบงาน
+# =============================================================================
+DEFAULT_UNIT1_SORTING_OVERVIEW_HTML = (
+    '<div class="alert alert-primary py-2 px-3 mb-3">'
+    '<strong>เป้าหมายการเรียนรู้:</strong> เข้าใจหลักการทำงาน ความแตกต่าง และวิธีไล่ลำดับทีละรอบด้วยมือของวิธีการจัดเรียงข้อมูลทั้ง 3 รูปแบบ '
+    '(แบบฟอง แบบเลือก และแบบแทรก) สำหรับชุดข้อมูลจำนวน <b>N</b> ตัว'
+    '</div>'
+    '<h5>1. ความหมายและทิศทางของการจัดเรียงข้อมูล</h5>'
+    '<p>การจัดเรียงข้อมูล คือ การนำตัวเลขหรือข้อมูลในชุดหนึ่งมาจัดลำดับใหม่ให้เป็นระเบียบตามที่ต้องการ เพื่อให้ค้นหาและนำไปใช้งานต่อได้ง่าย โดยมี 2 รูปแบบหลัก คือ</p>'
+    '<ul>'
+    '<li><b>เรียงจากน้อยไปมาก:</b> ตัวเลขค่าน้อยอยู่ด้านหน้า ค่ามากอยู่ด้านหลัง เช่น 5, 12, 18, 25, 31</li>'
+    '<li><b>เรียงจากมากไปน้อย:</b> ตัวเลขค่ามากอยู่ด้านหน้า ค่าน้อยอยู่ด้านหลัง เช่น 31, 25, 18, 12, 5</li>'
+    '</ul>'
+    '<div class="alert alert-info py-2 px-3 mb-3">'
+    '<i class="bi bi-info-circle-fill me-1"></i><b>ข้อตกลงสำคัญในการไล่ขั้นตอน:</b> '
+    'ในการเรียนและการฝึกปฏิบัติทั้งหมด จะนับตำแหน่ง <b>index เริ่มต้นที่ 1</b> เสมอ '
+    'หมายความว่าข้อมูลตัวแรกอยู่ที่ลำดับที่ 1 และข้อมูลตัวสุดท้ายอยู่ที่ลำดับที่ N'
+    '</div>'
+    '<h5>2. สรุปกระบวนการทำงานของทั้ง 3 วิธี (ทำตามได้ทีละขั้น)</h5>'
+    '<div class="mb-3">'
+    '<h6>ก. การเรียงลำดับแบบฟอง (Bubble Sort)</h6>'
+    '<p>นำข้อมูล<b>คู่ที่อยู่ติดกัน</b>มาเปรียบเทียบทีละคู่ ตั้งแต่คู่ลำดับที่ 1 กับ 2 ไปจนถึงคู่สุดท้าย หากคู่ใดอยู่ผิดลำดับให้สลับที่กันทันที '
+    '<b>ข้อสำคัญ:</b> แม้ข้อมูลจะเรียงลำดับถูกต้องแล้วระหว่างทาง ก็ยังคงต้องทำรอบถัดไปและเปรียบเทียบต่อทีละคู่จน<b>ครบ N รอบ</b></p>'
+    '<h6>ข. การเรียงลำดับแบบเลือก (Selection Sort)</h6>'
+    '<p>ในรอบที่ 1 ให้มองหาค่าที่<b>น้อยที่สุด</b> (ถ้าเรียงน้อยไปมาก) หรือค่าที่<b>มากที่สุด</b> (ถ้าเรียงมากไปน้อย) จากข้อมูลทั้งหมด '
+    'แล้วนำมา<b>สลับกับตัวลำดับที่ 1</b> จากนั้นในรอบถัดไปก็หาค่าสุดขั้วของส่วนที่เหลือมาสลับกับตัวลำดับที่ 2, 3, ... ทำเช่นนี้จน<b>ครบ N รอบ</b></p>'
+    '<h6>ค. การเรียงลำดับแบบแทรก (Insertion Sort)</h6>'
+    '<p>สมมติให้ข้อมูลตัวแรก (ลำดับที่ 1) เรียงถูกต้องอยู่แล้ว จากนั้นหยิบข้อมูลตัวถัดไปขึ้นมาเทียบกับข้อมูลด้านซ้าย '
+    'เลื่อนตัวที่อยู่ผิดลำดับไปทางขวาเพื่อเปิดช่องว่าง แล้วนำตัวที่หยิบมานั้นเสียบแทรกลงในตำแหน่งที่ถูกต้อง ทำซ้ำจนครบทุกตัว</p>'
+    '</div>'
+    '<h5>3. ตารางเปรียบเทียบภาพรวมทั้ง 3 วิธี</h5>'
+    '<div class="table-responsive">'
+    '<table class="table table-sm table-bordered align-middle mb-0">'
+    '<thead class="table-light"><tr><th>หัวข้อเปรียบเทียบ</th><th>แบบฟอง (Bubble)</th><th>แบบเลือก (Selection)</th><th>แบบแทรก (Insertion)</th></tr></thead>'
+    '<tbody>'
+    '<tr><td><b>วิธีทำงานหลัก</b></td><td>เทียบคู่ติดกันทีละคู่แล้วสลับเมื่อผิดลำดับ</td><td>เลือกค่าน้อยสุดหรือมากสุดมาสลับกับตัวลำดับหน้าสุดของรอบ</td><td>หยิบตัวถัดไปมาแทรกในส่วนหน้าที่เรียงไว้แล้ว</td></tr>'
+    '<tr><td><b>จำนวนรอบที่ทำ</b></td><td>ทำจน<b>ครบ N รอบ</b> (แม้เรียงแล้วก็เทียบต่อ)</td><td>ทำจน<b>ครบ N รอบ</b></td><td>หยิบมาแทรกตั้งแต่ตัวที่ 2 จนถึงตัวที่ N</td></tr>'
+    '<tr><td><b>การสลับ/ย้ายข้อมูล</b></td><td>สลับบ่อยเมื่อข้อมูลสลับที่กันมาก</td><td>สลับน้อยที่สุด (รอบละไม่เกิน 1 ครั้ง)</td><td>เลื่อนข้อมูลด้านซ้ายไปทางขวาเฉพาะตัวที่ต้องหลบทาง</td></tr>'
+    '<tr><td><b>เหมาะกับสถานการณ์ใด</b></td><td>ฝึกทำความเข้าใจการเปรียบเทียบเป็นคู่ๆ</td><td>ต้องการลดจำนวนครั้งของการสลับข้อมูล</td><td>ข้อมูลเกือบเรียงลำดับอยู่แล้ว จะทำได้เร็วมาก</td></tr>'
+    '</tbody></table></div>'
+)
+
+ALGO_MODULES_META = [
+    {
+        'key': LessonContent.INTERACTIVE_LINEAR_SEARCH,
+        'slug': 'linear-search',
+        'title': 'การค้นหาข้อมูลแบบเรียงลำดับ',
+        'icon': 'bi-search',
+        'is_game_menu': True,
+        'setting_field': 'linear_search_menu_open',
+        'summary': 'เรียนรู้ขั้นตอนการค้นหาข้อมูลทีละตำแหน่งตั้งแต่ index 1 จนถึงตัวสุดท้าย พร้อมตัวอย่างตารางไล่ลำดับทีละขั้น',
+        'default_lesson_html': (
+            '<div class="alert alert-primary py-2 px-3 mb-3">'
+            '<strong>เป้าหมายการเรียนรู้:</strong> เข้าใจหลักการค้นหาข้อมูลแบบเรียงลำดับทีละตัว โดยเริ่มจากตำแหน่งแรกคือ <b>index 1</b> '
+            'และสามารถไล่ตรวจสอบเพื่อระบุตำแหน่งที่พบหรือสรุปผลเมื่อไม่พบข้อมูลได้ด้วยตนเอง'
+            '</div>'
+            '<h5>1. หลักการทำงานของการค้นหาแบบเรียงลำดับ</h5>'
+            '<p>การค้นหาข้อมูลแบบเรียงลำดับ คือ การเปิดตรวจดูข้อมูลทีละช่องตามลำดับจากซ้ายไปขวา เหมือนการไล่เปิดดูรายชื่อทีละบรรทัดตั้งแต่บรรทัดแรกจนกว่าจะเจอชื่อที่ต้องการ</p>'
+            '<ul>'
+            '<li>ใช้ค้นหาได้กับชุดข้อมูล<b>ทุกแบบ</b> ไม่จำเป็นต้องเรียงลำดับตัวเลขมาก่อน</li>'
+            '<li>เริ่มตรวจจากตำแหน่งแรกสุดคือ <b>index 1</b> (ลำดับที่ 1) แล้วเลื่อนไป 2, 3, ... จนถึงตัวสุดท้าย</li>'
+            '</ul>'
+            '<h5>2. ขั้นตอนการปฏิบัติทีละขั้น</h5>'
+            '<ol>'
+            '<li>กำหนดค่าเป้าหมายที่ต้องการค้นหา และเริ่มต้นที่ตำแหน่ง <b>index 1</b></li>'
+            '<li>อ่านค่าในตำแหน่งปัจจุบัน แล้วนำมาเปรียบเทียบกับค่าเป้าหมาย</li>'
+            '<li><b>ถ้าค่าตรงกัน:</b> ให้หยุดค้นหาทันที และตอบตำแหน่ง index ปัจจุบันว่าเป็นตำแหน่งที่พบข้อมูล</li>'
+            '<li><b>ถ้าค่าไม่ตรงกัน:</b> ให้เลื่อนไปตรวจตำแหน่งถัดไปทางขวา หากตรวจจนถึงตัวสุดท้ายแล้วยังไม่ตรงกัน ให้สรุปว่า<b>ไม่พบข้อมูล</b></li>'
+            '</ol>'
+            '<h5>3. ตัวอย่างการไล่ขั้นตอนทีละลำดับ</h5>'
+            '<p class="mb-1">กำหนดชุดข้อมูล <b>[14, 7, 25, 9, 31, 18]</b> (มี 6 ตัว นับตำแหน่งเป็น index 1 ถึง 6) ต้องการค้นหาค่าเป้าหมาย <b>9</b>:</p>'
+            '<div class="table-responsive mb-3">'
+            '<table class="table table-sm table-bordered align-middle mb-0">'
+            '<thead class="table-light"><tr><th>ครั้งที่</th><th>ตำแหน่งที่ตรวจ</th><th>ค่าในตำแหน่งนั้น</th><th>เปรียบเทียบกับค่าเป้าหมาย (9)</th><th>การดำเนินการต่อ</th></tr></thead>'
+            '<tbody>'
+            '<tr><td>1</td><td>index 1</td><td>14</td><td>14 ไม่เท่ากับ 9</td><td>เลื่อนไปตรวจ index 2</td></tr>'
+            '<tr><td>2</td><td>index 2</td><td>7</td><td>7 ไม่เท่ากับ 9</td><td>เลื่อนไปตรวจ index 3</td></tr>'
+            '<tr><td>3</td><td>index 3</td><td>25</td><td>25 ไม่เท่ากับ 9</td><td>เลื่อนไปตรวจ index 4</td></tr>'
+            '<tr class="table-success"><td>4</td><td><b>index 4</b></td><td><b>9</b></td><td><b>9 เท่ากับ 9 (ตรงกัน)</b></td><td><b>พบข้อมูลที่ index 4 และหยุดค้นหา (ตรวจ 4 ครั้ง)</b></td></tr>'
+            '</tbody></table></div>'
+            '<h5>4. ข้อสังเกตและจำนวนครั้งในการตรวจสอบ</h5>'
+            '<ul>'
+            '<li><b>กรณีเร็วที่สุด:</b> ค่าเป้าหมายอยู่ที่ตำแหน่งแรก (index 1) จะตรวจเพียง <b>1 ครั้ง</b> ก็พบทันที</li>'
+            '<li><b>กรณีช้าที่สุด:</b> ค่าเป้าหมายอยู่ที่ตำแหน่งสุดท้าย หรือไม่มีอยู่ในชุดข้อมูลเลย (เช่น ค้นหา 50) จะต้องตรวจครบทั้ง <b>N ครั้ง</b></li>'
+            '</ul>'
+        ),
+    },
+    {
+        'key': LessonContent.INTERACTIVE_BINARY_SEARCH,
+        'slug': 'binary-search',
+        'title': 'การค้นหาข้อมูลแบบเรียงทวิภาค',
+        'icon': 'bi-diagram-2-fill',
+        'is_game_menu': True,
+        'setting_field': 'binary_search_menu_open',
+        'summary': 'เรียนรู้การเรียงข้อมูลก่อนค้นหา กำหนดขอบเขต left (L) และ right (R) คิดค่ากลาง [ (L+R)/2 ] แบบปัดทศนิยมขึ้นหรือลง แล้วตัดครึ่งทีละรอบ',
+        'default_lesson_html': (
+            '<div class="alert alert-primary py-2 px-3 mb-3">'
+            '<strong>เป้าหมายการเรียนรู้:</strong> เข้าใจขั้นตอนการเตรียมข้อมูลให้เรียงลำดับ การกำหนดขอบเขต <b>left (L)</b> และ <b>right (R)</b> '
+            'วิธีคำนวณตำแหน่งกึ่งกลางด้วยสูตร <b>[ (L+R)/2 ]</b> (เลือกปัดทศนิยมขึ้นหรือลง) และการเปรียบเทียบเพื่อตัดครึ่งช่วงค้นหาทีละรอบ'
+            '</div>'
+            '<h5>1. ขั้นเตรียมข้อมูล (กรณีเลขเริ่มต้นยังไม่เรียงลำดับ)</h5>'
+            '<div class="alert alert-warning py-2 px-3 mb-2">'
+            '<i class="bi bi-exclamation-triangle-fill me-1"></i><b>ข้อกำหนดสำคัญ:</b> การค้นหาแบบเรียงทวิภาคใช้ได้กับข้อมูลที่<b>เรียงจากน้อยไปมากแล้วเท่านั้น</b> '
+            'หากชุดข้อมูลตั้งต้นยังไม่เรียงลำดับ จะต้องนำมา<b>เรียงลำดับจากน้อยไปมากก่อน</b> จึงจะเริ่มค้นหาได้'
+            '</div>'
+            '<p class="mb-1">ตัวอย่างชุดข้อมูลเริ่มต้นที่<b>ยังไม่เรียงลำดับ</b> (มี 8 ตัว นับตารางลำดับที่ 1 ถึง 8):</p>'
+            '<div class="table-responsive mb-2">'
+            '<table class="table table-sm table-bordered text-center align-middle mb-0">'
+            '<thead class="table-light"><tr><th>ตารางลำดับที่</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th><th>6</th><th>7</th><th>8</th></tr></thead>'
+            '<tbody><tr><td><b>ค่าข้อมูล (ยังไม่เรียง)</b></td><td>34</td><td>12</td><td>56</td><td>6</td><td>41</td><td>18</td><td>20</td><td>9</td></tr></tbody>'
+            '</table></div>'
+            '<p class="mb-1"><b>ขั้นที่ 1:</b> นำชุดข้อมูลด้านบนมาเรียงจากน้อยไปมากก่อน จะได้ตารางที่พร้อมค้นหาดังนี้:</p>'
+            '<div class="table-responsive mb-3">'
+            '<table class="table table-sm table-bordered text-center align-middle mb-0">'
+            '<thead class="table-success"><tr><th>ตารางลำดับที่</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th><th>6</th><th>7</th><th>8</th></tr></thead>'
+            '<tbody><tr><td><b>ค่าข้อมูล (เรียงแล้ว)</b></td><td>6</td><td>9</td><td>12</td><td>18</td><td>20</td><td>34</td><td>41</td><td>56</td></tr></tbody>'
+            '</table></div>'
+            '<h5>2. การกำหนดขอบเขต และการคิดตำแหน่งกลาง (mid)</h5>'
+            '<ol>'
+            '<li>กำหนดขอบเขตเริ่มต้น: ขอบซ้าย <b>left (L) = 1</b> (ตารางลำดับที่ 1) และขอบขวา <b>right (R) = N</b> (ตารางลำดับสุดท้าย)</li>'
+            '<li>คำนวณหาตำแหน่งกึ่งกลาง <b>mid</b> ด้วยสูตร <b>[ (L+R)/2 ]</b> โดยเมื่อได้ผลหารลงท้ายด้วย .5 สามารถเลือกใช้ได้ 2 แบบ:'
+            '<ul>'
+            '<li><b>ปัดทศนิยมขึ้น (ค่าเริ่มต้นที่ใช้ในบทเรียนและใบงาน):</b> เช่น 4.5 ปัดทศนิยมขึ้น = <b>5</b></li>'
+            '<li><b>ปัดทศนิยมลง:</b> เช่น 4.5 ปัดทศนิยมลง = <b>4</b> (สามารถสลับทดลองเทียบผลได้ในชุดจำลองด้านล่าง)</li>'
+            '</ul></li>'
+            '<li>นำค่าเป้าหมายมาเทียบกับค่าใน <b>ตารางลำดับที่ mid</b>:'
+            '<ul>'
+            '<li><b>ถ้าเป้าหมาย = ตารางลำดับที่ mid:</b> ตอบว่า <b>ใช่!</b> พบข้อมูลที่ตารางลำดับที่ mid แล้วจบการค้นหา</li>'
+            '<li><b>ถ้าไม่ใช่ และ เป้าหมาย &lt; ตารางลำดับที่ mid:</b> ค่าเป้าหมายต้องอยู่ฝั่งซ้าย ให้ปรับ <b>right = ตารางลำดับที่ mid - 1</b></li>'
+            '<li><b>ถ้าไม่ใช่ และ เป้าหมาย &gt; ตารางลำดับที่ mid:</b> ค่าเป้าหมายต้องอยู่ฝั่งขวา ให้ปรับ <b>left = ตารางลำดับที่ mid + 1</b></li>'
+            '</ul></li>'
+            '<li>ทำซ้ำข้อ 2–3 ไปเรื่อยๆ หากขอบซ้ายเลยขอบขวา (left มากกว่า right) แปลว่าไม่มีข้อมูลเหลือให้ค้นหาแล้ว ให้สรุปว่า<b>ไม่พบข้อมูล</b></li>'
+            '</ol>'
+            '<h5>3. ตัวอย่างการไล่ขั้นตอนแบบละเอียด (เป้าหมาย = 34, ปัดทศนิยมขึ้น)</h5>'
+            '<p class="mb-2">ใช้ตารางที่เรียงแล้ว [6, 9, 12, 18, 20, 34, 41, 56] (L = 1, R = 8) เพื่อค้นหา <b>เป้าหมาย (34)</b>:</p>'
+            '<div class="table-responsive mb-3">'
+            '<table class="table table-sm table-bordered align-middle mb-0">'
+            '<thead class="table-light"><tr><th>รอบที่</th><th>ขอบเขต L, R</th><th>วิธีคิดตำแหน่งกลาง (mid)</th><th>การเปรียบเทียบกับตารางลำดับที่ mid</th><th>การปรับขอบเขต</th></tr></thead>'
+            '<tbody>'
+            '<tr><td><b>รอบที่ 1</b></td><td>L = 1, R = 8</td><td>[ (L+R)/2 ] = [ (1+8)/2 ] = 4.5<br>ปัดทศนิยมขึ้น = <b>5</b></td><td>เป้าหมาย (34) = ตารางลำดับที่ 5 (20) &rarr; <b>ไม่ใช่</b></td><td>เป้าหมาย (34) &gt; ตารางลำดับที่ 5 (20)<br>ปรับ <b>left = ตารางลำดับที่ 5 + 1 = 6</b></td></tr>'
+            '<tr><td><b>รอบที่ 2</b></td><td>L = 6, R = 8</td><td>[ (L+R)/2 ] = [ (6+8)/2 ] = <b>7</b></td><td>เป้าหมาย (34) = ตารางลำดับที่ 7 (41) &rarr; <b>ไม่ใช่</b></td><td>เป้าหมาย (34) &lt; ตารางลำดับที่ 7 (41)<br>ปรับ <b>right = ตารางลำดับที่ 7 - 1 = 6</b></td></tr>'
+            '<tr class="table-success"><td><b>รอบที่ 3</b></td><td>L = 6, R = 6</td><td>[ (L+R)/2 ] = [ (6+6)/2 ] = <b>6</b></td><td>เป้าหมาย (34) = ตารางลำดับที่ 6 (34) &rarr; <b>ใช่!</b></td><td><b>พบข้อมูลที่ตารางลำดับที่ 6 (ใช้ 3 รอบ)</b></td></tr>'
+            '</tbody></table></div>'
+            '<h5>4. ทำไมวิธีนี้จึงเร็วกว่าการค้นหาแบบเรียงลำดับ?</h5>'
+            '<p class="mb-0">เพราะทุกครั้งที่เปรียบเทียบไม่พบ ข้อมูลช่วงที่ต้องค้นหาจะ<b>ถูกตัดทิ้งไปครึ่งหนึ่งทันที</b> เช่น หากมีข้อมูล 1,000 ตัว การค้นหาแบบเรียงลำดับอาจต้องตรวจถึง 1,000 ครั้ง '
+            'แต่การค้นหาแบบทวิภาคใช้การตรวจไม่เกิน <b>10 รอบ</b> เท่านั้น</p>'
+        ),
+    },
+    {
+        'key': LessonContent.INTERACTIVE_LEAP_YEAR,
+        'slug': 'leap-year',
+        'title': 'ปีอธิกสุรทิน',
+        'icon': 'bi-calendar-check-fill',
+        'is_game_menu': True,
+        'setting_field': 'leap_year_menu_open',
+        'summary': 'เรียนรู้ที่มา ผังงาน (Flowchart) และลำดับขั้นตอนการตรวจสอบปีอธิกสุรทิน ทั้งปี พ.ศ. และ ค.ศ. ทีละขั้น',
+        'default_lesson_html': (
+            '<div class="alert alert-primary py-2 px-3 mb-3">'
+            '<strong>เป้าหมายการเรียนรู้:</strong> เข้าใจเหตุผลของการมีปีอธิกสุรทิน อ่านผังงาน (Flowchart) เงื่อนไขการตรวจสอบได้ถูกต้อง '
+            'และสามารถคำนวณตัดสินได้ทั้งปีพุทธศักราช (พ.ศ.) และคริสต์ศักราช (ค.ศ.)'
+            '</div>'
+            '<h5>1. ทำไมต้องมีปีอธิกสุรทิน?</h5>'
+            '<p>โลกโคจรรอบดวงอาทิตย์ครบ 1 รอบใช้เวลาประมาณ <b>365.2422 วัน</b> ซึ่งเกิน 365 วันอยู่เกือบ 6 ชั่วโมงทุกปี '
+            'จึงต้องชดเชยด้วยการเพิ่มวันที่ <b>29 กุมภาพันธ์</b> เข้าไปในบางปี (รวมทั้งปีมี 366 วัน เรียกว่า <b>ปีอธิกสุรทิน</b>) เพื่อให้ปฏิทินตรงกับฤดูกาลอยู่เสมอ</p>'
+            '<h5>2. ผังงาน (Flowchart) เงื่อนไขการคำนวณปีอธิกสุรทิน</h5>'
+            '<p class="small text-muted mb-2">ไล่ตามลูกศรจากจุดเริ่มต้น: ตรวจสอบก่อนว่าปีที่รับมาเป็น <b>พ.ศ.</b> หรือ <b>ค.ศ.</b> หากเป็น พ.ศ. ให้แปลงเป็น ค.ศ. ก่อน แล้วตรวจหารด้วย 4, 100 และ 400 ตามลำดับ</p>'
+            '<div class="lesson-flowchart-wrap my-3 text-center">'
+            '<svg viewBox="0 0 760 760" width="760" height="760" style="max-width:100%;height:auto;" role="img" aria-label="ผังงานการตรวจสอบปีอธิกสุรทิน">'
+            '<defs>'
+            '<marker id="lyArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">'
+            '<path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"></path>'
+            '</marker>'
+            '</defs>'
+            '<rect x="160" y="15" width="200" height="40" rx="20" fill="#dbeafe" stroke="#1d4ed8" stroke-width="2"></rect>'
+            '<text x="260" y="40" text-anchor="middle" font-size="15" font-weight="700" fill="#1e3a8a">เริ่มต้น / รับค่าปี</text>'
+            '<line x1="260" y1="55" x2="260" y2="80" stroke="#334155" stroke-width="2" marker-end="url(#lyArrow)"></line>'
+            '<polygon points="260,82 385,125 260,168 135,125" fill="#fef9c3" stroke="#ca8a04" stroke-width="2"></polygon>'
+            '<text x="260" y="129" text-anchor="middle" font-size="14" font-weight="700" fill="#713f12">เป็นปี พ.ศ. หรือ ค.ศ. ?</text>'
+            '<line x1="385" y1="125" x2="468" y2="125" stroke="#334155" stroke-width="2" marker-end="url(#lyArrow)"></line>'
+            '<text x="426" y="116" text-anchor="middle" font-size="13" font-weight="700" fill="#b45309">พ.ศ.</text>'
+            '<rect x="470" y="97" width="240" height="56" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="2"></rect>'
+            '<text x="590" y="121" text-anchor="middle" font-size="14" font-weight="700" fill="#0c4a6e">แปลงเป็นปี ค.ศ.</text>'
+            '<text x="590" y="141" text-anchor="middle" font-size="13" fill="#0369a1">(นำปี พ.ศ. ลบด้วย 543)</text>'
+            '<path d="M 590 153 L 590 190 L 263 190" fill="none" stroke="#334155" stroke-width="2" marker-end="url(#lyArrow)"></path>'
+            '<line x1="260" y1="168" x2="260" y2="210" stroke="#334155" stroke-width="2" marker-end="url(#lyArrow)"></line>'
+            '<text x="240" y="186" text-anchor="end" font-size="13" font-weight="700" fill="#15803d">ค.ศ.</text>'
+            '<polygon points="260,212 385,255 260,298 135,255" fill="#fef9c3" stroke="#ca8a04" stroke-width="2"></polygon>'
+            '<text x="260" y="259" text-anchor="middle" font-size="14" font-weight="700" fill="#713f12">ปี ค.ศ. หารด้วย 4 ลงตัว ?</text>'
+            '<line x1="385" y1="255" x2="468" y2="255" stroke="#334155" stroke-width="2" marker-end="url(#lyArrow)"></line>'
+            '<text x="426" y="246" text-anchor="middle" font-size="13" font-weight="700" fill="#dc2626">ไม่ใช่</text>'
+            '<rect x="470" y="229" width="240" height="52" rx="10" fill="#f1f5f9" stroke="#64748b" stroke-width="2"></rect>'
+            '<text x="590" y="252" text-anchor="middle" font-size="14" font-weight="700" fill="#1e293b">เป็นปีปกติ</text>'
+            '<text x="590" y="271" text-anchor="middle" font-size="13" fill="#475569">(เดือนกุมภาพันธ์มี 28 วัน)</text>'
+            '<line x1="260" y1="298" x2="260" y2="340" stroke="#334155" stroke-width="2" marker-end="url(#lyArrow)"></line>'
+            '<text x="242" y="324" text-anchor="end" font-size="13" font-weight="700" fill="#15803d">ใช่</text>'
+            '<polygon points="260,342 385,385 260,428 135,385" fill="#fef9c3" stroke="#ca8a04" stroke-width="2"></polygon>'
+            '<text x="260" y="389" text-anchor="middle" font-size="14" font-weight="700" fill="#713f12">ปี ค.ศ. หารด้วย 100 ลงตัว ?</text>'
+            '<line x1="385" y1="385" x2="468" y2="385" stroke="#334155" stroke-width="2" marker-end="url(#lyArrow)"></line>'
+            '<text x="426" y="376" text-anchor="middle" font-size="13" font-weight="700" fill="#dc2626">ไม่ใช่</text>'
+            '<rect x="470" y="359" width="240" height="52" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="2"></rect>'
+            '<text x="590" y="382" text-anchor="middle" font-size="14" font-weight="700" fill="#14532d">เป็นปีอธิกสุรทิน</text>'
+            '<text x="590" y="401" text-anchor="middle" font-size="13" fill="#166534">(เดือนกุมภาพันธ์มี 29 วัน)</text>'
+            '<line x1="260" y1="428" x2="260" y2="470" stroke="#334155" stroke-width="2" marker-end="url(#lyArrow)"></line>'
+            '<text x="242" y="454" text-anchor="end" font-size="13" font-weight="700" fill="#15803d">ใช่</text>'
+            '<polygon points="260,472 385,515 260,558 135,515" fill="#fef9c3" stroke="#ca8a04" stroke-width="2"></polygon>'
+            '<text x="260" y="519" text-anchor="middle" font-size="14" font-weight="700" fill="#713f12">ปี ค.ศ. หารด้วย 400 ลงตัว ?</text>'
+            '<line x1="385" y1="515" x2="468" y2="515" stroke="#334155" stroke-width="2" marker-end="url(#lyArrow)"></line>'
+            '<text x="426" y="506" text-anchor="middle" font-size="13" font-weight="700" fill="#dc2626">ไม่ใช่</text>'
+            '<rect x="470" y="489" width="240" height="52" rx="10" fill="#f1f5f9" stroke="#64748b" stroke-width="2"></rect>'
+            '<text x="590" y="512" text-anchor="middle" font-size="14" font-weight="700" fill="#1e293b">เป็นปีปกติ</text>'
+            '<text x="590" y="531" text-anchor="middle" font-size="13" fill="#475569">(เดือนกุมภาพันธ์มี 28 วัน)</text>'
+            '<line x1="260" y1="558" x2="260" y2="600" stroke="#334155" stroke-width="2" marker-end="url(#lyArrow)"></line>'
+            '<text x="242" y="584" text-anchor="end" font-size="13" font-weight="700" fill="#15803d">ใช่</text>'
+            '<rect x="140" y="602" width="240" height="52" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="2"></rect>'
+            '<text x="260" y="625" text-anchor="middle" font-size="14" font-weight="700" fill="#14532d">เป็นปีอธิกสุรทิน</text>'
+            '<text x="260" y="644" text-anchor="middle" font-size="13" fill="#166534">(เดือนกุมภาพันธ์มี 29 วัน)</text>'
+            '<line x1="710" y1="255" x2="732" y2="255" stroke="#334155" stroke-width="2"></line>'
+            '<line x1="710" y1="385" x2="732" y2="385" stroke="#334155" stroke-width="2"></line>'
+            '<line x1="710" y1="515" x2="732" y2="515" stroke="#334155" stroke-width="2"></line>'
+            '<path d="M 732 255 L 732 716 L 362 716" fill="none" stroke="#334155" stroke-width="2" marker-end="url(#lyArrow)"></path>'
+            '<line x1="260" y1="654" x2="260" y2="694" stroke="#334155" stroke-width="2" marker-end="url(#lyArrow)"></line>'
+            '<rect x="160" y="696" width="200" height="40" rx="20" fill="#dbeafe" stroke="#1d4ed8" stroke-width="2"></rect>'
+            '<text x="260" y="721" text-anchor="middle" font-size="15" font-weight="700" fill="#1e3a8a">จบการทำงาน</text>'
+            '</svg>'
+            '</div>'
+            '<h5>3. ขั้นตอนการตรวจสอบตามผังงานทีละข้อ</h5>'
+            '<ol>'
+            '<li><b>ขั้นที่ 1 ตรวจชนิดของปี:</b> ถ้าเป็นปี <b>พ.ศ.</b> ให้ลบด้วย <b>543</b> ก่อนเพื่อให้ได้ปี <b>ค.ศ.</b> แต่ถ้าเป็น <b>ค.ศ.</b> อยู่แล้วให้ใช้ค่านั้นได้เลย</li>'
+            '<li><b>ขั้นที่ 2 ตรวจหารด้วย 4:</b> นำปี ค.ศ. หารด้วย 4 ถ้า<b>หารไม่ลงตัว</b> (มีเศษเหลือ) ให้ตอบทันทีว่าเป็น<b>ปีปกติ (กุมภาพันธ์มี 28 วัน)</b></li>'
+            '<li><b>ขั้นที่ 3 ตรวจหารด้วย 100:</b> ถ้าหาร 4 ลงตัว ให้นำไปหารด้วย 100 ต่อ ถ้า<b>หาร 100 ไม่ลงตัว</b> ให้ตอบว่าเป็น<b>ปีอธิกสุรทิน (กุมภาพันธ์มี 29 วัน)</b></li>'
+            '<li><b>ขั้นที่ 4 ตรวจหารด้วย 400:</b> เฉพาะปีที่หาร 100 ลงตัว (ลงท้ายด้วย 00) ให้นำไปหารด้วย 400 ถ้า<b>หารลงตัว</b> เป็น<b>ปีอธิกสุรทิน (29 วัน)</b> ถ้าไม่ลงตัวเป็น<b>ปีปกติ (28 วัน)</b></li>'
+            '</ol>'
+            '<h5>4. ตารางตัวอย่างครบทั้ง 4 กรณี</h5>'
+            '<div class="table-responsive">'
+            '<table class="table table-sm table-bordered align-middle mb-0">'
+            '<thead class="table-light"><tr><th>ปีตัวอย่าง</th><th>หารด้วย 4</th><th>หารด้วย 100</th><th>หารด้วย 400</th><th>ผลสรุป</th></tr></thead>'
+            '<tbody>'
+            '<tr><td>ค.ศ. 2023 (พ.ศ. 2566)</td><td>ไม่ลงตัว (เศษ 3)</td><td>ไม่ต้องตรวจต่อ</td><td>ไม่ต้องตรวจต่อ</td><td><span class="badge bg-secondary">ปีปกติ (28 วัน)</span></td></tr>'
+            '<tr class="table-success"><td>ค.ศ. 2024 (พ.ศ. 2567)</td><td>ลงตัว (เศษ 0)</td><td>ไม่ลงตัว (เศษ 24)</td><td>ไม่ต้องตรวจต่อ</td><td><span class="badge bg-success">อธิกสุรทิน (29 วัน)</span></td></tr>'
+            '<tr><td>ค.ศ. 1900 (พ.ศ. 2443)</td><td>ลงตัว (เศษ 0)</td><td>ลงตัว (เศษ 0)</td><td>ไม่ลงตัว (เศษ 300)</td><td><span class="badge bg-secondary">ปีปกติ (28 วัน)</span></td></tr>'
+            '<tr class="table-success"><td>ค.ศ. 2000 (พ.ศ. 2543)</td><td>ลงตัว (เศษ 0)</td><td>ลงตัว (เศษ 0)</td><td>ลงตัว (เศษ 0)</td><td><span class="badge bg-success">อธิกสุรทิน (29 วัน)</span></td></tr>'
+            '</tbody></table></div>'
+        ),
+    },
+    {
+        'key': LessonContent.INTERACTIVE_BUBBLE_SORT,
+        'slug': 'bubble-sort',
+        'title': 'การเรียงลำดับแบบฟอง',
+        'icon': 'bi-arrow-left-right',
+        'is_game_menu': False,
+        'setting_field': '',
+        'summary': 'เปรียบเทียบคู่ที่อยู่ติดกันทีละคู่ตั้งแต่ index 1 แล้วสลับเมื่อผิดลำดับ และทำงานเปรียบเทียบต่อจนครบ N รอบ',
+        'default_lesson_html': (
+            '<div class="alert alert-primary py-2 px-3 mb-3">'
+            '<strong>เป้าหมายการเรียนรู้:</strong> เข้าใจขั้นตอนการเปรียบเทียบและสลับคู่ติดกันของการเรียงลำดับแบบฟอง (นับตำแหน่งจาก index 1) '
+            'และสามารถไล่ผลลัพธ์ทีละรอบจนครบทั้ง <b>N รอบ</b> ได้ด้วยตนเอง'
+            '</div>'
+            '<h5>1. หลักการทำงานของการเรียงลำดับแบบฟอง</h5>'
+            '<p>การเรียงลำดับแบบฟองทำงานโดยไล่เปรียบเทียบตัวเลข<b>คู่ที่อยู่ติดกัน</b>ทีละคู่ จากซ้ายไปขวา (เริ่มจากคู่ลำดับที่ 1 กับ 2 ไปจนถึงคู่สุดท้าย):</p>'
+            '<ul>'
+            '<li><b>ถ้าต้องการเรียงจากน้อยไปมาก:</b> เมื่อตัวซ้าย มากกว่า ตัวขวา ให้สลับที่กันทันที (ตัวเลขที่มากกว่าจะค่อยๆ เลื่อนไปด้านขวาเหมือนฟองอากาศที่ลอยขึ้น)</li>'
+            '<li><b>ถ้าต้องการเรียงจากมากไปน้อย:</b> เมื่อตัวซ้าย น้อยกว่า ตัวขวา ให้สลับที่กันทันที</li>'
+            '</ul>'
+            '<div class="alert alert-warning py-2 px-3 mb-3">'
+            '<i class="bi bi-exclamation-circle-fill me-1"></i><b>กฎสำคัญที่ต้องจำ (ทำจนครบ N รอบ):</b> '
+            'หากข้อมูลเรียงลำดับถูกต้องแล้วตั้งแต่รอบกลางๆ <b>ก็ยังต้องทำงานต่อและเปรียบเทียบทีละคู่ต่อไปจนครบ N รอบ</b> '
+            'จะไม่หยุดกลางคัน'
+            '</div>'
+            '<h5>2. ขั้นตอนการทำตามทีละขั้น</h5>'
+            '<ol>'
+            '<li>นับจำนวนตัวเลขทั้งหมดว่ามีกี่ตัว (ให้เท่ากับ <b>N</b> ตัว)</li>'
+            '<li>ในแต่ละรอบ ให้ไล่เทียบคู่ติดกันทีละคู่ ตั้งแต่คู่ (ลำดับที่ 1 กับ 2), (ลำดับที่ 2 กับ 3), ... ไปจนถึงคู่สุดท้าย</li>'
+            '<li>ถ้าลำดับของคู่นั้นยังไม่ตรงตามทิศทางที่ต้องการ ให้สลับตัวเลขสองตัวนั้นทันที ถ้าถูกต้องแล้วไม่ต้องสลับ</li>'
+            '<li>เมื่อจบ 1 รอบ ให้เริ่มรอบใหม่ตั้งแต่คู่ (ลำดับที่ 1 กับ 2) อีกครั้ง และทำซ้ำเช่นนี้ไปเรื่อยๆ จน<b>ครบ N รอบ</b></li>'
+            '</ol>'
+            '<h5>3. ตัวอย่างการไล่ขั้นตอน (เรียงน้อยไปมาก, ข้อมูล 5 ตัว)</h5>'
+            '<p class="mb-1">ข้อมูลเริ่มต้น: <b>[14, 7, 25, 9, 18]</b> (N = 5 ตัว จึงต้องทำงานทั้งหมด 5 รอบ)</p>'
+            '<div class="table-responsive mb-3">'
+            '<table class="table table-sm table-bordered align-middle mb-0">'
+            '<thead class="table-light"><tr><th>รอบที่</th><th>การเปรียบเทียบและสลับทีละคู่</th><th>ผลลัพธ์หลังจบรอบ</th><th>จำนวนการสลับ</th></tr></thead>'
+            '<tbody>'
+            '<tr><td>รอบ 1</td><td>(14, 7) สลับ &rarr; 7, 14 | (14, 25) ไม่สลับ | (25, 9) สลับ &rarr; 9, 25 | (25, 18) สลับ &rarr; 18, 25</td><td><b>[7, 14, 9, 18, 25]</b></td><td>3 ครั้ง</td></tr>'
+            '<tr><td>รอบ 2</td><td>(7, 14) ไม่สลับ | (14, 9) สลับ &rarr; 9, 14 | (14, 18) ไม่สลับ | (18, 25) ไม่สลับ</td><td><b>[7, 9, 14, 18, 25]</b></td><td>1 ครั้ง</td></tr>'
+            '<tr><td>รอบ 3</td><td>เทียบทุกคู่ (7, 9), (9, 14), (14, 18), (18, 25) — ข้อมูลเรียงแล้วแต่<b>ยังทำงานเปรียบเทียบต่อ</b></td><td><b>[7, 9, 14, 18, 25]</b></td><td>0 ครั้ง</td></tr>'
+            '<tr><td>รอบ 4</td><td>เทียบทุกคู่ (7, 9), (9, 14), (14, 18), (18, 25) — ทำงานเปรียบเทียบต่อ</td><td><b>[7, 9, 14, 18, 25]</b></td><td>0 ครั้ง</td></tr>'
+            '<tr class="table-success"><td>รอบ 5</td><td>เทียบทุกคู่ (7, 9), (9, 14), (14, 18), (18, 25) — <b>ครบ N = 5 รอบแล้ว</b></td><td><b>[7, 9, 14, 18, 25]</b></td><td>0 ครั้ง</td></tr>'
+            '</tbody></table></div>'
+            '<h5>4. สรุปภาพรวม</h5>'
+            '<p class="mb-0">สำหรับข้อมูล N ตัว จะทำทั้งหมด <b>N รอบ</b> และในแต่ละรอบจะเปรียบเทียบ <b>N - 1 คู่</b> รวมมีการเปรียบเทียบทั้งหมดเท่ากับ N &times; (N - 1) ครั้ง</p>'
+        ),
+    },
+    {
+        'key': LessonContent.INTERACTIVE_SELECTION_SORT,
+        'slug': 'selection-sort',
+        'title': 'การเรียงลำดับแบบเลือก',
+        'icon': 'bi-check2-circle',
+        'is_game_menu': False,
+        'setting_field': '',
+        'summary': 'ในรอบที่ 1 หาตัวที่น้อยสุดหรือมากสุดมาสลับกับตัวลำดับที่ 1 และทำต่อทีละตำแหน่งจนครบ N รอบ',
+        'default_lesson_html': (
+            '<div class="alert alert-primary py-2 px-3 mb-3">'
+            '<strong>เป้าหมายการเรียนรู้:</strong> เข้าใจหลักการเลือกตัวเลขที่น้อยที่สุดหรือมากที่สุดของแต่ละรอบ แล้วนำมาสลับเข้าตำแหน่งที่ถูกต้องทีละรอบ '
+            'จนครบทั้ง <b>N รอบ</b> (index เริ่มที่ 1)'
+            '</div>'
+            '<h5>1. หลักการทำงานของการเรียงลำดับแบบเลือก</h5>'
+            '<p>การเรียงลำดับแบบเลือกจะแบ่งกลุ่มตัวเลขออกเป็น 2 ส่วน คือ <b>ส่วนหน้าที่เรียงลำดับแล้ว</b> และ<b>ส่วนหลังที่ยังไม่เรียง</b> โดยมีหลักการดังนี้:</p>'
+            '<ul>'
+            '<li><b>ถ้าเรียงจากน้อยไปมาก:</b> ในแต่ละรอบให้มองหาตัวที่มีค่า<b>น้อยที่สุด</b>ในส่วนที่ยังไม่เรียง</li>'
+            '<li><b>ถ้าเรียงจากมากไปน้อย:</b> ในแต่ละรอบให้มองหาตัวที่มีค่า<b>มากที่สุด</b>ในส่วนที่ยังไม่เรียง</li>'
+            '<li><b>ในรอบที่ 1</b> ให้นำตัวที่เลือกได้มา<b>สลับกับตัวลำดับที่ 1</b> (index 1)</li>'
+            '<li>ในรอบที่ 2 นำตัวที่เลือกได้จากส่วนที่เหลือมาสลับกับตัวลำดับที่ 2 ทำต่อแบบเดียวกันไปเรื่อยๆ <b>จนครบ N รอบ</b></li>'
+            '</ul>'
+            '<h5>2. ขั้นตอนการทำตามทีละขั้น</h5>'
+            '<ol>'
+            '<li><b>รอบที่ 1:</b> ดูข้อมูลทั้งหมดตั้งแต่ลำดับที่ 1 ถึง N หาตัวที่น้อยที่สุด (หรือมากที่สุดตามทิศทางที่เรียง) แล้วสลับกับตัวลำดับที่ 1</li>'
+            '<li><b>รอบที่ 2:</b> ปล่อยลำดับที่ 1 ไว้ (เรียงแล้ว) จากนั้นดูช่วงลำดับที่ 2 ถึง N หาตัวที่น้อยที่สุด (หรือมากที่สุด) มาสลับกับตัวลำดับที่ 2</li>'
+            '<li><b>รอบถัดไป (รอบที่ i):</b> หาตัวสุดขั้วในช่วงลำดับที่ i ถึง N แล้วสลับกับตัวลำดับที่ i (ถ้าตัวนั้นอยู่ที่ตำแหน่ง i อยู่แล้ว ก็สลับกับตัวเองคือไม่เปลี่ยนแปลง)</li>'
+            '<li>ทำต่อเนื่องจน<b>ครบ N รอบ</b> (ในรอบที่ N เหลือตัวสุดท้ายเพียงตัวเดียว จึงสลับกับตัวเองเป็นอันเสร็จสมบูรณ์)</li>'
+            '</ol>'
+            '<h5>3. ตัวอย่างการไล่ขั้นตอน (เรียงน้อยไปมาก, ข้อมูล 5 ตัว)</h5>'
+            '<p class="mb-1">ข้อมูลเริ่มต้น: <b>[14, 7, 25, 9, 18]</b> (N = 5 ตัว, index 1 ถึง 5)</p>'
+            '<div class="table-responsive mb-3">'
+            '<table class="table table-sm table-bordered align-middle mb-0">'
+            '<thead class="table-light"><tr><th>รอบที่</th><th>ช่วงที่พิจารณาหาค่า</th><th>ค่าที่น้อยที่สุดที่เลือกได้</th><th>การสลับตำแหน่ง</th><th>ผลลัพธ์หลังจบรอบ</th></tr></thead>'
+            '<tbody>'
+            '<tr><td>รอบ 1</td><td>ลำดับ 1..5: [14, 7, 25, 9, 18]</td><td>7 (อยู่ที่ลำดับ 2)</td><td>สลับลำดับ 1 กับ ลำดับ 2</td><td><b>[7, 14, 25, 9, 18]</b></td></tr>'
+            '<tr><td>รอบ 2</td><td>ลำดับ 2..5: [14, 25, 9, 18]</td><td>9 (อยู่ที่ลำดับ 4)</td><td>สลับลำดับ 2 กับ ลำดับ 4</td><td><b>[7, 9, 25, 14, 18]</b></td></tr>'
+            '<tr><td>รอบ 3</td><td>ลำดับ 3..5: [25, 14, 18]</td><td>14 (อยู่ที่ลำดับ 4)</td><td>สลับลำดับ 3 กับ ลำดับ 4</td><td><b>[7, 9, 14, 25, 18]</b></td></tr>'
+            '<tr><td>รอบ 4</td><td>ลำดับ 4..5: [25, 18]</td><td>18 (อยู่ที่ลำดับ 5)</td><td>สลับลำดับ 4 กับ ลำดับ 5</td><td><b>[7, 9, 14, 18, 25]</b></td></tr>'
+            '<tr class="table-success"><td>รอบ 5</td><td>ลำดับ 5..5: [25]</td><td>25 (อยู่ที่ลำดับ 5)</td><td>สลับกับตัวเอง (ครบ N รอบ)</td><td><b>[7, 9, 14, 18, 25]</b></td></tr>'
+            '</tbody></table></div>'
+            '<p class="small text-muted mb-2"><i>ตัวอย่างแบบเรียงมากไปน้อย:</i> จากชุดข้อมูลเดียวกัน [14, 7, 25, 9, 18] ใน<b>รอบที่ 1</b> จะเลือกค่าที่<b>มากที่สุด</b>คือ <b>25</b> (ลำดับ 3) มา<b>สลับกับตัวลำดับที่ 1</b> (14) ได้เป็น [25, 7, 14, 9, 18] แล้วทำต่อจนครบ 5 รอบ</p>'
+            '<h5>4. จุดเด่นของการเรียงลำดับแบบเลือก</h5>'
+            '<p class="mb-0">ในแต่ละรอบจะมีการสลับตำแหน่ง<b>ไม่เกิน 1 ครั้ง</b> จึงเหมาะกับงานที่ต้องการย้ายข้อมูลให้น้อยครั้งที่สุด</p>'
+        ),
+    },
+    {
+        'key': LessonContent.INTERACTIVE_INSERTION_SORT,
+        'slug': 'insertion-sort',
+        'title': 'การเรียงลำดับแบบแทรก',
+        'icon': 'bi-box-arrow-in-down',
+        'is_game_menu': False,
+        'setting_field': '',
+        'summary': 'ถือว่าลำดับที่ 1 เรียงแล้ว แล้วหยิบตัวถัดไปมาเทียบและเลื่อนตัวด้านซ้ายเพื่อแทรกลงในตำแหน่งที่ถูกต้อง',
+        'default_lesson_html': (
+            '<div class="alert alert-primary py-2 px-3 mb-3">'
+            '<strong>เป้าหมายการเรียนรู้:</strong> เข้าใจวิธีคิดแบบการจัดเรียงไพ่ในมือของการเรียงลำดับแบบแทรก (นับตำแหน่งเริ่มที่ index 1) '
+            'และสามารถไล่การเลื่อนและการแทรกข้อมูลทีละตัวได้ถูกต้อง'
+            '</div>'
+            '<h5>1. หลักการทำงานของการเรียงลำดับแบบแทรก</h5>'
+            '<p>การเรียงลำดับแบบแทรกมีลักษณะเหมือนเวลาเราหยิบไพ่ขึ้นมาทีละใบแล้วเสียบแทรกเข้าไปในกลุ่มไพ่บนมือที่เรียงไว้แล้ว โดยเริ่มจากถือว่าตัวเลข<b>ลำดับที่ 1</b> เรียงลำดับถูกต้องอยู่แล้ว</p>'
+            '<h5>2. ขั้นตอนการทำตามทีละขั้น</h5>'
+            '<ol>'
+            '<li><b>เริ่มต้น:</b> ถือว่าข้อมูลลำดับที่ 1 อยู่ในกลุ่มที่เรียงแล้ว</li>'
+            '<li><b>หยิบข้อมูลตัวถัดไป</b> (ตั้งแต่ลำดับที่ 2, 3, ... จนถึงตัวสุดท้าย) ขึ้นมาพักไว้ เรียกค่านี้ว่า <b>ค่าที่ต้องการแทรก (key)</b> ทำให้ช่องเดิมกลายเป็นช่องว่าง</li>'
+            '<li><b>เปรียบเทียบกับตัวด้านซ้ายทีละตัว</b> (ไล่ถอยหลังจากขวาไปซ้าย):'
+            '<ul>'
+            '<li><b>ถ้าเรียงน้อยไปมาก:</b> ตัวด้านซ้ายใดที่<b>มากกว่า</b>ค่าที่หยิบมา ให้เลื่อนตัวนั้นขยับไปทางขวา 1 ช่อง</li>'
+            '<li><b>ถ้าเรียงมากไปน้อย:</b> ตัวด้านซ้ายใดที่<b>น้อยกว่า</b>ค่าที่หยิบมา ให้เลื่อนตัวนั้นขยับไปทางขวา 1 ช่อง</li>'
+            '</ul></li>'
+            '<li><b>เสียบแทรก:</b> เมื่อเจอตัวด้านซ้ายที่ไม่ต้องเลื่อนแล้ว (หรือเลื่อนจนถึงหัวแถวลำดับที่ 1 แล้ว) ให้นำค่าที่หยิบมาเสียบลงในช่องว่างทันที</li>'
+            '<li>ทำซ้ำข้อ 2–4 จนครบทุกตัว ข้อมูลทั้งหมดจะเรียงลำดับสมบูรณ์</li>'
+            '</ol>'
+            '<h5>3. ตัวอย่างการไล่ขั้นตอนทีละรอบ (เรียงน้อยไปมาก, ข้อมูล 5 ตัว)</h5>'
+            '<p class="mb-1">ข้อมูลเริ่มต้น: <b>[14, 7, 25, 9, 18]</b> (ถือว่าลำดับที่ 1 คือ 14 เรียงแล้ว)</p>'
+            '<div class="table-responsive mb-3">'
+            '<table class="table table-sm table-bordered align-middle mb-0">'
+            '<thead class="table-light"><tr><th>รอบที่</th><th>หยิบค่าที่ต้องการแทรก</th><th>การเทียบและเลื่อนตัวด้านซ้าย</th><th>ตำแหน่งที่แทรก</th><th>ผลลัพธ์หลังแทรก</th></tr></thead>'
+            '<tbody>'
+            '<tr><td>1 (ตัวที่ 2)</td><td>หยิบ <b>7</b></td><td>14 มากกว่า 7 &rarr; เลื่อน 14 ไปลำดับที่ 2</td><td>แทรกที่ index 1</td><td><b>[7, 14, 25, 9, 18]</b></td></tr>'
+            '<tr><td>2 (ตัวที่ 3)</td><td>หยิบ <b>25</b></td><td>14 ไม่มากกว่า 25 &rarr; หยุด (ไม่ต้องเลื่อน)</td><td>แทรกที่ index 3</td><td><b>[7, 14, 25, 9, 18]</b></td></tr>'
+            '<tr><td>3 (ตัวที่ 4)</td><td>หยิบ <b>9</b></td><td>25 มากกว่า 9 (เลื่อนไป 4), 14 มากกว่า 9 (เลื่อนไป 3), หยุดที่ 7</td><td>แทรกที่ index 2</td><td><b>[7, 9, 14, 25, 18]</b></td></tr>'
+            '<tr class="table-success"><td>4 (ตัวที่ 5)</td><td>หยิบ <b>18</b></td><td>25 มากกว่า 18 (เลื่อนไป 5), หยุดที่ 14</td><td>แทรกที่ index 4</td><td><b>[7, 9, 14, 18, 25]</b></td></tr>'
+            '</tbody></table></div>'
+            '<h5>4. จุดเด่นของการเรียงลำดับแบบแทรก</h5>'
+            '<p class="mb-0">หากชุดข้อมูลตั้งต้นเกือบจะเรียงลำดับอยู่แล้ว วิธีนี้จะทำงานได้<b>เร็วมาก</b>เพราะแทบไม่ต้องเลื่อนตัวเลขด้านซ้ายเลย</p>'
+        ),
+    },
+]
+
+_ALGO_META_BY_KEY = {m['key']: m for m in ALGO_MODULES_META}
+_ALGO_META_BY_SLUG = {m['slug']: m for m in ALGO_MODULES_META}
+
+
+def get_algo_module_meta(slug_or_key):
+    raw = (slug_or_key or '').strip().lower()
+    return _ALGO_META_BY_SLUG.get(raw) or _ALGO_META_BY_KEY.get(raw.replace('-', '_'))
+
+
+def renumber_lessons_units(academic_year=None, semester=None):
+    """จัดลำดับ unit_number ของบทเรียนในปีการศึกษาและภาคเรียนให้ต่อเนื่อง 1, 2, 3, ... ตามลำดับปัจจุบัน"""
+    yr = (academic_year or get_current_academic_year()).strip()
+    sem = (semester or get_current_semester()).strip() or '2'
+    lessons = list(LessonContent.objects.filter(academic_year=yr, semester=sem).order_by('unit_number', 'id'))
+    changed = []
+    for idx, lesson in enumerate(lessons, start=1):
+        if lesson.unit_number != idx:
+            lesson.unit_number = idx
+            LessonContent.objects.filter(pk=lesson.pk).update(unit_number=idx)
+            changed.append(lesson.id)
+    return [{'id': l.id, 'unit_number': l.unit_number} for l in lessons]
+
+
+@transaction.atomic
+def move_lesson_order(lesson, direction):
+    """เลื่อนบทเรียนขึ้นหรือลง 1 ตำแหน่ง แล้วปรับ unit_number (หน่วยที่ X) ใหม่ทั้งหมด"""
+    yr = lesson.academic_year or get_current_academic_year()
+    sem = getattr(lesson, 'semester', '') or get_current_semester()
+    lessons = list(LessonContent.objects.filter(academic_year=yr, semester=sem).order_by('unit_number', 'id'))
+    pos = next((i for i, item in enumerate(lessons) if item.id == lesson.id), None)
+    if pos is None:
+        return []
+    dir_clean = (direction or '').strip().lower()
+    if dir_clean == 'up' and pos > 0:
+        lessons[pos - 1], lessons[pos] = lessons[pos], lessons[pos - 1]
+    elif dir_clean == 'down' and pos < len(lessons) - 1:
+        lessons[pos + 1], lessons[pos] = lessons[pos], lessons[pos + 1]
+    for idx, item in enumerate(lessons, start=1):
+        if item.unit_number != idx:
+            item.unit_number = idx
+            LessonContent.objects.filter(pk=item.pk).update(unit_number=idx)
+    return [{'id': item.id, 'unit_number': item.unit_number} for item in lessons]
+
+
+def renumber_activities_order(academic_year=None, score_period_id=None, semester=None):
+    """จัดลำดับ order_no ของใบงานในช่วงคะแนนที่กำหนดให้ต่อเนื่อง 1, 2, 3, ..."""
+    yr = (academic_year or get_current_academic_year()).strip()
+    sem = (semester or get_current_semester()).strip() or '2'
+    qs = LearningActivity.objects.filter(academic_year=yr, semester=sem)
+    if score_period_id is None:
+        qs = qs.filter(score_period__isnull=True)
+    else:
+        qs = qs.filter(score_period_id=score_period_id)
+    acts = list(qs.order_by('order_no', 'id'))
+    for idx, act in enumerate(acts, start=1):
+        if act.order_no != idx:
+            act.order_no = idx
+            LearningActivity.objects.filter(pk=act.pk).update(order_no=idx)
+    return [{'id': act.id, 'order_no': act.order_no} for act in acts]
+
+
+@transaction.atomic
+def move_activity_order(activity, direction):
+    """เลื่อนใบงานขึ้นหรือลง 1 ตำแหน่ง แล้วปรับ order_no (หน่วยที่ X) ของช่วงคะแนนนั้น"""
+    yr = activity.academic_year or get_current_academic_year()
+    sem = getattr(activity, 'semester', '') or get_current_semester()
+    qs = LearningActivity.objects.filter(academic_year=yr, semester=sem)
+    if activity.score_period_id is None:
+        qs = qs.filter(score_period__isnull=True)
+    else:
+        qs = qs.filter(score_period_id=activity.score_period_id)
+    acts = list(qs.order_by('order_no', 'id'))
+    pos = next((i for i, item in enumerate(acts) if item.id == activity.id), None)
+    if pos is None:
+        return []
+    dir_clean = (direction or '').strip().lower()
+    if dir_clean == 'up' and pos > 0:
+        acts[pos - 1], acts[pos] = acts[pos], acts[pos - 1]
+    elif dir_clean == 'down' and pos < len(acts) - 1:
+        acts[pos + 1], acts[pos] = acts[pos], acts[pos + 1]
+    for idx, item in enumerate(acts, start=1):
+        if item.order_no != idx:
+            item.order_no = idx
+            LearningActivity.objects.filter(pk=item.pk).update(order_no=idx)
+    return [{'id': item.id, 'order_no': item.order_no} for item in acts]
+
+
+DEFAULT_CLANG_LESSONS_META = [
+    ('100 ภาษาคอมพิวเตอร์', 'https://youtu.be/ZsUw-7bJFzI?si=SZMLJuhEPVRUoYZq', 'ทำความรู้จักภาษาคอมพิวเตอร์ ระดับของภาษา และการแปลภาษาโปรแกรม'),
+    ('101 ขั้นตอนการพัฒนาโปรแกรม', 'https://youtu.be/Rn_dt9MZYtg?si=WOe2frM-aNkXnfnc', 'ขั้นตอนการวิเคราะห์ปัญหา ออกแบบ เขียนโปรแกรม ทดสอบ และจัดทำเอกสาร'),
+    ('110 ประวัติภาษาซี', 'https://youtu.be/jyc3thtmGQE?si=IWJlGrxoRWL1pnye', 'ความเป็นมา จุดเด่น และวิวัฒนาการของภาษาซีในการพัฒนาซอฟต์แวร์'),
+    ('111 ส่วนประกอบภาษาซี', 'https://youtu.be/mB0mUGYmM1c?si=GrE-i9JKE0_ovbdD', 'โครงสร้างหลักของโปรแกรมภาษาซี Header File, main() และคำสั่งพื้นฐาน'),
+    ('200 printf', 'https://youtu.be/6jjU4GsFjdk?si=nUK_CuxPaj7OWOW3', 'การแสดงผลข้อมูลออกทางหน้าจอด้วยฟังก์ชัน printf() และรหัสควบคุมรูปแบบ'),
+    ('210 ตัวแปร', 'https://youtu.be/vA9pc508GF8?si=eqsusveetJDJ6GFi', 'หลักการตั้งชื่อ ชนิดข้อมูล และการประกาศตัวแปรในภาษาซี'),
+    ('300 ตัวแปรกับการคำนวณ', 'https://youtu.be/_0qkIEiPVaY?si=FoWwQSofeg_n4LAA', 'ตัวดำเนินการทางคณิตศาสตร์ ลำดับความสำคัญ และการคำนวณค่าตัวแปร'),
+    ('301 ตัวแปรกับรูปแบบย่อ', 'https://youtu.be/gt0_TpnEMCg?si=ip8SBs4WIgEJXyuO', 'ตัวดำเนินการแบบย่อ (+=, -=, *=, /=, ++, --) และการประยุกต์ใช้'),
+    ('310 scanf', 'https://youtu.be/F3BF5FQYq4A?si=hVu0Y_ybnT4qkOAY', 'การรับข้อมูลจากผู้ใช้ทางแป้นพิมพ์ด้วยฟังก์ชัน scanf() และรหัส Format Specifier'),
+    ('410 if', 'https://youtu.be/ngSlVlVQgI0?si=l94GNV0BhJVik06a', 'โครงสร้างควบคุมแบบทางเลือกเดี่ยวด้วยคำสั่ง if และตัวดำเนินการเปรียบเทียบ'),
+    ('420 if else 1', 'https://youtu.be/Lgcef2ZkaAc?si=9ASKWRxOAdkA8_aG', 'โครงสร้างควบคุมแบบ 2 ทางเลือกด้วย if...else พื้นฐาน'),
+    ('421 if else 2', 'https://youtu.be/6OJ9VAhjqwk?si=NpNT58l4vWrIxBop', 'โครงสร้างควบคุมแบบหลายทางเลือก if...else if...else และการซ้อนเงื่อนไข'),
+    ('411 ตัวเชื่อมประโยค', 'https://youtu.be/2F5ieOh4lqc?si=PX9B9X8rf4wD1ZL4', 'ตัวดำเนินการทางตรรกศาสตร์ (&&, ||, !) เพื่อเชื่อมเงื่อนไขหลายเงื่อนไข'),
+    ('510 while statement', 'https://youtu.be/5uftQYazfcw?si=4HEYXNlfkU8cCap2', 'การทำซ้ำแบบตรวจสอบเงื่อนไขก่อนทำงานด้วยคำสั่ง while'),
+    ('520 do while statement', 'https://youtu.be/orTDVsQTSRA?si=Pr1pVmI1y-4LPWmF', 'การทำซ้ำแบบทำก่อนแล้วค่อยตรวจสอบเงื่อนไขด้วยคำสั่ง do...while'),
+    ('521 break continue', 'https://youtu.be/9a9ZP2-_HU4?si=Y3F0ZwmNe-Lb56l7', 'การควบคุมลูปด้วยคำสั่ง break เพื่อหยุดลูปและ continue เพื่อข้ามรอบ'),
+    ('530 for statement', 'https://youtu.be/Rt0jaWeuEy0?si=mXfujzZ1sYz9KpHA', 'การทำซ้ำแบบกำหนดจำนวนรอบที่แน่นอนด้วยคำสั่ง for'),
+    ('531 nested statement', 'https://youtu.be/0ttfo6kfKjI?si=yNrUcWus6iyPebUK', 'โครงสร้างคำสั่งทำซ้ำแบบซ้อนลูป (Nested Loop) และการสร้างรูปแบบตาราง'),
+]
+
+
+def ensure_default_clang_lessons(academic_year=None, created_by=None):
+    """สร้างบทเรียนภาคเรียนที่ 1 (CLANG - การเขียนโปรแกรมภาษาซี) พร้อมวิดีโอ YouTube ทั้ง 18 บท"""
+    yr = (academic_year or get_current_academic_year()).strip()
+    existing_titles = set(
+        LessonContent.objects.filter(academic_year=yr, semester='1').values_list('title', flat=True)
+    )
+    max_unit = LessonContent.objects.filter(academic_year=yr, semester='1').aggregate(m=Max('unit_number'))['m'] or 0
+    created = []
+    for title, v_url, summary in DEFAULT_CLANG_LESSONS_META:
+        if title in existing_titles:
+            continue
+        max_unit += 1
+        html = (
+            f'<div class="alert alert-primary py-2 px-3 mb-3">'
+            f'<strong>บทเรียนวิชา CLANG:</strong> {title}'
+            f'</div>'
+            f'<p>{summary}</p>'
+            f'<p class="small text-muted mb-0">รับชมวิดีโอประกอบการเรียนรู้ด้านล่างและสรุปสาระสำคัญตามขั้นตอน</p>'
+        )
+        lesson = LessonContent.objects.create(
+            academic_year=yr,
+            semester='1',
+            unit_number=max_unit,
+            title=title,
+            summary=summary,
+            content_html=html,
+            video_url=v_url,
+            is_published=True,
+            created_by=created_by,
+        )
+        created.append(lesson)
+    return created
+
+
+CLANG_VIDEO_WORKSHEET_QUESTIONS = {
+    '100 ภาษาคอมพิวเตอร์': [
+        'สรุปความแตกต่างของภาษาเครื่อง ภาษาระดับต่ำ และภาษาระดับสูง พร้อมยกตัวอย่างภาษาที่รู้จัก',
+        'อธิบายความแตกต่างระหว่าง Compiler และ Interpreter ว่ามีขั้นตอนการทำงานต่างกันอย่างไร',
+        'เหตุใดภาษาซี (C) จึงยังคงถูกนำมาใช้เป็นพื้นฐานในการเรียนการสอนวิทยาการคำนวณจนถึงปัจจุบัน',
+    ],
+    '101 ขั้นตอนการพัฒนาโปรแกรม': [
+        'เรียงลำดับขั้นตอนการพัฒนาโปรแกรมทั้ง 5–6 ขั้นตอนจากวิดีโอ พร้อมอธิบายสั้นๆ ในแต่ละขั้น',
+        'หากเขียนโค้ดโดยไม่วิเคราะห์ปัญหาและออกแบบอัลกอริทึมก่อน จะเกิดผลเสียอย่างไรบ้าง',
+        'ยกตัวอย่างการแบ่งส่วน Input - Process - Output จากโจทย์คำนวณพื้นที่สี่เหลี่ยมผืนผ้า',
+    ],
+    '110 ประวัติภาษาซี': [
+        'ภาษาซีถูกพัฒนาขึ้นโดยใคร ที่ห้องปฏิบัติการใด และพัฒนาขึ้นเพื่อใช้กับระบบปฏิบัติการใด',
+        'จุดเด่นสำคัญของภาษาซีที่ทำให้ได้รับความนิยมทั่วโลกมีอะไรบ้าง (ระบุอย่างน้อย 3 ข้อ)',
+        'บอกความสัมพันธ์ระหว่างภาษา B, ภาษา C และภาษา C++ โดยย่อจากวิดีโอ',
+    ],
+    '111 ส่วนประกอบภาษาซี': [
+        'ส่วนหัว `#include <stdio.h>` มีหน้าที่อะไร และเหตุใดทุกโปรแกรมภาษาซีต้องมีฟังก์ชัน `main()`',
+        'อธิบายหน้าที่ของเครื่องหมาย `{ }` และ `;` (Semicolon) รวมถึงการใส่ Comment ในภาษาซี',
+        'เขียนโครงสร้างโปรแกรมภาษาซีขั้นพื้นฐานที่สมบูรณ์และคอมไพล์ผ่านได้ 1 โปรแกรม',
+    ],
+    '200 printf': [
+        'คำสั่ง `printf()` ใช้ทำหน้าที่อะไร และรหัสควบคุม `\\n` กับ `\\t` แสดงผลต่างกันอย่างไร',
+        'ระบุ Format Specifier สำหรับแสดงผลตัวแปรชนิด `int`, `float` (ทศนิยม 2 ตำแหน่ง) และ `char`',
+        'เขียนคำสั่ง `printf()` เพื่อแสดงชื่อ-นามสกุล เลขที่ และชั้นเรียนของตนเองคนละบรรทัด',
+    ],
+    '210 ตัวแปร': [
+        'กฎการตั้งชื่อตัวแปร (Identifier) ในภาษาซีมีข้อกำหนดและข้อห้ามอะไรบ้าง',
+        'เปรียบเทียบชนิดข้อมูล `int`, `float`, `double` และ `char` ว่าต่างกันในด้านค่าที่เก็บและขนาดหน่วยความจำอย่างไร',
+        'จงประกาศตัวแปรเก็บ อายุ ส่วนสูง เกรดเฉลี่ย และตัวอักษรย่อชื่อเล่น ให้เหมาะสมกับชนิดข้อมูล',
+    ],
+    '300 ตัวแปรกับการคำนวณ': [
+        'ตัวดำเนินการ `%` (Modulo) ใช้ทำอะไร และทำงานกับชนิดข้อมูลใดได้บ้าง พร้อมยกตัวอย่างผลลัพธ์',
+        'อธิบายลำดับความสำคัญของตัวดำเนินการทางคณิตศาสตร์ (`()`, `* / %`, `+ -`) พร้อมคำนวณค่าของ `5 + 3 * 2 % 4`',
+        'เขียนโปรแกรมคำนวณค่าเฉลี่ยของคะแนนสอบ 3 วิชา โดยแสดงผลเป็นทศนิยม 2 ตำแหน่ง',
+    ],
+    '301 ตัวแปรกับรูปแบบย่อ': [
+        'จงแปลงนิพจน์ `x = x + 10`, `y = y * 2`, และ `z = z % 3` ให้อยู่ในรูป Assignment แบบย่อ (`+=`, `*=`, `%=`)',
+        'อธิบายความแตกต่างระหว่าง `++a` (Prefix) และ `a++` (Postfix) เมื่อนำไปใช้งานในคำสั่งกำหนดค่า',
+        'กำหนด `int a = 5, b = a++;` และ `int c = 5, d = ++c;` หลังรันคำสั่ง ค่าของ `a, b, c, d` เป็นเท่าใดบ้าง',
+    ],
+    '310 scanf': [
+        'เหตุใดในคำสั่ง `scanf("%d", &num);` จึงต้องใส่เครื่องหมาย `&` หน้าตัวแปร',
+        'เขียนคำสั่งรับค่าจำนวนเต็ม 2 จำนวนจากแป้นพิมพ์ แล้วนำมาบวก ลบ คูณ และแสดงผลออกทางหน้าจอ',
+        'ถ้าผู้ใช้พิมพ์ตัวอักษรลงในช่องที่ `scanf` รอรับ `%d` จะเกิดผลอย่างไร',
+    ],
+    '410 if': [
+        'โครงสร้างคำสั่ง `if` (ทางเลือกเดียว) มีรูปแบบการเขียนและหลักการทำงานอย่างไร',
+        'เขียนรายการตัวดำเนินการเปรียบเทียบ (`==`, `!=`, `>`, `<`, `>=`, `<=`) พร้อมตัวอย่างการใช้ในเงื่อนไข `if`',
+        'เขียนโปรแกรมรับคะแนนสอบ หากคะแนนมากกว่าหรือเท่ากับ 50 ให้พิมพ์คำว่า `PASS`',
+    ],
+    '420 if else 1': [
+        'คำสั่ง `if ... else` ต่างจาก `if` เดี่ยวอย่างไร และเมื่อใดจึงควรเลือกใช้ `if ... else`',
+        'จงเขียนโปรแกรมรับจำนวนเต็ม 1 จำนวน แล้วตรวจสอบว่าเป็น **เลขคู่** หรือ **เลขคี่** ด้วย `if ... else`',
+        'อธิบายข้อผิดพลาดที่พบบ่อยหากเผลอใส่ `;` ปิดท้ายหลังวงเล็บของ `if (...)`',
+    ],
+    '421 if else 2': [
+        'เมื่อต้องตรวจสอบเงื่อนไขหลายทางเลือก (เช่น ตัดเกรด A, B, C, D, F) โครงสร้าง `if ... else if ... else` ทำงานอย่างไร',
+        'เหตุใดการเรียงลำดับเงื่อนไขจากมากไปน้อยหรือน้อยไปมากใน `else if` จึงมีความสำคัญ',
+        'เขียนผังงานหรือโค้ดตัดเกรดเบื้องต้นจากคะแนน 0–100 ออกเป็น 5 ระดับด้วย `if ... else if ... else`',
+    ],
+    '411 ตัวเชื่อมประโยค': [
+        'อธิบายความหมายและตารางค่าความจริงเบื้องต้นของ `&&` (AND), `||` (OR) และ `!` (NOT)',
+        'เขียนเงื่อนไข `if` เพื่อตรวจสอบว่าตัวแปร `score` อยู่ระหว่าง 50 ถึง 79 (รวมขอบเขต)',
+        'ยกตัวอย่างสถานการณ์จริงที่ต้องใช้ตัวเชื่อม `||` (OR) ในการตัดสินใจ 1 ตัวอย่างพร้อมเขียนเป็นโค้ดภาษาซี',
+    ],
+    '510 while statement': [
+        'อธิบายหลักการทำงานของคำสั่งทำซ้ำ `while` และองค์ประกอบ 3 ส่วนที่สำคัญของการวนซ้ำ (ค่าเริ่มต้น, เงื่อนไข, ปรับค่า)',
+        'จะเกิดอะไรขึ้นหากลืมปรับค่าตัวแปรนับรอบภายในลูป `while` (Infinite Loop) และแก้ไขอย่างไร',
+        'เขียนโปรแกรมใช้คำสั่ง `while` แสดงเลขคี่ตั้งแต่ 1 ถึง 19 ออกทางหน้าจอ',
+    ],
+    '520 do while statement': [
+        'ความแตกต่างที่สำคัญที่สุดระหว่างลูป `while` และ `do ... while` คืออะไร',
+        'สถานการณ์แบบใดที่เหมาะกับการใช้ `do ... while` มากกว่า `while` (ยกตัวอย่างเช่น การรับรหัสผ่าน/เมนู)',
+        'สังเกตโครงสร้าง `do { ... } while (เงื่อนไข);` ว่ามีจุดที่ต้องระวังเป็นพิเศษตรงไหน',
+    ],
+    '521 break continue': [
+        'คำสั่ง `break` และ `continue` แตกต่างกันอย่างไรเมื่ออยู่ในลูป',
+        'หากรันลูป `for (i = 1; i <= 10; i++)` แล้วมี `if (i == 4) continue; if (i == 7) break;` หน้าจอจะแสดงเลขใดบ้าง',
+        'ยกตัวอย่างการใช้ `break` เพื่อหยุดลูปเมื่อผู้ใช้พิมพ์เลข 0 เพื่อออกจากโปรแกรม',
+    ],
+    '530 for statement': [
+        'ระบุองค์ประกอบทั้ง 3 ส่วนภายในวงเล็บของ `for (ส่วนที่ 1; ส่วนที่ 2; ส่วนที่ 3)` และลำดับการทำงานในแต่ละรอบ',
+        'เขียนโปรแกรมแสดงแม่สูตรคูณของจำนวนที่รับมาจากแป้นพิมพ์ ตั้งแต่คูณ 1 ถึงคูณ 12 ด้วยคำสั่ง `for`',
+        'เปรียบเทียบข้อดีของการใช้ `for` กับ `while` ในกรณีที่ทราบจำนวนรอบแน่นอน',
+    ],
+    '531 nested statement': [
+        'Nested Loop (ลูปซ้อนลูป) ทำงานอย่างไรระหว่างลูปนอก (Outer Loop) และลูปใน (Inner Loop)',
+        'หากลูปนอกวน 4 รอบ และลูปในวน 5 รอบ คำสั่งภายในลูปในจะถูกทำงานทั้งหมดกี่ครั้ง',
+        'เขียนโค้ดภาษาซีที่ใช้ลูป `for` ซ้อนกันเพื่อแสดงรูปสามเหลี่ยมดาว `*` สูง 5 แถว',
+    ],
+}
+
+
+def _ensure_semester1_two_periods(academic_year):
+    """สร้างช่วงคะแนนที่ 1 และ 2 ของภาคเรียนที่ 1 (หน่วย 1-9 = ช่วงที่ 1, หน่วย 10-18 = ช่วงที่ 2)"""
+    yr = (academic_year or get_current_academic_year()).strip()
+    p1 = ScorePeriod.objects.filter(academic_year=yr, semester='1', order_no=1).order_by('id').first()
+    if p1 is None:
+        p1 = ScorePeriod.objects.create(
+            academic_year=yr,
+            semester='1',
+            order_no=1,
+            name='ช่วงคะแนนที่ 1 (ก่อนกลางภาค)',
+            max_score=20.0,
+            is_finalized=False,
+        )
+    p2 = ScorePeriod.objects.filter(academic_year=yr, semester='1', order_no=2).order_by('id').first()
+    if p2 is None:
+        p2 = ScorePeriod.objects.create(
+            academic_year=yr,
+            semester='1',
+            order_no=2,
+            name='ช่วงคะแนนที่ 2 (หลังกลางภาค)',
+            max_score=20.0,
+            is_finalized=False,
+        )
+    return p1, p2
+
+
+def sync_semester1_video_worksheet_periods(academic_year=None):
+    """จัดใบงานภาคเรียนที่ 1 ให้หน่วย 1-9 อยู่ช่วงที่ 1 และหน่วย 10-18 อยู่ช่วงที่ 2"""
+    yr = (academic_year or get_current_academic_year()).strip()
+    p1, p2 = _ensure_semester1_two_periods(yr)
+    moved_to_p2 = 0
+    kept_in_p1 = 0
+    for act in LearningActivity.objects.filter(academic_year=yr, semester='1').order_by('order_no', 'id'):
+        unit_no = int(act.order_no or 0)
+        if unit_no <= 0:
+            m = re.search(r'ใบงานที่\s*(\d+)', act.title or '')
+            if m:
+                unit_no = int(m.group(1))
+        if unit_no >= 10:
+            if act.score_period_id != p2.id:
+                act.score_period = p2
+                act.save(update_fields=['score_period'])
+                moved_to_p2 += 1
+        elif 1 <= unit_no <= 9:
+            if act.score_period_id != p1.id:
+                act.score_period = p1
+                act.save(update_fields=['score_period'])
+            kept_in_p1 += 1
+    return {
+        'period1_id': p1.id,
+        'period2_id': p2.id,
+        'moved_to_p2': moved_to_p2,
+        'kept_in_p1': kept_in_p1,
+    }
+
+
+def ensure_video_worksheets_from_lessons(academic_year=None, semester=None, created_by=None, score_period=None):
+    """สร้างกิจกรรมใบงานศึกษาจากวิดีโอสำหรับทุกบทเรียนที่เผยแพร่ (ไม่สร้างซ้ำหากมีอยู่แล้ว)"""
+    yr = (academic_year or get_current_academic_year()).strip()
+    sem = (semester or get_current_semester()).strip() or '1'
+    lessons = list(
+        LessonContent.objects.filter(academic_year=yr, semester=sem, is_published=True)
+        .order_by('unit_number', 'id')
+    )
+    if not lessons:
+        return {'created': [], 'skipped': 0, 'total_lessons': 0}
+
+    period2_sem1 = None
+    if sem == '1' and score_period is None:
+        period, period2_sem1 = _ensure_semester1_two_periods(yr)
+    else:
+        period = score_period or get_active_score_period(yr, semester=sem)
+    existing_titles = set(
+        LearningActivity.objects.filter(academic_year=yr, semester=sem).values_list('title', flat=True)
+    )
+    created = []
+    skipped = 0
+
+    for lesson in lessons:
+        act_title = f'ใบงานที่ {lesson.unit_number}: {lesson.title} (ศึกษาจากวิดีโอ)'
+        if act_title in existing_titles or any(
+            (lesson.title in t and 'ศึกษาจากวิดีโอ' in t) for t in existing_titles
+        ):
+            skipped += 1
+            continue
+
+        questions = CLANG_VIDEO_WORKSHEET_QUESTIONS.get(lesson.title)
+        if not questions:
+            questions = [
+                f'สรุปสาระสำคัญที่ได้จากการศึกษาบทเรียน "{lesson.title}" ออกเป็นข้อๆ (อย่างน้อย 3 ข้อ)',
+                'ยกตัวอย่างการประยุกต์ใช้ความรู้จากบทเรียนนี้ในการแก้ปัญหาหรือเขียนโปรแกรมจริง 1 ตัวอย่าง',
+                'จุดสำคัญที่ต้องระวังหรือข้อสงสัยเพิ่มเติมจากบทเรียนนี้มีอะไรบ้าง',
+            ]
+
+        embed_url = lesson.youtube_embed_url
+        video_block = ''
+        if embed_url:
+            video_block = (
+                f'<div class="ratio ratio-16x9 mb-3 border rounded overflow-hidden shadow-sm">'
+                f'<iframe src="{embed_url}" title="{lesson.title}" '
+                f'allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" '
+                f'referrerpolicy="strict-origin-when-cross-origin" '
+                f'allowfullscreen></iframe>'
+                f'</div>'
+                f'<div class="mb-3 small">'
+                f'<a href="{lesson.video_url}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-danger">'
+                f'<i class="bi bi-youtube me-1"></i>เปิดดูวิดีโอบน YouTube ({lesson.title})'
+                f'</a>'
+                f'</div>'
+            )
+        elif lesson.video_url:
+            video_block = (
+                f'<div class="alert alert-info py-2 px-3 mb-3">'
+                f'<b>ลิงก์วิดีโอประกอบบทเรียน:</b> '
+                f'<a href="{lesson.video_url}" target="_blank" rel="noopener">{lesson.video_url}</a>'
+                f'</div>'
+            )
+
+        q_items_html = ''.join(f'<li class="mb-1">{q}</li>' for q in questions)
+        content_html = (
+            f'<div class="alert alert-primary py-2 px-3 mb-3">'
+            f'<strong>คำชี้แจงใบงานศึกษาจากวิดีโอ (บทที่ {lesson.unit_number}: {lesson.title})</strong><br>'
+            f'<span class="small">{lesson.summary or "ให้นักเรียนรับชมวิดีโอประกอบบทเรียนให้เข้าใจ แล้วสรุปความรู้และตอบคำถามด้านล่างส่งในระบบ"}</span>'
+            f'</div>'
+            f'{video_block}'
+            f'<div class="border rounded p-3 bg-white">'
+            f'<h6 class="fw-bold text-primary mb-2">คำถามและภารกิจท้ายวิดีโอ</h6>'
+            f'<ol class="mb-0 ps-3">{q_items_html}</ol>'
+            f'</div>'
+        )
+        desc_text = (
+            f'ให้นักเรียนศึกษาจากวิดีโอบทเรียน "{lesson.title}" แล้วตอบคำถามครบทั้ง {len(questions)} ข้อ:\n'
+            + '\n'.join(f'{i}. {q}' for i, q in enumerate(questions, start=1))
+        )
+
+        qa_items_json = [
+            {
+                'no': idx_q,
+                'question': q_txt,
+                'model_answer': '',
+                'max_points': round(5.0 / len(questions), 2) if questions else 5.0,
+            }
+            for idx_q, q_txt in enumerate(questions, start=1)
+        ]
+        target_period = period2_sem1 if (sem == '1' and score_period is None and int(lesson.unit_number or 0) >= 10 and period2_sem1 is not None) else period
+        act = LearningActivity.objects.create(
+            title=act_title[:200],
+            order_no=lesson.unit_number,
+            description=desc_text,
+            content_html=content_html,
+            qa_questions_json=json.dumps(qa_items_json, ensure_ascii=False),
+            activity_type=LearningActivity.TYPE_QA,
+            academic_year=yr,
+            semester=sem,
+            score_period=target_period,
+            max_score=5.0,
+            is_active=True,
+            created_by=created_by,
+        )
+        existing_titles.add(act_title)
+        created.append(act)
+
+    if created:
+        from .ai_answer_keys import ensure_ai_answer_keys_for_all_activities
+        ensure_ai_answer_keys_for_all_activities(activities=created)
+
+    return {'created': created, 'skipped': skipped, 'total_lessons': len(lessons)}
+
+
+def fix_youtube_iframes_html(html_text):
+    """แก้ไขแท็ก YouTube iframe ให้ส่ง Referrer (strict-origin-when-cross-origin) ป้องกัน Error 153"""
+    raw = html_text or ''
+    if 'youtube' not in raw.lower() or '<iframe' not in raw.lower():
+        return raw
+
+    def _patch_iframe(match):
+        tag = match.group(0)
+        if 'youtube.com/embed/' not in tag.lower() and 'youtube-nocookie.com/embed/' not in tag.lower():
+            return tag
+        if 'referrerpolicy=' not in tag.lower():
+            tag = tag[:-1] + ' referrerpolicy="strict-origin-when-cross-origin">'
+        else:
+            tag = re.sub(
+                r'referrerpolicy\s*=\s*["\'][^"\']*["\']',
+                'referrerpolicy="strict-origin-when-cross-origin"',
+                tag,
+                flags=re.IGNORECASE,
+            )
+        if 'allow=' in tag.lower() and 'web-share' not in tag.lower():
+            tag = re.sub(
+                r'allow\s*=\s*(["\'])([^"\']*)\1',
+                lambda m: f'allow={m.group(1)}{m.group(2)}; web-share{m.group(1)}',
+                tag,
+                count=1,
+                flags=re.IGNORECASE,
+            )
+        return tag
+
+    return re.sub(r'<iframe\b[^>]*>', _patch_iframe, raw, flags=re.IGNORECASE)
+
+
+def normalize_existing_youtube_and_qa_worksheets():
+    """อัปเดต YouTube iframe (ป้องกัน Error 153) และเติมคำถามรายข้อในใบงานเดิมทั้งหมด"""
+    yt_updated = 0
+    qa_updated = 0
+
+    for l in LessonContent.objects.exclude(content_html=''):
+        fixed = fix_youtube_iframes_html(l.content_html)
+        if fixed != l.content_html:
+            l.content_html = fixed
+            l.save(update_fields=['content_html'])
+            yt_updated += 1
+
+    for ak in ActivityAnswerKeyItem.objects.exclude(content_html=''):
+        fixed = fix_youtube_iframes_html(ak.content_html)
+        if fixed != ak.content_html:
+            ak.content_html = fixed
+            ak.save(update_fields=['content_html'])
+            yt_updated += 1
+
+    for act in LearningActivity.objects.all():
+        changed_fields = []
+        fixed = fix_youtube_iframes_html(act.content_html)
+        if fixed != act.content_html:
+            act.content_html = fixed
+            changed_fields.append('content_html')
+            yt_updated += 1
+        if act.activity_type == LearningActivity.TYPE_QA and not (act.interactive_worksheet or '').strip():
+            try:
+                cur_q = json.loads(act.qa_questions_json or '[]')
+            except Exception:
+                cur_q = []
+            if not cur_q:
+                extracted = act.get_qa_questions_list()
+                if extracted:
+                    act.qa_questions_json = json.dumps(extracted, ensure_ascii=False)
+                    changed_fields.append('qa_questions_json')
+                    qa_updated += 1
+        if changed_fields:
+            act.save(update_fields=changed_fields)
+
+    return {'yt_updated': yt_updated, 'qa_updated': qa_updated}
+
+
+def ensure_default_algorithm_lessons(academic_year=None, created_by=None, semester=None):
+    """สร้างบทเรียนมาตรฐานตามภาคเรียน (ภาคเรียนที่ 1 = CLANG 18 บท, ภาคเรียนที่ 2 = COMSC4 อัลกอริทึม)"""
+    yr = (academic_year or get_current_academic_year()).strip()
+    sem = (semester or get_current_semester()).strip() or '2'
+    if sem == '1':
+        return ensure_default_clang_lessons(academic_year=yr, created_by=created_by)
+    existing_keys = set(
+        LessonContent.objects.filter(academic_year=yr, semester='2')
+        .exclude(interactive_module='')
+        .values_list('interactive_module', flat=True)
+    )
+    max_unit = LessonContent.objects.filter(academic_year=yr, semester='2').aggregate(m=Max('unit_number'))['m'] or 0
+    created = []
+    for meta in ALGO_MODULES_META:
+        if meta['key'] in existing_keys:
+            continue
+        max_unit += 1
+        lesson = LessonContent.objects.create(
+            academic_year=yr,
+            semester='2',
+            unit_number=max_unit,
+            title=meta['title'],
+            summary=meta['summary'],
+            content_html=meta['default_lesson_html'],
+            interactive_module=meta['key'],
+            is_published=True,
+            created_by=created_by,
+        )
+        created.append(lesson)
+    return created
+
+
+def upgrade_default_lessons_content(lesson_model=None, force_defaults=False):
+    """อัปเดตเนื้อหาบทเรียนเริ่มต้นทั้ง 7 หน่วย เฉพาะรายการที่ยังเป็นเนื้อหาเดิมหรือสร้างจากค่าเริ่มต้นของระบบ"""
+    Model = lesson_model or LessonContent
+    meta_by_key = {m['key']: m for m in ALGO_MODULES_META}
+    updated = 0
+    for lesson in Model.objects.all():
+        cur_html = (lesson.content_html or '').strip()
+        is_seeded_default = (
+            len(cur_html) < 600
+            or (force_defaults and 'เป้าหมายการเรียนรู้:' in cur_html)
+        )
+        if not is_seeded_default:
+            continue
+        if lesson.interactive_module in meta_by_key:
+            meta = meta_by_key[lesson.interactive_module]
+            lesson.summary = meta['summary']
+            lesson.content_html = meta['default_lesson_html']
+            lesson.save(update_fields=['summary', 'content_html'])
+            updated += 1
+        elif (
+            not lesson.interactive_module
+            and 'อัลกอริทึมการจัดเรียงข้อมูล' in (lesson.title or '')
+        ):
+            lesson.summary = (
+                'เรียนรู้หลักการและขั้นตอนการจัดเรียงข้อมูลพื้นฐานทั้ง 3 รูปแบบ (นับลำดับเริ่มที่ 1) '
+                'พร้อมตารางเปรียบเทียบแบบเข้าใจง่าย'
+            )
+            lesson.content_html = DEFAULT_UNIT1_SORTING_OVERVIEW_HTML
+            lesson.save(update_fields=['summary', 'content_html'])
+            updated += 1
+    return updated
+
+
+# =============================================================================
+# 15. ใบงานสุ่มโจทย์อัตโนมัติ (ช่วงคะแนนที่ 2): เรียงลำดับ 3 แบบ, ปีอธิกสุรทิน, ค้นหา 2 แบบ
+# =============================================================================
+LEAP_YEAR_REASON_CHOICES = [
+    ('not_div_4', 'หารด้วย 4 ไม่ลงตัว'),
+    ('div_4_not_100', 'หารด้วย 4 ลงตัว และหารด้วย 100 ไม่ลงตัว'),
+    ('div_100_not_400', 'หารด้วย 4 ลงตัว, หารด้วย 100 ลงตัว แต่หารด้วย 400 ไม่ลงตัว'),
+    ('div_400', 'หารด้วย 4 ลงตัว, หารด้วย 100 ลงตัว และหารด้วย 400 ลงตัว'),
+]
+_LEAP_REASON_LABELS = dict(LEAP_YEAR_REASON_CHOICES)
+
+
+def _to_int_or_none(val):
+    if val is None or isinstance(val, bool):
+        return None
+    s = str(val).strip()
+    if not s:
+        return None
+    try:
+        f = float(s)
+        if not math.isfinite(f) or not f.is_integer():
+            return None
+        return int(f)
+    except (TypeError, ValueError):
+        return None
+
+
+def compute_leap_year_solution(era, display_year):
+    """คำนวณปี ค.ศ., ผลลัพธ์ปีอธิกสุรทิน (True/False) และรหัสเหตุผลตามผังงาน"""
+    y = int(display_year)
+    ce = (y - 543) if str(era).upper() == 'BE' else y
+    if ce % 4 != 0:
+        return ce, False, 'not_div_4'
+    if ce % 100 != 0:
+        return ce, True, 'div_4_not_100'
+    if ce % 400 != 0:
+        return ce, False, 'div_100_not_400'
+    return ce, True, 'div_400'
+
+
+def compute_binary_search_trace_1based(sorted_nums, target, round_mode='ceil'):
+    """คำนวณขั้นตอน Binary Search แบบ index 1..N (left, right, mid, ค่าลำดับที่ mid, action) รองรับปัดขึ้น/ปัดลง"""
+    n = len(sorted_nums)
+    left = 1
+    right = n
+    rounds = []
+    found_idx = None
+    round_no = 1
+    while left <= right:
+        mid = ((left + right) // 2) if round_mode == 'floor' else ((left + right + 1) // 2)
+        mid_val = int(sorted_nums[mid - 1])
+        if mid_val == int(target):
+            action = 'found'
+        elif int(target) < mid_val:
+            action = 'left'
+        else:
+            action = 'right'
+        rounds.append({
+            'round': round_no,
+            'left': left,
+            'right': right,
+            'mid': mid,
+            'mid_val': mid_val,
+            'action': action,
+        })
+        if action == 'found':
+            found_idx = mid
+            break
+        if action == 'left':
+            right = mid - 1
+        else:
+            left = mid + 1
+        round_no += 1
+    return {
+        'rounds': rounds,
+        'found': found_idx is not None,
+        'found_idx': found_idx,
+    }
+
+
+def _gen_unsorted_unique_8(exclude_tuple=None):
+    for _ in range(80):
+        nums = random.sample(range(1, 100), 8)
+        if nums == sorted(nums) or nums == sorted(nums, reverse=True):
+            continue
+        if exclude_tuple is not None and tuple(nums) == tuple(exclude_tuple):
+            continue
+        return nums
+    nums = random.sample(range(1, 100), 8)
+    if nums == sorted(nums) or nums == sorted(nums, reverse=True):
+        nums[0], nums[1] = nums[1], nums[0]
+    return nums
+
+
+def generate_interactive_worksheet_challenge(ws_type):
+    """สร้างชุดโจทย์สุ่มใหม่สำหรับใบงานอัตโนมัติ (ไม่ใส่เฉลยลงใน challenge)"""
+    if ws_type in (
+        LearningActivity.WS_SORTING_BUBBLE,
+        LearningActivity.WS_SORTING_SELECTION,
+        LearningActivity.WS_SORTING_INSERTION,
+    ):
+        algo = ws_type.replace('sorting_', '')
+        q1_nums = _gen_unsorted_unique_8()
+        q2_nums = _gen_unsorted_unique_8(exclude_tuple=q1_nums)
+        return {
+            'type': ws_type,
+            'algo': algo,
+            'questions': [
+                {
+                    'id': 'q1',
+                    'label': 'ข้อที่ 1: เรียงลำดับจากน้อยไปมาก',
+                    'direction': 'asc',
+                    'mode': f'{algo}_asc',
+                    'numbers': q1_nums,
+                    'rounds': 8,
+                },
+                {
+                    'id': 'q2',
+                    'label': 'ข้อที่ 2: เรียงลำดับจากมากไปน้อย',
+                    'direction': 'desc',
+                    'mode': f'{algo}_desc',
+                    'numbers': q2_nums,
+                    'rounds': 8,
+                },
+            ],
+        }
+
+    if ws_type == LearningActivity.WS_LEAP_YEAR:
+        pool_not_4 = [y for y in range(1981, 2045) if y % 4 != 0]
+        pool_div_4 = [y for y in range(1980, 2048) if y % 4 == 0 and y % 100 != 0]
+        pool_div_100 = [1700, 1800, 1900, 2100, 2200, 2300]
+        pool_div_400 = [1600, 2000, 2400]
+        chosen_ce = [
+            random.choice(pool_not_4),
+            random.choice(pool_div_4),
+            random.choice(pool_div_100),
+            random.choice(pool_div_400),
+        ]
+        random.shuffle(chosen_ce)
+        eras = ['BE', 'BE', 'CE', 'CE']
+        questions = []
+        for idx, (ce, era) in enumerate(zip(chosen_ce, eras), start=1):
+            disp_y = (ce + 543) if era == 'BE' else ce
+            era_lbl = 'พ.ศ.' if era == 'BE' else 'ค.ศ.'
+            questions.append({
+                'id': f'q{idx}',
+                'no': idx,
+                'era': era,
+                'era_label': era_lbl,
+                'display_year': disp_y,
+            })
+        return {
+            'type': ws_type,
+            'questions': questions,
+            'reason_choices': [{'code': c, 'label': lbl} for c, lbl in LEAP_YEAR_REASON_CHOICES],
+        }
+
+    if ws_type == LearningActivity.WS_LINEAR_SEARCH:
+        nums = random.sample(range(1, 100), 12)
+        if nums == sorted(nums) or nums == sorted(nums, reverse=True):
+            nums[0], nums[-1] = nums[-1], nums[0]
+        in_targets = random.sample(nums, 6)
+        absent_pool = [x for x in range(1, 100) if x not in nums]
+        out_targets = random.sample(absent_pool, 2)
+        all_targets = in_targets + out_targets
+        random.shuffle(all_targets)
+        questions = [{'id': f'q{i}', 'no': i, 'target': t} for i, t in enumerate(all_targets, start=1)]
+        return {
+            'type': ws_type,
+            'numbers': nums,
+            'questions': questions,
+        }
+
+    if ws_type == LearningActivity.WS_BINARY_SEARCH:
+        def _make_bs_item(want_found):
+            for _ in range(100):
+                s_nums = sorted(random.sample(range(2, 98), 12))
+                if want_found:
+                    t = random.choice(s_nums)
+                    tr = compute_binary_search_trace_1based(s_nums, t, round_mode='ceil')
+                    if 2 <= len(tr['rounds']) <= 4:
+                        return s_nums, t, len(tr['rounds'])
+                else:
+                    absent = [x for x in range(1, 99) if x not in s_nums]
+                    t = random.choice(absent)
+                    tr = compute_binary_search_trace_1based(s_nums, t, round_mode='ceil')
+                    if 3 <= len(tr['rounds']) <= 4:
+                        return s_nums, t, len(tr['rounds'])
+            s_nums = sorted(random.sample(range(2, 98), 12))
+            t = s_nums[2] if want_found else 1
+            tr = compute_binary_search_trace_1based(s_nums, t, round_mode='ceil')
+            return s_nums, t, len(tr['rounds'])
+
+        items = [_make_bs_item(True), _make_bs_item(False)]
+        random.shuffle(items)
+        questions = []
+        for idx, (s_nums, t, r_cnt) in enumerate(items, start=1):
+            questions.append({
+                'id': f'q{idx}',
+                'no': idx,
+                'numbers': s_nums,
+                'target': t,
+                'round_count': r_cnt,
+            })
+        return {
+            'type': ws_type,
+            'round_mode': 'ceil',
+            'questions': questions,
+        }
+
+    return {'type': ws_type}
+
+
+def validate_interactive_worksheet_submission(challenge, payload):
+    """ตรวจสอบคำตอบจากนักเรียนบนเซิร์ฟเวอร์ (ต้องกรอกครบและถูกต้อง 100%)"""
+    ws_type = (challenge or {}).get('type') or ''
+    payload = payload if isinstance(payload, dict) else {}
+
+    if ws_type in (
+        LearningActivity.WS_SORTING_BUBBLE,
+        LearningActivity.WS_SORTING_SELECTION,
+        LearningActivity.WS_SORTING_INSERTION,
+    ):
+        questions = challenge.get('questions') or []
+        ans_map = payload.get('answers') if isinstance(payload.get('answers'), dict) else payload
+        summary_lines = []
+        wrong_qs = []
+        for q in questions:
+            qid = q['id']
+            n_items = len(q['numbers'])
+            n_rounds = int(q.get('rounds') or n_items)
+            user_rows = ans_map.get(qid)
+            if not isinstance(user_rows, list) or len(user_rows) != n_rounds:
+                return {'complete': False, 'passed': False, 'error_message': 'กรุณากรอกตัวเลขให้ครบทั้ง 8 รอบในทุกข้อก่อนส่งงาน', 'summary_text': ''}
+            parsed_rows = []
+            for r in user_rows:
+                if not isinstance(r, list) or len(r) != n_items:
+                    return {'complete': False, 'passed': False, 'error_message': 'กรุณากรอกตัวเลขให้ครบทุกช่องในทุกแถวก่อนส่งงาน', 'summary_text': ''}
+                row_ints = []
+                for cell in r:
+                    iv = _to_int_or_none(cell)
+                    if iv is None:
+                        return {'complete': False, 'passed': False, 'error_message': 'กรุณากรอกตัวเลขให้ครบทั้ง 128 ช่องก่อนส่งงาน', 'summary_text': ''}
+                    row_ints.append(iv)
+                parsed_rows.append(row_ints)
+
+            expected_rows = build_sorting_steps(q['numbers'], q['mode'])
+            if parsed_rows != expected_rows:
+                wrong_qs.append(q['label'])
+            else:
+                summary_lines.append(f"{q['label']} | ตั้งต้น {q['numbers']} -> รอบที่ 8: {expected_rows[-1]}")
+
+        if wrong_qs:
+            return {
+                'complete': True,
+                'passed': False,
+                'error_message': f"คำตอบยังไม่ถูกต้องใน {' และ '.join(wrong_qs)} — ระบบสุ่มชุดตัวเลขใหม่และล้างตารางให้ทำใหม่แล้ว",
+                'summary_text': '',
+            }
+        return {
+            'complete': True,
+            'passed': True,
+            'error_message': '',
+            'summary_text': 'ผ่าน 100% ครบ 8 รอบทั้ง 2 ข้อ\n' + '\n'.join(summary_lines),
+        }
+
+    if ws_type == LearningActivity.WS_LEAP_YEAR:
+        questions = challenge.get('questions') or []
+        ans_map = payload.get('answers') if isinstance(payload.get('answers'), dict) else payload
+        wrong_nos = []
+        summary_lines = []
+        for q in questions:
+            qid = q['id']
+            item = ans_map.get(qid)
+            if not isinstance(item, dict):
+                return {'complete': False, 'passed': False, 'error_message': 'กรุณาเลือกคำตอบและเหตุผลให้ครบทั้ง 4 ข้อก่อนส่งงาน', 'summary_text': ''}
+            is_leap_ans = str(item.get('is_leap') or '').strip().lower()
+            reason_ans = str(item.get('reason') or '').strip()
+            if is_leap_ans not in ('yes', 'no') or reason_ans not in _LEAP_REASON_LABELS:
+                return {'complete': False, 'passed': False, 'error_message': 'กรุณาเลือกคำตอบและเหตุผลให้ครบทั้ง 4 ข้อก่อนส่งงาน', 'summary_text': ''}
+            ce_year, expected_leap, expected_reason = compute_leap_year_solution(q['era'], q['display_year'])
+            if (is_leap_ans == 'yes') != expected_leap or reason_ans != expected_reason:
+                wrong_nos.append(str(q['no']))
+            else:
+                res_txt = 'เป็นปีอธิกสุรทิน' if expected_leap else 'ไม่เป็นปีอธิกสุรทิน'
+                summary_lines.append(
+                    f"ข้อ {q['no']}: {q['era_label']} {q['display_year']} (ค.ศ. {ce_year}) -> {res_txt} ({_LEAP_REASON_LABELS[expected_reason]})"
+                )
+        if wrong_nos:
+            return {
+                'complete': True,
+                'passed': False,
+                'error_message': f"คำตอบหรือเหตุผลยังไม่ถูกต้องในข้อที่ {', '.join(wrong_nos)} — ระบบสุ่มปีใหม่ทั้งหมดแล้ว กรุณาลองใหม่อีกครั้ง",
+                'summary_text': '',
+            }
+        return {
+            'complete': True,
+            'passed': True,
+            'error_message': '',
+            'summary_text': 'ผ่าน 100% ครบทั้ง 4 ข้อ (พ.ศ. 2 ข้อ + ค.ศ. 2 ข้อ)\n' + '\n'.join(summary_lines),
+        }
+
+    if ws_type == LearningActivity.WS_LINEAR_SEARCH:
+        nums = challenge.get('numbers') or []
+        questions = challenge.get('questions') or []
+        ans_map = payload.get('answers') if isinstance(payload.get('answers'), dict) else payload
+        wrong_nos = []
+        summary_lines = [f'ชุดข้อมูล 12 ตัว: {nums}']
+        for q in questions:
+            qid = q['id']
+            item = ans_map.get(qid)
+            if not isinstance(item, dict):
+                return {'complete': False, 'passed': False, 'error_message': 'กรุณากรอกคำตอบให้ครบทั้ง 8 ข้อก่อนส่งงาน', 'summary_text': ''}
+            status_ans = str(item.get('status') or '').strip()
+            comp_ans = _to_int_or_none(item.get('comparisons'))
+            if status_ans not in ('found', 'not_found') or comp_ans is None:
+                return {'complete': False, 'passed': False, 'error_message': 'กรุณากรอกคำตอบและจำนวนครั้งที่เปรียบเทียบให้ครบทั้ง 8 ข้อก่อนส่งงาน', 'summary_text': ''}
+            idx_ans = _to_int_or_none(item.get('found_idx'))
+            if status_ans == 'found' and idx_ans is None:
+                return {'complete': False, 'passed': False, 'error_message': f"ข้อที่ {q['no']}: กรุณาระบุตำแหน่ง index (1-12) ที่พบข้อมูล", 'summary_text': ''}
+
+            target = int(q['target'])
+            if target in nums:
+                exp_idx = nums.index(target) + 1
+                exp_comp = exp_idx
+                ok = (status_ans == 'found' and idx_ans == exp_idx and comp_ans == exp_comp)
+                txt = f'พบที่ index {exp_idx} (เทียบ {exp_comp} ครั้ง)'
+            else:
+                exp_comp = len(nums)
+                ok = (status_ans == 'not_found' and comp_ans == exp_comp)
+                txt = f'ไม่พบข้อมูล (เทียบ {exp_comp} ครั้ง)'
+            if not ok:
+                wrong_nos.append(str(q['no']))
+            else:
+                summary_lines.append(f"ข้อ {q['no']} (หา {target}): {txt}")
+        if wrong_nos:
+            return {
+                'complete': True,
+                'passed': False,
+                'error_message': f"คำตอบยังไม่ถูกต้องในข้อที่ {', '.join(wrong_nos)} — ระบบสุ่มชุดข้อมูลและคำถามใหม่แล้ว กรุณาลองใหม่อีกครั้ง",
+                'summary_text': '',
+            }
+        return {
+            'complete': True,
+            'passed': True,
+            'error_message': '',
+            'summary_text': 'ผ่าน 100% ครบทั้ง 8 ข้อ\n' + '\n'.join(summary_lines),
+        }
+
+    if ws_type == LearningActivity.WS_BINARY_SEARCH:
+        questions = challenge.get('questions') or []
+        round_mode = challenge.get('round_mode') or 'ceil'
+        ans_map = payload.get('answers') if isinstance(payload.get('answers'), dict) else payload
+        wrong_nos = []
+        summary_lines = []
+        for q in questions:
+            qid = q['id']
+            item = ans_map.get(qid)
+            if not isinstance(item, dict):
+                return {'complete': False, 'passed': False, 'error_message': 'กรุณากรอกตารางการทำงานและสรุปผลให้ครบทั้ง 2 ข้อก่อนส่งงาน', 'summary_text': ''}
+            trace = compute_binary_search_trace_1based(q['numbers'], q['target'], round_mode=round_mode)
+            exp_rounds = trace['rounds']
+            user_rounds = item.get('rounds')
+            if not isinstance(user_rounds, list) or len(user_rounds) != len(exp_rounds):
+                return {'complete': False, 'passed': False, 'error_message': f"ข้อที่ {q['no']}: กรุณากรอกตารางรอบการทำงานให้ครบทั้ง {len(exp_rounds)} รอบ", 'summary_text': ''}
+            status_ans = str(item.get('status') or '').strip()
+            if status_ans not in ('found', 'not_found'):
+                return {'complete': False, 'passed': False, 'error_message': f"ข้อที่ {q['no']}: กรุณาเลือกผลสรุป (พบหรือไม่พบข้อมูล)", 'summary_text': ''}
+            found_idx_ans = _to_int_or_none(item.get('found_idx'))
+            if status_ans == 'found' and found_idx_ans is None:
+                return {'complete': False, 'passed': False, 'error_message': f"ข้อที่ {q['no']}: กรุณาระบุตำแหน่งตารางลำดับที่พบข้อมูล", 'summary_text': ''}
+
+            parsed_rounds = []
+            for ur in user_rounds:
+                if not isinstance(ur, dict):
+                    return {'complete': False, 'passed': False, 'error_message': f"ข้อที่ {q['no']}: กรุณากรอกข้อมูลในตารางให้ครบทุกช่อง", 'summary_text': ''}
+                lf = _to_int_or_none(ur.get('left') if ur.get('left') is not None else ur.get('low'))
+                rt = _to_int_or_none(ur.get('right') if ur.get('right') is not None else ur.get('high'))
+                mi = _to_int_or_none(ur.get('mid'))
+                mv = _to_int_or_none(ur.get('mid_val'))
+                ac = str(ur.get('action') or '').strip()
+                if None in (lf, rt, mi, mv) or ac not in ('found', 'left', 'right'):
+                    return {'complete': False, 'passed': False, 'error_message': f"ข้อที่ {q['no']}: กรุณากรอกข้อมูลในตารางให้ครบทุกช่อง", 'summary_text': ''}
+                parsed_rounds.append({'left': lf, 'right': rt, 'mid': mi, 'mid_val': mv, 'action': ac})
+
+            rounds_ok = all(
+                pr['left'] == er['left']
+                and pr['right'] == er['right']
+                and pr['mid'] == er['mid']
+                and pr['mid_val'] == er['mid_val']
+                and pr['action'] == er['action']
+                for pr, er in zip(parsed_rounds, exp_rounds)
+            )
+            final_ok = (
+                (status_ans == 'found' and trace['found'] and found_idx_ans == trace['found_idx'])
+                or (status_ans == 'not_found' and not trace['found'])
+            )
+            if not (rounds_ok and final_ok):
+                wrong_nos.append(str(q['no']))
+            else:
+                res_txt = f"พบที่ตารางลำดับที่ {trace['found_idx']}" if trace['found'] else 'ไม่พบข้อมูล'
+                summary_lines.append(f"ข้อ {q['no']} (หา {q['target']} ใน {q['numbers']}): {res_txt} ({len(exp_rounds)} รอบ)")
+        if wrong_nos:
+            return {
+                'complete': True,
+                'passed': False,
+                'error_message': f"คำตอบยังไม่ถูกต้องในข้อที่ {', '.join(wrong_nos)} — ระบบสุ่มชุดข้อมูลใหม่ให้แล้ว กรุณาทำใหม่อีกครั้ง",
+                'summary_text': '',
+            }
+        return {
+            'complete': True,
+            'passed': True,
+            'error_message': '',
+            'summary_text': 'ผ่าน 100% ครบทั้ง 2 ข้อ\n' + '\n'.join(summary_lines),
+        }
+
+    return {'complete': False, 'passed': False, 'error_message': 'ไม่พบรูปแบบใบงานอัตโนมัติ', 'summary_text': ''}
+
+
+PERIOD2_INTERACTIVE_WORKSHEETS_META = [
+    {
+        'ws_type': LearningActivity.WS_SORTING_BUBBLE,
+        'title': 'ใบงานที่ 1: การเรียงลำดับแบบฟอง (Bubble Sort)',
+        'description': 'สุ่มตัวเลขไม่ซ้ำ 8 ตัว ทำครบ 8 รอบการทำงาน จำนวน 2 ข้อ (เรียงน้อยไปมาก และ มากไปน้อย) ผ่านครบทุกข้อระบบจึงจะบันทึกส่งงาน',
+        'content_html': (
+            '<p><b>คำชี้แจง:</b> ให้นักเรียนฝึกเรียงลำดับแบบฟองจากชุดตัวเลขสุ่มไม่ซ้ำ <b>8 ตัว</b> ทำงานจนครบ <b>8 รอบ</b> ทั้ง 2 ข้อ '
+            '(ข้อที่ 1 เรียงจากน้อยไปมาก และ ข้อที่ 2 เรียงจากมากไปน้อย) สามารถพิมพ์ตัวเลขหรือคลิก/ลากตัวเลขจากแถบด้านบนมาวางในช่องได้ '
+            'หากตอบผิดแม้แต่ช่องเดียว ระบบจะล้างตารางและสุ่มชุดตัวเลขใหม่ทั้ง 2 ข้อ</p>'
+        ),
+    },
+    {
+        'ws_type': LearningActivity.WS_SORTING_SELECTION,
+        'title': 'ใบงานที่ 2: การเรียงลำดับแบบเลือก (Selection Sort)',
+        'description': 'สุ่มตัวเลขไม่ซ้ำ 8 ตัว ทำครบ 8 รอบการทำงาน จำนวน 2 ข้อ (เรียงน้อยไปมาก และ มากไปน้อย) ผ่านครบทุกข้อระบบจึงจะบันทึกส่งงาน',
+        'content_html': (
+            '<p><b>คำชี้แจง:</b> ให้นักเรียนฝึกเรียงลำดับแบบเลือกจากชุดตัวเลขสุ่มไม่ซ้ำ <b>8 ตัว</b> ทำงานจนครบ <b>8 รอบ</b> ทั้ง 2 ข้อ '
+            '(รอบที่ 1 หาตัวที่น้อยสุดหรือมากสุดมาสลับกับลำดับที่ 1 จนครบ 8 รอบ) สามารถพิมพ์ตัวเลขหรือคลิก/ลากตัวเลขมาวางในช่องได้ '
+            'หากตอบผิด ระบบจะล้างตารางและสุ่มชุดตัวเลขใหม่ทั้ง 2 ข้อ</p>'
+        ),
+    },
+    {
+        'ws_type': LearningActivity.WS_SORTING_INSERTION,
+        'title': 'ใบงานที่ 3: การเรียงลำดับแบบแทรก (Insertion Sort)',
+        'description': 'สุ่มตัวเลขไม่ซ้ำ 8 ตัว ทำครบ 8 รอบการทำงาน จำนวน 2 ข้อ (เรียงน้อยไปมาก และ มากไปน้อย) ผ่านครบทุกข้อระบบจึงจะบันทึกส่งงาน',
+        'content_html': (
+            '<p><b>คำชี้แจง:</b> ให้นักเรียนฝึกเรียงลำดับแบบแทรกจากชุดตัวเลขสุ่มไม่ซ้ำ <b>8 ตัว</b> ทำงานจนครบ <b>8 รอบ</b> ทั้ง 2 ข้อ '
+            '(รอบที่ 1 คงลำดับเดิม รอบที่ 2–8 หยิบตัวถัดไปแทรกในส่วนหน้าที่เรียงแล้ว) สามารถพิมพ์ตัวเลขหรือคลิก/ลากตัวเลขมาวางในช่องได้ '
+            'หากตอบผิด ระบบจะล้างตารางและสุ่มชุดตัวเลขใหม่ทั้ง 2 ข้อ</p>'
+        ),
+    },
+    {
+        'ws_type': LearningActivity.WS_LEAP_YEAR,
+        'title': 'ใบงานที่ 4: ปีอธิกสุรทิน (พ.ศ. และ ค.ศ.)',
+        'description': 'สุ่มเลขปี พ.ศ. 2 ข้อ และ ค.ศ. 2 ข้อ ตอบว่าเป็นปีอธิกสุรทินหรือไม่ พร้อมเลือกเหตุผลที่ถูกต้องตามเงื่อนไขหาร 4, 100, 400',
+        'content_html': (
+            '<p><b>คำชี้แจง:</b> ให้นักเรียนตรวจสอบปีที่สุ่มให้ทั้งหมด <b>4 ข้อ</b> (ปี พ.ศ. 2 ข้อ และปี ค.ศ. 2 ข้อ) '
+            'โดยเลือกคำตอบว่า <b>เป็นปีอธิกสุรทินหรือไม่</b> พร้อมระบุ<b>เหตุผลที่ถูกต้อง</b>ตามผังงานเงื่อนไข '
+            'หากมีข้อใดผิด ระบบจะสุ่มชุดปีใหม่ทั้งหมดเพื่อให้นักเรียนฝึกทำใหม่</p>'
+        ),
+    },
+    {
+        'ws_type': LearningActivity.WS_LINEAR_SEARCH,
+        'title': 'ใบงานที่ 5: การค้นหาข้อมูลแบบเรียงลำดับ (Linear Search)',
+        'description': 'ค้นหาข้อมูลจากชุดตัวเลขสุ่ม 12 ข้อมูล (index 1-12) ตอบคำถาม 8 ข้อ ครอบคลุมทั้งกรณีพบข้อมูลและไม่พบข้อมูล',
+        'content_html': (
+            '<p><b>คำชี้แจง:</b> ระบบสุ่มชุดตัวเลข <b>12 ข้อมูล</b> (นับตำแหน่ง index 1 ถึง 12) และกำหนดคำถาม <b>8 ข้อ</b> '
+            '(มีทั้งกรณีที่พบข้อมูลและไม่พบข้อมูล) ให้นักเรียนระบุว่าพบหรือไม่พบ ตำแหน่ง index ที่พบ และจำนวนครั้งที่เปรียบเทียบ '
+            'หากไม่ถูกต้อง ระบบจะสุ่มชุดข้อมูลและคำถามใหม่</p>'
+        ),
+    },
+    {
+        'ws_type': LearningActivity.WS_BINARY_SEARCH,
+        'title': 'ใบงานที่ 6: การค้นหาข้อมูลแบบเรียงทวิภาค (Binary Search)',
+        'description': 'ค้นหาแบบทวิภาคจากชุดข้อมูลที่เรียงแล้ว 12 ข้อมูล จำนวน 2 ข้อ (พบข้อมูลและไม่พบข้อมูล) ใช้ left (L), right (R) และ [ (L+R)/2 ] ปัดทศนิยมขึ้น',
+        'content_html': (
+            '<p><b>คำชี้แจง:</b> ให้นักเรียนแก้โจทย์การค้นหาข้อมูลแบบเรียงทวิภาคบนข้อมูลที่เรียงลำดับแล้ว <b>12 ข้อมูล</b> (ตารางลำดับที่ 1 ถึง 12) '
+            'จำนวน <b>2 ข้อ</b> (ครอบคลุมทั้งกรณีพบข้อมูลและไม่พบข้อมูล) โดยกรอกค่า <b>left (L)</b>, <b>right (R)</b>, <b>mid</b> (คำนวณจาก <b>[ (L+R)/2 ]</b> โดยหากได้ .5 ให้<b>ปัดทศนิยมขึ้น</b>), '
+            'ค่าในตารางลำดับที่ mid และการตัดช่วงในแต่ละรอบ พร้อมสรุปผล หากไม่ถูกต้อง ระบบจะสุ่มโจทย์ใหม่</p>'
+        ),
+    },
+]
+
+
+def ensure_period2_interactive_worksheets(academic_year=None, created_by=None):
+    """สร้างใบงานสุ่มโจทย์อัตโนมัติทั้ง 6 ใบงานลงในช่วงคะแนนที่ 2 (order_no=2, semester='2') หากยังไม่มี"""
+    yr = (academic_year or get_current_academic_year()).strip()
+    p2 = ScorePeriod.objects.filter(academic_year=yr, semester='2', order_no=2).order_by('id').first()
+    if not p2:
+        return []
+    existing_ws = set(
+        LearningActivity.objects.filter(academic_year=yr, semester='2', score_period=p2)
+        .exclude(interactive_worksheet='')
+        .values_list('interactive_worksheet', flat=True)
+    )
+    max_ord = (
+        LearningActivity.objects.filter(academic_year=yr, semester='2', score_period=p2).aggregate(m=Max('order_no'))['m'] or 0
+    )
+    created = []
+    for meta in PERIOD2_INTERACTIVE_WORKSHEETS_META:
+        if meta['ws_type'] in existing_ws:
+            continue
+        max_ord += 1
+        act = LearningActivity.objects.create(
+            title=meta['title'],
+            order_no=max_ord,
+            description=meta['description'],
+            content_html=meta['content_html'],
+            activity_type=LearningActivity.TYPE_QA,
+            interactive_worksheet=meta['ws_type'],
+            academic_year=yr,
+            semester='2',
+            score_period=p2,
+            max_score=5.0,
+            is_active=True,
+            created_by=created_by,
+        )
+        ensure_activity_default_grading_tiers(act)
+        created.append(act)
+    return created
+
+
+# =============================================================================
+# 16. ระบบยืนยันตัวตน Google OAuth 2.0 + OIDC + PKCE (Env Var Priority)
+# =============================================================================
+def generate_pkce_pair():
+    """สร้างคู่ PKCE code_verifier และ code_challenge (S256) ตามมาตรฐาน RFC 7636"""
+    code_verifier = secrets.token_urlsafe(64)
+    digest = hashlib.sha256(code_verifier.encode('ascii')).digest()
+    code_challenge = base64.urlsafe_b64encode(digest).rstrip(b'=').decode('ascii')
+    return code_verifier, code_challenge
+
+
+def _decode_jwt_segment(segment):
+    """ถอดรหัส Base64URL ของส่วนย่อย JWT (header / payload) เป็น dict"""
+    if not segment:
+        raise ValueError('รูปแบบ Google ID Token ไม่ถูกต้อง')
+    padded = segment + ('=' * (-len(segment) % 4))
+    raw = base64.urlsafe_b64decode(padded.encode('ascii'))
+    data = json.loads(raw.decode('utf-8'))
+    if not isinstance(data, dict):
+        raise ValueError('โครงสร้าง JSON ภายใน Google ID Token ไม่ถูกต้อง')
+    return data
+
+
+def _decode_jwt_unverified(id_token):
+    """แยก header และ claims จาก JWT ID Token ที่ได้รับโดยตรงจาก Google Token Endpoint (HTTPS)"""
+    parts = str(id_token or '').strip().split('.')
+    if len(parts) != 3 or not all(parts):
+        raise ValueError('Google ID Token ไม่ได้อยู่ในรูปแบบ JWT 3 ส่วนที่ถูกต้อง')
+    header = _decode_jwt_segment(parts[0])
+    claims = _decode_jwt_segment(parts[1])
+    return header, claims
+
+
+def get_google_oauth_config(setting=None):
+    """อ่านค่าการตั้งค่า Google OAuth 2.0 โดยให้ Environment Variable มีลำดับความสำคัญสูงสุด"""
+    setting = setting or SystemSetting.get()
+    env_client_id = (
+        os.environ.get('GOOGLE_OAUTH_CLIENT_ID')
+        or os.environ.get('GOOGLE_CLIENT_ID')
+        or getattr(settings, 'GOOGLE_OAUTH_CLIENT_ID', '')
+        or ''
+    ).strip()
+    env_client_secret = (
+        os.environ.get('GOOGLE_OAUTH_CLIENT_SECRET')
+        or os.environ.get('GOOGLE_CLIENT_SECRET')
+        or getattr(settings, 'GOOGLE_OAUTH_CLIENT_SECRET', '')
+        or ''
+    ).strip()
+    env_redirect_uri = (
+        os.environ.get('GOOGLE_OAUTH_REDIRECT_URI')
+        or os.environ.get('GOOGLE_REDIRECT_URI')
+        or getattr(settings, 'GOOGLE_OAUTH_REDIRECT_URI', '')
+        or ''
+    ).strip()
+    env_allowed_domain = (
+        os.environ.get('GOOGLE_OAUTH_ALLOWED_DOMAIN')
+        or getattr(settings, 'GOOGLE_OAUTH_ALLOWED_DOMAIN', '')
+        or ''
+    ).strip().lower().lstrip('@')
+
+    client_id = env_client_id or (setting.google_client_id or '').strip()
+    client_secret = env_client_secret or (setting.google_client_secret or '').strip()
+    allowed_domain = (
+        env_allowed_domain
+        or (setting.allowed_oauth_domain or 'debsirin.ac.th').strip().lower().lstrip('@')
+        or 'debsirin.ac.th'
+    )
+    return {
+        'client_id': client_id,
+        'client_secret': client_secret,
+        'redirect_uri': env_redirect_uri,
+        'allowed_domain': allowed_domain,
+        'client_id_source': 'env' if env_client_id else ('db' if client_id else ''),
+        'client_secret_source': 'env' if env_client_secret else ('db' if client_secret else ''),
+        'redirect_uri_source': 'env' if env_redirect_uri else 'auto',
+        'is_configured': bool(client_id and client_secret),
+    }
+
+
+def build_google_oauth_redirect_uri(request):
+    """สร้าง Redirect URI สำหรับ callback ของ Google OAuth 2.0 (Env Var สำคัญกว่าค่าอัตโนมัติ)"""
+    override = (
+        os.environ.get('GOOGLE_OAUTH_REDIRECT_URI')
+        or os.environ.get('GOOGLE_REDIRECT_URI')
+        or getattr(settings, 'GOOGLE_OAUTH_REDIRECT_URI', '')
+        or ''
+    ).strip()
+    if override:
+        return override
+    from django.urls import reverse
+    return request.build_absolute_uri(reverse('core:google_oauth_callback'))
+
+
+def build_google_oauth_authorize_url(
+    client_id,
+    redirect_uri,
+    state,
+    nonce,
+    allowed_domain='debsirin.ac.th',
+    code_challenge='',
+):
+    """สร้าง URL สำหรับส่งผู้ใช้ไปยืนยันตัวตนกับ Google Accounts (OAuth 2.0 + OIDC + PKCE)"""
+    params = {
+        'client_id': client_id,
+        'redirect_uri': redirect_uri,
+        'response_type': 'code',
+        'scope': 'openid email profile',
+        'state': state,
+        'nonce': nonce,
+        'access_type': 'online',
+        'prompt': 'select_account',
+    }
+    if code_challenge:
+        params['code_challenge'] = code_challenge
+        params['code_challenge_method'] = 'S256'
+    if allowed_domain:
+        params['hd'] = allowed_domain
+    return 'https://accounts.google.com/o/oauth2/v2/auth?' + urllib.parse.urlencode(params)
+
+
+def verify_google_oauth_code_and_fetch_identity(
+    code,
+    redirect_uri,
+    client_id,
+    client_secret,
+    expected_nonce='',
+    code_verifier='',
+):
+    """แลก Authorization Code (พร้อม PKCE code_verifier) และตรวจสอบ ID Token + OIDC UserInfo จาก Google"""
+    if not code:
+        raise ValueError('ไม่พบรหัสยืนยันตัวตน (authorization code) จาก Google')
+
+    token_params = {
+        'code': code,
+        'client_id': client_id,
+        'client_secret': client_secret,
+        'redirect_uri': redirect_uri,
+        'grant_type': 'authorization_code',
+    }
+    if code_verifier:
+        token_params['code_verifier'] = code_verifier
+
+    token_payload = urllib.parse.urlencode(token_params).encode('utf-8')
+    token_req = urllib.request.Request(
+        'https://oauth2.googleapis.com/token',
+        data=token_payload,
+        headers={
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'Accept': 'application/json',
+        },
+        method='POST',
+    )
+    try:
+        with urllib.request.urlopen(token_req, timeout=12) as resp:
+            token_data = json.loads(resp.read().decode('utf-8'))
+    except urllib.error.HTTPError as ex:
+        err_body = ''
+        try:
+            err_body = ex.read().decode('utf-8', errors='ignore')
+        except Exception:
+            pass
+        raise ValueError(f'ไม่สามารถแลก Token กับ Google ได้ ({ex.code}): {err_body[:200]}')
+    except Exception as ex:
+        raise ValueError(f'เชื่อมต่อ Google OAuth Token Endpoint ไม่สำเร็จ: {ex}')
+
+    id_token = (token_data.get('id_token') or '').strip()
+    if not id_token:
+        raise ValueError('Google ไม่ได้ส่ง ID Token กลับมา')
+
+    # ตรวจสอบ Claims ตามมาตรฐาน OpenID Connect Core 1.0 §3.1.3.7 (ได้รับ ID Token โดยตรงผ่าน TLS จาก Google)
+    _, claims = _decode_jwt_unverified(id_token)
+
+    iss = str(claims.get('iss') or '').strip()
+    if iss not in ('accounts.google.com', 'https://accounts.google.com'):
+        raise ValueError('Google ID Token issuer ไม่ถูกต้อง')
+
+    aud = claims.get('aud')
+    if isinstance(aud, list):
+        if client_id not in aud or str(claims.get('azp') or '').strip() != client_id:
+            raise ValueError('Google ID Token aud/azp ไม่ตรงกับ Client ID ของระบบ')
+    elif str(aud or '').strip() != client_id:
+        raise ValueError('Google ID Token aud ไม่ตรงกับ Client ID ของระบบ')
+
+    sub = str(claims.get('sub') or '').strip()
+    if not sub:
+        raise ValueError('ไม่พบรหัสประจำตัวบัญชี (sub) ใน Google ID Token')
+
+    now_ts = int(py_time.time())
+    raw_exp = claims.get('exp')
+    if raw_exp is None:
+        raise ValueError('ไม่พบเวลาหมดอายุ (exp) ใน Google ID Token')
+    try:
+        if int(raw_exp) <= now_ts - 30:
+            raise ValueError('Google ID Token หมดอายุแล้ว')
+    except (TypeError, ValueError) as ex:
+        if 'หมดอายุ' in str(ex):
+            raise
+        raise ValueError('รูปแบบเวลาหมดอายุ (exp) ใน Google ID Token ไม่ถูกต้อง')
+
+    raw_iat = claims.get('iat')
+    if raw_iat is not None:
+        try:
+            if int(raw_iat) > now_ts + 300:
+                raise ValueError('เวลาออกบัตร (iat) ของ Google ID Token ไม่ถูกต้อง')
+        except (TypeError, ValueError) as ex:
+            if 'เวลาออกบัตร' in str(ex):
+                raise
+            raise ValueError('รูปแบบเวลาออกบัตร (iat) ใน Google ID Token ไม่ถูกต้อง')
+
+    if expected_nonce:
+        token_nonce = str(claims.get('nonce') or '').strip()
+        if not token_nonce or not secrets.compare_digest(token_nonce, expected_nonce):
+            raise ValueError('Google ID Token nonce ไม่ตรงกัน')
+
+    email_verified = str(claims.get('email_verified', '')).lower() == 'true'
+    if not email_verified:
+        raise ValueError('อีเมล Google นี้ยังไม่ได้ยืนยันตัวตน (email_verified)')
+
+    email = str(claims.get('email') or '').strip().lower()
+    hd = str(claims.get('hd') or '').strip().lower()
+    full_name = str(claims.get('name') or '').strip()
+    picture = str(claims.get('picture') or '').strip()
+
+    # เรียก OIDC UserInfo Endpoint ด้วย Bearer Access Token และเทียบ sub Binding
+    access_token = str(token_data.get('access_token') or '').strip()
+    if access_token:
+        userinfo_req = urllib.request.Request(
+            'https://openidconnect.googleapis.com/v1/userinfo',
+            headers={
+                'Authorization': f'Bearer {access_token}',
+                'Accept': 'application/json',
+            },
+            method='GET',
+        )
+        try:
+            with urllib.request.urlopen(userinfo_req, timeout=12) as ui_resp:
+                userinfo = json.loads(ui_resp.read().decode('utf-8'))
+        except urllib.error.HTTPError as ex:
+            raise ValueError(f'ไม่สามารถดึงข้อมูลผู้ใช้จาก Google UserInfo Endpoint ({ex.code})')
+        except Exception as ex:
+            raise ValueError(f'เชื่อมต่อ Google OIDC UserInfo Endpoint ไม่สำเร็จ: {ex}')
+
+        ui_sub = str(userinfo.get('sub') or '').strip()
+        if not ui_sub or not secrets.compare_digest(ui_sub, sub):
+            raise ValueError('รหัสผู้ใช้ (sub) จาก Google UserInfo ไม่ตรงกับ ID Token')
+        if str(userinfo.get('email_verified', '')).lower() != 'true':
+            raise ValueError('อีเมลจาก Google UserInfo ยังไม่ได้ยืนยันตัวตน')
+        ui_email = str(userinfo.get('email') or '').strip().lower()
+        if ui_email and email and ui_email != email:
+            raise ValueError('อีเมลจาก Google UserInfo ไม่ตรงกับ ID Token')
+        email = ui_email or email
+        hd = str(userinfo.get('hd') or hd or '').strip().lower()
+        full_name = str(userinfo.get('name') or full_name or '').strip()
+        picture = str(userinfo.get('picture') or picture or '').strip()
+
+    if not email or '@' not in email:
+        raise ValueError('ไม่พบข้อมูลอีเมลที่ยืนยันแล้วจาก Google')
+
+    return {
+        'email': email,
+        'email_verified': True,
+        'hd': hd,
+        'sub': sub,
+        'name': full_name,
+        'picture': picture,
+    }
+
+

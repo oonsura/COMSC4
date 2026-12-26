@@ -1,16 +1,19 @@
 {% extends 'base.html' %}
-{% block title %}ปีการศึกษา &amp; ไฟล์ข้อมูล - COMSC4{% endblock %}
-{% block page_header %}ขึ้นปีการศึกษาใหม่, คัดลอกบทเรียน/กิจกรรม &amp; ไฟล์ข้อมูลสะสมรายปีการศึกษา{% endblock %}
+{% block title %}ปีการศึกษา &amp; ไฟล์ข้อมูล - {{ effective_site_title|default:site_setting.site_title }}{% endblock %}
+{% block page_header %}ปีการศึกษา &amp; ไฟล์ข้อมูล{% endblock %}
 {% block content %}
-{% include 'admin_panel/_settings_nav.html' %}
 
 <div class="alert alert-warning border-warning d-flex flex-wrap align-items-center justify-content-between gap-2 shadow-sm mb-3">
   <div>
     <i class="bi bi-exclamation-triangle-fill text-danger me-2"></i>
-    <b>การลบไฟล์ ลบข้อมูลทั้งปี หรือรีเซ็ตเกมทั้งหมด:</b>
-    ทุกคำสั่งที่มีผลต่อข้อมูลจะแสดงข้อความแจ้งเตือนและต้องยืนยันด้วย <b>รหัสผ่าน Admin ล่าสุด</b> ทุกครั้ง
+    <b>การลบข้อมูลหรือรีเซ็ตเกม:</b> ต้องยืนยันด้วย <b>รหัสผ่าน Admin ล่าสุด</b> ทุกครั้ง
   </div>
-  <span class="badge bg-primary fs-6">ปีการศึกษาปัจจุบัน: {{ current_academic_year }}</span>
+  <div class="d-flex align-items-center gap-2">
+    <a href="{% url 'core:admin_oauth_settings' %}" class="btn btn-sm btn-outline-dark fw-semibold">
+      <i class="bi bi-sliders me-1"></i>ตั้งค่าระบบกลาง
+    </a>
+    <span class="badge bg-primary fs-6">ปีการศึกษา: {{ current_academic_year }}</span>
+  </div>
 </div>
 
 <!-- 1. ขึ้นปีการศึกษาใหม่ & สลับปีการศึกษา -->
@@ -27,12 +30,10 @@
             {% csrf_token %}
             <input type="hidden" name="action" value="switch_academic_year">
             <div class="col-8">
-              <label class="form-label small fw-bold mb-1">สลับไปยังปีการศึกษาที่สร้างไว้แล้ว</label>
+              <label class="form-label small fw-bold mb-1">สลับปีการศึกษาที่สร้างไว้แล้ว</label>
               <select name="target_year" class="form-select form-select-sm fw-bold">
                 {% for ay in academic_years %}
-                <option value="{{ ay.year }}" {% if ay.year == current_academic_year %}selected{% endif %}>
-                  ปีการศึกษา {{ ay.year }}{% if ay.is_current %} (ใช้งานอยู่){% endif %}
-                </option>
+                <option value="{{ ay.year }}" {% if ay.year == current_academic_year %}selected{% endif %}>{{ ay.year }}</option>
                 {% endfor %}
               </select>
             </div>
@@ -43,7 +44,7 @@
             </div>
           </form>
           <div class="small text-muted mt-2">
-            การสลับปีจะสลับบทเรียน กิจกรรม รายชื่อนักเรียน ช่วงคะแนน และเกมให้ตรงกับปีการศึกษานั้น (ไม่สามารถพิมพ์เปลี่ยนปีโดยตรงได้ ต้องกดสร้างปีการศึกษาใหม่ก่อน)
+            สลับบทเรียน กิจกรรม รายชื่อนักเรียน คะแนน และเกมไปยังปีที่เลือก
           </div>
         </div>
         <div class="border-top pt-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
@@ -73,23 +74,21 @@
             <input type="text" name="new_year" value="{{ suggested_next_year }}" class="form-control form-control-sm fw-bold text-center" maxlength="20" required>
           </div>
           <div class="col-md-4">
-            <label class="form-label small fw-bold mb-1">อ้างอิงโครงสร้างจากปี</label>
+            <label class="form-label small fw-bold mb-1">อ้างอิงจากปี</label>
             <select name="source_year" class="form-select form-select-sm fw-semibold">
               {% for y in years %}
-              <option value="{{ y }}" {% if y == current_academic_year %}selected{% endif %}>ปีการศึกษา {{ y }}</option>
+              <option value="{{ y }}" {% if y == current_academic_year %}selected{% endif %}>{{ y }}</option>
               {% endfor %}
             </select>
           </div>
           <div class="col-md-5">
-            <label class="form-label small fw-bold mb-1">หมายเหตุ / คำอธิบาย (ถ้ามี)</label>
+            <label class="form-label small fw-bold mb-1">หมายเหตุ (ถ้ามี)</label>
             <input type="text" name="title" class="form-control form-control-sm" maxlength="120" placeholder="เช่น ภาคเรียนใหม่ {{ suggested_next_year }}">
           </div>
           <div class="col-12 mt-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
-            <ul class="small text-muted mb-0 ps-3">
-              <li><b>รีเซ็ตเกมทั้งหมด</b> (Sorting, Bingo, ID LOTTO) เริ่มใหม่สำหรับปีใหม่ทันที</li>
-              <li>แยกฐานนักเรียนเพื่อ<b>อัปโหลดรายชื่อใหม่</b> (รองรับรหัสประจำตัวซ้ำกับปีเก่าได้)</li>
-              <li>เปิดหน้า<b>เลือกคัดลอกบทเรียนและกิจกรรม</b>จากปีที่ผ่านมา (ค่าเริ่มต้น: เลือกทั้งหมด)</li>
-            </ul>
+            <div class="small text-muted">
+              รีเซ็ตเกม · แยกฐานนักเรียนปีใหม่ · เลือกคัดลอกบทเรียน/กิจกรรมจากปีเดิม
+            </div>
             <button type="submit" class="btn btn-success btn-sm fw-bold px-3 text-nowrap">
               <i class="bi bi-plus-circle-fill me-1"></i>สร้างปีการศึกษาใหม่
             </button>
@@ -114,7 +113,7 @@
       <select class="form-select form-select-sm fw-bold" style="width:auto;"
               onchange="if(this.value) window.location.href='?copy_from=' + encodeURIComponent(this.value) + '#copyFromPrevYearCard';">
         {% for sy in available_source_years %}
-        <option value="{{ sy }}" {% if sy == copy_source_year %}selected{% endif %}>ปีการศึกษา {{ sy }}</option>
+        <option value="{{ sy }}" {% if sy == copy_source_year %}selected{% endif %}>{{ sy }}</option>
         {% endfor %}
       </select>
     </div>
@@ -212,11 +211,11 @@
 <!-- 3. สรุปและลบข้อมูลแยกตามปีการศึกษา -->
 <div class="card shadow-sm mb-3">
   <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
-    <span><i class="bi bi-archive-fill text-warning me-2"></i>สรุปข้อมูลและไฟล์สะสมแยกตามปีการศึกษา (ลบได้เมื่อไหร่ก็ได้)</span>
+    <span><i class="bi bi-archive-fill text-warning me-2"></i>สรุปข้อมูลแยกตามปีการศึกษา</span>
     <span class="badge bg-light text-dark">{{ year_summaries|length }} ปีการศึกษา</span>
   </div>
   <div class="card-body p-0">
-    <div class="table-responsive">
+    <div class="table-responsive-md">
       <table class="table table-hover align-middle mb-0">
         <thead class="table-light">
           <tr>
@@ -225,7 +224,7 @@
             <th class="text-center">ไฟล์สะสม</th>
             <th class="text-center">พื้นที่ไฟล์</th>
             <th class="text-center">เช็คชื่อ / คะแนน / เกม</th>
-            <th class="text-end">จัดการ / ลบตามปีการศึกษา</th>
+            <th class="text-end">จัดการ</th>
           </tr>
         </thead>
         <tbody>
@@ -250,20 +249,57 @@
             <td class="text-center small text-muted">
               เช็คชื่อ {{ ys.attendance_count }} · คะแนน {{ ys.score_logs_count }} · เกม {{ ys.sorting_count|add:ys.bingo_count|add:ys.lotto_count }}
             </td>
-            <td class="text-end">
-              <a href="?year={{ ys.year|urlencode }}" class="btn btn-sm btn-outline-primary">ดูไฟล์ปีนี้</a>
-              <button type="button" class="btn btn-sm btn-outline-secondary fw-bold"
-                      onclick="openAdminDeleteModal('reset_year_games', '{{ ys.year|escapejs }}', '', 'ยืนยันรีเซ็ตเกมทั้งหมด (Sorting, Bingo, ID LOTTO) ของปีการศึกษา {{ ys.year|escapejs }}?')">
-                <i class="bi bi-controller me-1"></i>รีเซ็ตเกม
-              </button>
-              <button type="button" class="btn btn-sm btn-outline-warning text-dark fw-bold"
-                      onclick="openAdminDeleteModal('delete_year_files', '{{ ys.year|escapejs }}', '', 'ไฟล์สะสมการทำกิจกรรมทั้งหมดของปีการศึกษา {{ ys.year|escapejs }} ({{ ys.files_count }} ไฟล์, {{ ys.files_size_display }}) จะถูกลบออกจากระบบถาวร แต่ยังเก็บข้อมูลคะแนนและรายชื่อไว้')">
-                <i class="bi bi-file-earmark-x me-1"></i>ลบไฟล์ปีนี้
-              </button>
-              <button type="button" class="btn btn-sm btn-danger fw-bold"
-                      onclick="openAdminDeleteModal('delete_year_data', '{{ ys.year|escapejs }}', '', 'คำเตือนสำคัญ! คุณกำลังจะลบข้อมูลทั้งหมดของปีการศึกษา {{ ys.year|escapejs }} ทั้งบทเรียน ({{ ys.lessons_count }}), กิจกรรม ({{ ys.activities_count }}), ผลงานนักเรียน ({{ ys.submissions_count }}), ไฟล์ ({{ ys.files_count }} ไฟล์), คะแนน, เช็คชื่อ และเกม (รวมถึงรายชื่อนักเรียนในปีเก่า)')">
-                <i class="bi bi-trash-fill me-1"></i>ลบข้อมูลทั้งปี {{ ys.year }}
-              </button>
+            <td class="text-end text-nowrap">
+              <div class="d-inline-flex gap-1 align-items-center">
+                <a href="{% url 'core:teacher_students' %}?year={{ ys.year|urlencode }}" class="btn btn-sm btn-outline-success fw-semibold">
+                  <i class="bi bi-people-fill me-1"></i>รายชื่อนักเรียน
+                </a>
+                <a href="?year={{ ys.year|urlencode }}" class="btn btn-sm btn-outline-primary">ดูไฟล์</a>
+                <div class="btn-group">
+                  <button type="button" class="btn btn-sm btn-outline-dark dropdown-toggle fw-semibold" data-bs-toggle="dropdown" aria-expanded="false">
+                    จัดการ
+                  </button>
+                  <ul class="dropdown-menu dropdown-menu-end shadow-sm">
+                    {% if not ys.is_current %}
+                    <li>
+                      <form method="post" class="m-0">
+                        {% csrf_token %}
+                        <input type="hidden" name="action" value="switch_academic_year">
+                        <input type="hidden" name="target_year" value="{{ ys.year }}">
+                        <button type="submit" class="dropdown-item fw-semibold text-primary">
+                          <i class="bi bi-arrow-left-right me-2"></i>สลับใช้งานปี {{ ys.year }}
+                        </button>
+                      </form>
+                    </li>
+                    {% endif %}
+                    <li>
+                      <button type="button" class="dropdown-item"
+                              onclick="openEditAcademicYearModal('{{ ys.year|escapejs }}', '{{ ys.ay_record.title|default:ys.year|escapejs }}')">
+                        <i class="bi bi-pencil-square me-2"></i>แก้ไขข้อมูลปี
+                      </button>
+                    </li>
+                    <li><hr class="dropdown-divider"></li>
+                    <li>
+                      <button type="button" class="dropdown-item text-secondary"
+                              onclick="openAdminDeleteModal('reset_year_games', '{{ ys.year|escapejs }}', '', 'ยืนยันรีเซ็ตเกมทั้งหมด (Sorting, Bingo, ID LOTTO) ของปีการศึกษา {{ ys.year|escapejs }}?')">
+                        <i class="bi bi-controller me-2"></i>รีเซ็ตเกม
+                      </button>
+                    </li>
+                    <li>
+                      <button type="button" class="dropdown-item text-warning-emphasis"
+                              onclick="openAdminDeleteModal('delete_year_files', '{{ ys.year|escapejs }}', '', 'ไฟล์สะสมการทำกิจกรรมทั้งหมดของปีการศึกษา {{ ys.year|escapejs }} ({{ ys.files_count }} ไฟล์, {{ ys.files_size_display }}) จะถูกลบออกจากระบบถาวร แต่ยังเก็บข้อมูลคะแนนและรายชื่อไว้')">
+                        <i class="bi bi-file-earmark-x me-2"></i>ลบไฟล์ปีนี้
+                      </button>
+                    </li>
+                    <li>
+                      <button type="button" class="dropdown-item text-danger fw-bold"
+                              onclick="openAdminDeleteModal('delete_year_data', '{{ ys.year|escapejs }}', '', 'คำเตือนสำคัญ! คุณกำลังจะลบข้อมูลทั้งหมดของปีการศึกษา {{ ys.year|escapejs }} ทั้งบทเรียน ({{ ys.lessons_count }}), กิจกรรม ({{ ys.activities_count }}), ผลงานนักเรียน ({{ ys.submissions_count }}), ไฟล์ ({{ ys.files_count }} ไฟล์), คะแนน, เช็คชื่อ และเกม (รวมถึงรายชื่อนักเรียนในปีเก่า)')">
+                        <i class="bi bi-trash-fill me-2"></i>ลบข้อมูลทั้งปี {{ ys.year }}
+                      </button>
+                    </li>
+                  </ul>
+                </div>
+              </div>
             </td>
           </tr>
           {% endfor %}
@@ -377,9 +413,44 @@
     </form>
   </div>
 </div>
+
+<!-- Modal แก้ไขชื่อ/รหัสปีการศึกษา -->
+<div class="modal fade" id="editAcademicYearModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <form method="post" class="modal-content">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="edit_academic_year">
+      <input type="hidden" name="target_year" id="editAyTargetYear" value="">
+      <div class="modal-header bg-primary text-white">
+        <h6 class="modal-title fw-bold"><i class="bi bi-pencil-square me-2"></i>แก้ไขข้อมูลปีการศึกษา</h6>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="mb-3">
+          <label class="form-label small fw-bold">รหัสปีการศึกษา (พ.ศ.)</label>
+          <input type="text" name="new_year_code" id="editAyNewCode" class="form-control fw-bold" maxlength="20" required>
+        </div>
+        <div class="mb-1">
+          <label class="form-label small fw-bold">คำอธิบาย / หมายเหตุปีการศึกษา</label>
+          <input type="text" name="new_title" id="editAyNewTitle" class="form-control" maxlength="120" required>
+        </div>
+      </div>
+      <div class="modal-footer bg-light">
+        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">ยกเลิก</button>
+        <button type="submit" class="btn btn-primary btn-sm fw-bold">บันทึกการแก้ไข</button>
+      </div>
+    </form>
+  </div>
+</div>
 {% endblock %}
 {% block extra_js %}
 <script>
+function openEditAcademicYearModal(yearCode, title) {
+  document.getElementById('editAyTargetYear').value = yearCode || '';
+  document.getElementById('editAyNewCode').value = yearCode || '';
+  document.getElementById('editAyNewTitle').value = title || '';
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('editAcademicYearModal')).show();
+}
 function openAdminDeleteModal(action, targetYear, fileTarget, warningMsg) {
   document.getElementById('modalDeleteAction').value = action;
   document.getElementById('modalTargetYear').value = targetYear || '';

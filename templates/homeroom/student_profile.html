@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}รายละเอียดส่วนตัว (ห้องของฉัน){% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <h3 class="mb-0"><i class="bi bi-person-vcard me-2 text-primary"></i>รายละเอียดส่วนตัว (ห้องของฉัน)</h3>
+    {% if hr_cls %}<small class="text-muted">ห้องประจำชั้น: <strong>{{ hr_cls.name }} ({{ hr_cls.code }})</strong> · {{ field_rows|length }} หัวข้อ · บันทึกอัตโนมัติรายหมวด</small>{% endif %}
+  </div>
+  <span id="profileOverallBadge" class="badge {% if is_completed %}bg-success{% else %}bg-warning text-dark{% endif %} fs-6">
+    {% if is_completed %}
+      <i class="bi bi-check-circle me-1"></i>กรอกข้อมูลที่บังคับครบแล้ว
+    {% else %}
+      <i class="bi bi-exclamation-circle me-1"></i>กรุณากรอกข้อมูลที่มีเครื่องหมาย * ให้ครบ
+    {% endif %}
+  </span>
+</div>
+
+{% if not request.user.profile_photo %}
+<div class="alert alert-info d-flex justify-content-between align-items-center">
+  <div><i class="bi bi-camera me-2"></i>คุณยังไม่ได้อัปโหลดรูปประจำตัว กรุณาอัปโหลดรูปภาพประจำตัวด้วย</div>
+  <a href="{% url 'core:student_profile' %}" class="btn btn-sm btn-primary">ไปอัปโหลดรูปประจำตัว</a>
+</div>
+{% endif %}
+
+{% if profile_is_closed %}
+<div class="alert alert-danger py-3">
+  <i class="bi bi-lock-fill me-2"></i><b>ขณะนี้ครูที่ปรึกษาปิดเมนูแบบกรอกรายละเอียดส่วนตัวชั่วคราว</b> — กรุณาติดต่อครูที่ปรึกษาหากต้องการแก้ไขข้อมูล
+</div>
+{% else %}
+{% include "homeroom/_profile_tabs_form.html" with preview_mode=False %}
+{% endif %}
+{% endblock %}
+{% block extra_js %}
+{% if not profile_is_closed %}
+{% include "homeroom/_profile_tabs_js.html" with preview_mode=False %}
+{% endif %}
+{% endblock %}

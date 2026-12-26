@@ -1,0 +1,468 @@
+{% extends "base.html" %}
+{% block title %}สมาชิกห้องของฉัน{% endblock %}
+{% block extra_css %}
+<style>
+  .hr-member-card { transition: transform .15s ease, box-shadow .15s ease; }
+  .hr-member-card:hover { transform: translateY(-2px); box-shadow: 0 .5rem 1rem rgba(0,0,0,.08) !important; }
+  .hr-photo-box {
+    height: 190px;
+    background: #f8fafc;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    cursor: zoom-in;
+    position: relative;
+  }
+  .hr-photo-box img { width: 100%; height: 100%; object-fit: cover; }
+  .hr-avatar-fallback {
+    width: 84px; height: 84px; border-radius: 50%;
+    background: #e2e8f0; color: #334155;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 2rem; font-weight: 700;
+  }
+  .hr-info-trigger { cursor: pointer; }
+  .hr-info-trigger:hover { background-color: #f8fafc; }
+  .hr-zoom-stage {
+    min-height: 360px; max-height: 70vh; overflow: auto;
+    background: #0f172a; display: flex; align-items: center; justify-content: center;
+    border-radius: .5rem;
+  }
+  .hr-zoom-stage img {
+    max-width: 100%; max-height: 66vh;
+    transition: transform .15s ease;
+    transform-origin: center center;
+  }
+</style>
+{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <h3 class="mb-0"><i class="bi bi-people-fill me-2 text-primary"></i>สมาชิกห้องประจำชั้น</h3>
+    {% if hr_cls %}
+      <small class="text-muted">ห้อง: <strong>{{ hr_cls.name }} ({{ hr_cls.code }})</strong> · เรียงตามเลขที่ แถวละ 5 คน · คลิกที่รูปเพื่อย่อ/ขยาย คลิกที่ชื่อเพื่อดูรายละเอียด</small>
+    {% endif %}
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    {% if hr_code %}
+      <a href="{% url 'core:homeroom_profile_summary' %}" class="btn btn-outline-info btn-sm"><i class="bi bi-pie-chart-fill me-1"></i>สรุปข้อมูล &amp; กราฟ</a>
+      <a href="{% url 'core:homeroom_members_report' %}" class="btn btn-primary btn-sm"><i class="bi bi-layout-text-window-reverse me-1"></i>สร้างรายงาน (Custom A4/Excel)</a>
+      <a href="?export=xlsx" class="btn btn-success btn-sm"><i class="bi bi-file-earmark-excel-fill me-1"></i>ส่งออก Excel (ทำเนียบรูป)</a>
+      <a href="?export=csv" class="btn btn-outline-success btn-sm"><i class="bi bi-file-earmark-spreadsheet me-1"></i>ส่งออก CSV</a>
+      <a href="{% url 'core:homeroom_settings' %}#importCsvSection" class="btn btn-outline-primary btn-sm"><i class="bi bi-upload me-1"></i>นำเข้า Excel / CSV / Sheet</a>
+    {% endif %}
+    <a href="{% url 'core:homeroom_dashboard' %}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left me-1"></i>กลับแดชบอร์ด</a>
+  </div>
+</div>
+
+{% if not hr_code %}
+<div class="alert alert-warning">ยังไม่ได้กำหนด ชั้น/ห้อง ประจำชั้น ใน <a href="{% url 'core:admin_oauth_settings' %}">ตั้งค่าระบบ</a></div>
+{% else %}
+{% if pending_photo_reviews %}
+<div class="card shadow-sm mb-4 border-warning">
+  <div class="card-header bg-warning bg-opacity-25 d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <strong class="text-dark"><i class="bi bi-person-bounding-box me-1 text-warning-emphasis"></i>คิวตรวจสอบรูปประจำตัวที่ระบบคัดตก ({{ pending_photo_reviews|length }} รายการ) — ครูอนุมัติเอง (Override) ได้</strong>
+  </div>
+  <div class="card-body py-2">
+    <div class="row g-2">
+      {% for sub in pending_photo_reviews %}
+      <div class="col-md-6 col-lg-4">
+        <div class="border rounded p-2 h-100 bg-light d-flex gap-2 align-items-start">
+          <img src="{{ sub.original_image.url }}" alt="{{ sub.student.get_full_name }}" class="rounded border flex-shrink-0" style="width:74px; height:74px; object-fit:cover;">
+          <div class="flex-grow-1 min-w-0">
+            <div class="fw-semibold small text-truncate">{{ sub.student.class_number }}. {{ sub.student.get_full_name }}</div>
+            <div class="text-danger" style="font-size:.75rem;">{{ sub.reason }}</div>
+            <div class="d-flex flex-wrap gap-1 mt-2">
+              <form method="post" class="m-0">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="approve_photo_override">
+                <input type="hidden" name="submission_id" value="{{ sub.id }}">
+                <button type="submit" class="btn btn-success btn-sm py-0 px-2"><i class="bi bi-check2 me-1"></i>อนุมัติรูปนี้เอง</button>
+              </form>
+              <form method="post" class="m-0">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="dismiss_photo_submission">
+                <input type="hidden" name="submission_id" value="{{ sub.id }}">
+                <button type="submit" class="btn btn-outline-secondary btn-sm py-0 px-2">ปิด</button>
+              </form>
+            </div>
+          </div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endif %}
+<div class="row row-cols-2 row-cols-md-3 row-cols-lg-5 g-3">
+  {% for mc in member_cards %}
+  <div class="col">
+    <div class="card h-100 shadow-sm hr-member-card border-0">
+      <div class="hr-photo-box rounded-top"
+           data-photo-url="{{ mc.student.avatar_url }}"
+           data-photo-title="เลขที่ {{ mc.student.class_number }} · {{ mc.student.get_full_name }}"
+           onclick="openPhotoZoomModal(this)">
+        {% if mc.student.avatar_url %}
+          <img src="{{ mc.student.avatar_url }}" alt="{{ mc.student.get_full_name }}">
+        {% else %}
+          <div class="hr-avatar-fallback">{{ mc.student.avatar_initial }}</div>
+        {% endif %}
+        {% if mc.waitlist_pending %}
+          <span class="badge bg-warning text-dark position-absolute top-0 end-0 m-1" title="รายการเข้าว่าที่ค้างอยู่">ว่าที่ {{ mc.waitlist_pending }}</span>
+        {% endif %}
+        {% if not mc.completed %}
+          <span class="badge bg-danger position-absolute top-0 start-0 m-1">ข้อมูลไม่ครบ</span>
+        {% endif %}
+      </div>
+      <div class="card-body p-2 text-center hr-info-trigger"
+           data-detail="{{ mc.detail_json }}"
+           onclick="openMemberDetailModal(this)">
+        <div class="small text-muted">เลขที่ {{ mc.student.class_number }} · {{ mc.student.student_id }}</div>
+        <div class="fw-semibold text-primary text-truncate" title="{{ mc.student.get_full_name }}{% if mc.nickname %} ({{ mc.nickname }}){% endif %}">
+          {{ mc.student.get_full_name }}{% if mc.nickname %} ({{ mc.nickname }}){% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+  {% empty %}
+  <div class="col-12"><div class="alert alert-info">ไม่พบรายชื่อนักเรียนในห้อง {{ hr_code }}</div></div>
+  {% endfor %}
+</div>
+{% endif %}
+
+<!-- Modal ย่อ/ขยายรูปภาพ -->
+<div class="modal fade" id="photoZoomModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="photoZoomTitle">รูปประจำตัวนักเรียน</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <div class="d-flex justify-content-center gap-2 mb-2">
+          <button type="button" class="btn btn-outline-secondary btn-sm" onclick="adjustZoom(-0.25)"><i class="bi bi-zoom-out me-1"></i>ย่อ</button>
+          <button type="button" class="btn btn-outline-primary btn-sm" onclick="resetZoom()">100% (<span id="zoomPctLabel">100%</span>)</button>
+          <button type="button" class="btn btn-outline-secondary btn-sm" onclick="adjustZoom(0.25)"><i class="bi bi-zoom-in me-1"></i>ขยาย</button>
+        </div>
+        <div class="hr-zoom-stage" id="photoZoomStage">
+          <img id="photoZoomImg" src="" alt="Preview" style="display:none;">
+          <div id="photoZoomEmpty" class="text-white-50">นักเรียนยังไม่ได้อัปโหลดรูปประจำตัว</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal รายละเอียดส่วนตัว + ส่งเข้าว่าที่ -->
+<div class="modal fade" id="memberDetailModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-lg">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="memberDetailTitle">รายละเอียดส่วนตัวนักเรียน</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <div class="row g-3 align-items-center mb-3">
+          <div class="col-auto">
+            <img id="memberDetailAvatar" src="" alt="" class="rounded border" style="width:72px;height:72px;object-fit:cover;display:none;">
+          </div>
+          <div class="col">
+            <div class="fw-bold fs-5" id="memberDetailFullname"></div>
+            <div class="text-muted small" id="memberDetailMeta"></div>
+          </div>
+          <div class="col-auto d-flex flex-wrap gap-1">
+            <a id="memberDetailPrintLink" href="#" target="_blank" class="btn btn-outline-dark btn-sm">
+              <i class="bi bi-printer me-1"></i>พิมพ์ใบระเบียน (A4)
+            </a>
+            <button type="button" id="btnToggleMemberEdit" class="btn btn-primary btn-sm"
+                    onclick="toggleMemberInlineEdit()" title="แก้ไขข้อมูลส่วนตัวทั้งหมด">
+              <i class="bi bi-pencil-fill"></i>
+            </button>
+          </div>
+        </div>
+        <div id="memberDetailViewPane">
+          <div id="memberDetailHighlights" class="d-flex flex-wrap gap-1 mb-3"></div>
+          <div id="memberDetailSections" style="max-height:55vh; overflow-y:auto;"></div>
+        </div>
+
+        <!-- ฟอร์มแก้ไขข้อมูลส่วนตัวทั้งหมดในที่เดียว (เปิดเมื่อคลิกปุ่มปากกา) -->
+        <form method="post" id="memberDetailEditForm" class="d-none border rounded p-3 bg-light mb-3">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="save_member_profile_all">
+          <input type="hidden" name="student_id" id="memberEditStudentId" value="">
+          <div class="d-flex justify-content-between align-items-center mb-2 pb-1 border-bottom">
+            <strong class="text-primary small"><i class="bi bi-pencil-square me-1"></i>แก้ไขข้อมูลส่วนตัวนักเรียนทั้งหมด</strong>
+            <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" onclick="toggleMemberInlineEdit(false)">ยกเลิก</button>
+          </div>
+          <div class="row g-2 mb-2 small">
+            <div class="col-4 col-md-2">
+              <label class="form-label mb-0 fw-bold">เลขที่</label>
+              <input type="number" name="class_number" id="mEditClassNo" min="1" class="form-control form-control-sm">
+            </div>
+            <div class="col-8 col-md-4">
+              <label class="form-label mb-0 fw-bold">ชื่อ</label>
+              <input type="text" name="first_name" id="mEditFirstName" class="form-control form-control-sm" required>
+            </div>
+            <div class="col-7 col-md-4">
+              <label class="form-label mb-0 fw-bold">นามสกุล</label>
+              <input type="text" name="last_name" id="mEditLastName" class="form-control form-control-sm" required>
+            </div>
+            <div class="col-5 col-md-2">
+              <label class="form-label mb-0 fw-bold">ชื่อเล่น</label>
+              <input type="text" name="nickname" id="mEditNickname" class="form-control form-control-sm">
+            </div>
+            <div class="col-12">
+              <label class="form-label mb-0 fw-bold">อีเมล</label>
+              <input type="email" name="email" id="mEditEmail" class="form-control form-control-sm">
+            </div>
+          </div>
+          <div id="memberEditDynamicSections" style="max-height:42vh; overflow-y:auto;" class="pe-1"></div>
+          <div class="d-flex justify-content-end gap-2 mt-3 pt-2 border-top">
+            <button type="button" class="btn btn-outline-secondary btn-sm" onclick="toggleMemberInlineEdit(false)">ยกเลิก</button>
+            <button type="submit" class="btn btn-success btn-sm px-4 fw-bold">
+              <i class="bi bi-save me-1"></i>บันทึกข้อมูลทั้งหมด
+            </button>
+          </div>
+        </form>
+
+        <form method="post" id="memberDetailWaitlistForm" class="border-top pt-3">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="push_single_waitlist">
+          <input type="hidden" name="student_id" id="memberDetailStudentId" value="">
+          <label class="form-label fw-semibold">ส่งเข้าว่าที่ (จากข้อมูลสมาชิก)</label>
+          <div class="input-group">
+            <input type="text" name="reason" class="form-control" value="ครูประจำชั้นส่งเข้าว่าที่จากหน้าสมาชิก" required>
+            <button type="submit" class="btn btn-waitlist-star-input" title="ส่งเข้าว่าที่" aria-label="เข้าว่าที่">✪</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block extra_js %}
+<script>
+let currentZoom = 1.0;
+function applyZoom() {
+  const img = document.getElementById('photoZoomImg');
+  img.style.transform = 'scale(' + currentZoom.toFixed(2) + ')';
+  document.getElementById('zoomPctLabel').textContent = Math.round(currentZoom * 100) + '%';
+}
+function adjustZoom(delta) {
+  currentZoom = Math.max(0.5, Math.min(3.0, currentZoom + delta));
+  applyZoom();
+}
+function resetZoom() {
+  currentZoom = 1.0;
+  applyZoom();
+}
+function openPhotoZoomModal(el) {
+  const url = el.getAttribute('data-photo-url') || '';
+  const title = el.getAttribute('data-photo-title') || 'รูปประจำตัว';
+  document.getElementById('photoZoomTitle').textContent = title;
+  const img = document.getElementById('photoZoomImg');
+  const empty = document.getElementById('photoZoomEmpty');
+  currentZoom = 1.0;
+  applyZoom();
+  if (url) {
+    img.src = url;
+    img.style.display = 'block';
+    empty.style.display = 'none';
+  } else {
+    img.src = '';
+    img.style.display = 'none';
+    empty.style.display = 'block';
+  }
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('photoZoomModal')).show();
+}
+let currentMemberDetailData = null;
+const ACTIVE_PROFILE_FIELDS_META = {{ active_fields_meta_json|default:"[]"|safe }};
+
+function toggleMemberInlineEdit(forceState) {
+  const viewPane = document.getElementById('memberDetailViewPane');
+  const editForm = document.getElementById('memberDetailEditForm');
+  const wlForm = document.getElementById('memberDetailWaitlistForm');
+  const btn = document.getElementById('btnToggleMemberEdit');
+  if (!viewPane || !editForm) return;
+  const openEdit = (typeof forceState === 'boolean') ? forceState : editForm.classList.contains('d-none');
+  if (openEdit) {
+    if (currentMemberDetailData) buildMemberEditFormFields(currentMemberDetailData);
+    viewPane.classList.add('d-none');
+    if (wlForm) wlForm.classList.add('d-none');
+    editForm.classList.remove('d-none');
+    if (btn) btn.classList.replace('btn-primary', 'btn-secondary');
+  } else {
+    editForm.classList.add('d-none');
+    viewPane.classList.remove('d-none');
+    if (wlForm) wlForm.classList.remove('d-none');
+    if (btn) btn.classList.replace('btn-secondary', 'btn-primary');
+  }
+}
+
+function buildMemberEditFormFields(data) {
+  document.getElementById('memberEditStudentId').value = data.id || '';
+  document.getElementById('mEditClassNo').value = data.class_number || '';
+  document.getElementById('mEditFirstName').value = data.first_name || '';
+  document.getElementById('mEditLastName').value = data.last_name || '';
+  document.getElementById('mEditNickname').value = data.nickname_raw || '';
+  document.getElementById('mEditEmail').value = data.email_raw || '';
+
+  const wrap = document.getElementById('memberEditDynamicSections');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+  const ans = data.raw_answers || {};
+  const grouped = {};
+  ACTIVE_PROFILE_FIELDS_META.forEach(f => {
+    if (!grouped[f.section_name]) grouped[f.section_name] = [];
+    grouped[f.section_name].push(f);
+  });
+
+  Object.keys(grouped).forEach(secName => {
+    const hdr = document.createElement('div');
+    hdr.className = 'fw-bold text-primary small mt-2 mb-1';
+    hdr.textContent = secName;
+    wrap.appendChild(hdr);
+
+    const row = document.createElement('div');
+    row.className = 'row g-2 mb-2';
+    grouped[secName].forEach(f => {
+      const col = document.createElement('div');
+      col.className = (f.field_type === 'textarea' || f.field_type === 'checkbox') ? 'col-12' : 'col-md-6';
+      const lbl = document.createElement('label');
+      lbl.className = 'form-label mb-0 small fw-semibold';
+      lbl.textContent = f.label;
+      col.appendChild(lbl);
+
+      const rawVal = (f.field_key === 'nickname') ? (data.nickname_raw || ans.nickname || '') : ans[f.field_key];
+      const nameAttr = 'pf_' + f.field_key;
+
+      if (f.field_type === 'textarea') {
+        const ta = document.createElement('textarea');
+        ta.name = nameAttr;
+        ta.rows = 2;
+        ta.className = 'form-control form-control-sm';
+        ta.value = rawVal || '';
+        col.appendChild(ta);
+      } else if (f.field_type === 'select') {
+        const sel = document.createElement('select');
+        sel.name = nameAttr;
+        sel.className = 'form-select form-select-sm';
+        const emptyOpt = document.createElement('option');
+        emptyOpt.value = '';
+        emptyOpt.textContent = '-- เลือก --';
+        sel.appendChild(emptyOpt);
+        (f.options || []).forEach(opt => {
+          const o = document.createElement('option');
+          o.value = opt;
+          o.textContent = opt;
+          if (String(rawVal || '') === String(opt)) o.selected = true;
+          sel.appendChild(o);
+        });
+        col.appendChild(sel);
+      } else if (f.field_type === 'checkbox') {
+        const curArr = Array.isArray(rawVal) ? rawVal.map(String) : String(rawVal || '').split(',').map(s => s.trim()).filter(Boolean);
+        const box = document.createElement('div');
+        box.className = 'd-flex flex-wrap gap-2 bg-white border rounded p-2';
+        (f.options || []).forEach(opt => {
+          const lblChk = document.createElement('label');
+          lblChk.className = 'form-check form-check-inline small mb-0';
+          const chk = document.createElement('input');
+          chk.type = 'checkbox';
+          chk.name = nameAttr;
+          chk.value = opt;
+          chk.className = 'form-check-input';
+          if (curArr.includes(String(opt))) chk.checked = true;
+          lblChk.appendChild(chk);
+          lblChk.appendChild(document.createTextNode(' ' + opt));
+          box.appendChild(lblChk);
+        });
+        col.appendChild(box);
+      } else {
+        const inp = document.createElement('input');
+        inp.name = nameAttr;
+        inp.type = f.field_type === 'date' ? 'date' : (f.field_type === 'number' ? 'number' : 'text');
+        if (f.field_type === 'number') inp.step = 'any';
+        inp.className = 'form-control form-control-sm';
+        inp.placeholder = f.placeholder || '';
+        inp.value = rawVal || '';
+        col.appendChild(inp);
+      }
+      row.appendChild(col);
+    });
+    wrap.appendChild(row);
+  });
+}
+
+function openMemberDetailModal(el) {
+  const raw = el.getAttribute('data-detail');
+  if (!raw) return;
+  const data = JSON.parse(raw);
+  currentMemberDetailData = data;
+  toggleMemberInlineEdit(false);
+  document.getElementById('memberDetailTitle').textContent = 'รายละเอียดส่วนตัว: ' + data.full_name;
+  document.getElementById('memberDetailFullname').textContent = data.full_name + (data.nickname && data.nickname !== '-' ? ' (' + data.nickname + ')' : '');
+  document.getElementById('memberDetailMeta').textContent = 'เลขที่ ' + data.class_number + ' · รหัส ' + data.student_id + ' · อีเมล ' + data.email + ' · เข้าว่าที่ค้าง ' + data.waitlist_pending + ' (รวม ' + data.waitlist_total + ')';
+  document.getElementById('memberDetailStudentId').value = data.id;
+  const printLink = document.getElementById('memberDetailPrintLink');
+  if (printLink) printLink.href = "/homeroom/members/" + encodeURIComponent(data.id) + "/print/";
+  const av = document.getElementById('memberDetailAvatar');
+  if (data.avatar_url) {
+    av.src = data.avatar_url;
+    av.style.display = 'block';
+  } else {
+    av.style.display = 'none';
+  }
+  const hlEl = document.getElementById('memberDetailHighlights');
+  if (hlEl) {
+    hlEl.innerHTML = '';
+    const hl = data.highlights || {};
+    const hlItems = [
+      ['แผนการเรียน', hl.study_plan],
+      ['รด.', hl.rd_military],
+      ['เบอร์โทร', hl.phone],
+      ['LINE', hl.line_id],
+      ['โรคประจำตัว', hl.chronic_disease],
+      ['แพ้อาหาร', hl.food_allergy],
+    ];
+    hlItems.forEach(([k, v]) => {
+      if (v && v !== '-') {
+        const sp = document.createElement('span');
+        sp.className = 'badge bg-light text-dark border';
+        sp.textContent = k + ': ' + v;
+        hlEl.appendChild(sp);
+      }
+    });
+  }
+  const secWrap = document.getElementById('memberDetailSections');
+  secWrap.innerHTML = '';
+  const sections = (data.detail_sections && data.detail_sections.length)
+    ? data.detail_sections
+    : [{ section: 'รายละเอียดทั้งหมด', rows: data.detail_rows || [] }];
+  sections.forEach(sec => {
+    const h = document.createElement('div');
+    h.className = 'fw-bold text-primary small mt-2 mb-1';
+    h.textContent = sec.section;
+    secWrap.appendChild(h);
+    const tbl = document.createElement('table');
+    tbl.className = 'table table-bordered table-sm mb-2';
+    const tb = document.createElement('tbody');
+    (sec.rows || []).forEach(r => {
+      const tr = document.createElement('tr');
+      const th = document.createElement('th');
+      th.style.width = '38%';
+      th.className = 'bg-light small';
+      th.textContent = r.label;
+      const td = document.createElement('td');
+      td.className = 'small';
+      td.textContent = r.value || '-';
+      tr.appendChild(th);
+      tr.appendChild(td);
+      tb.appendChild(tr);
+    });
+    tbl.appendChild(tb);
+    secWrap.appendChild(tbl);
+  });
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('memberDetailModal')).show();
+}
+</script>
+{% endblock %}
