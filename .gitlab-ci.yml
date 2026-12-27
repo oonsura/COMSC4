@@ -1,0 +1,6 @@
+# Build + push image via the shared component. Docs: https://gitlab.com/debsirin-school/apps/ci
+include:
+  - component: $CI_SERVER_FQDN/debsirin-school/apps/ci/docker-app@main
+    inputs:
+      rules_if: '$CI_COMMIT_BRANCH == "develop"'
+      image: "$CI_REGISTRY_IMAGE/oonsurascience-server"

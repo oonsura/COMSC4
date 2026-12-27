@@ -205,7 +205,9 @@
           <td class="text-end">
             {% if row.has_done %}
               <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2"
-                      onclick='openStuPersonalityModal("{{ row.student.get_full_name|escapejs }}", {{ row.result_json|safe }})'>
+                      data-stu-name="{{ row.student.get_full_name }}"
+                      data-result-json="{{ row.result_json }}"
+                      onclick="openStuPersonalityModal(this.dataset.stuName, JSON.parse(this.dataset.resultJson || '{}'))">
                 ดูละเอียด
               </button>
             {% else %}

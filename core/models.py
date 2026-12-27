@@ -19,6 +19,7 @@ import re
 from datetime import timedelta
 from django.conf import settings
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
+from django.core.cache import cache
 from django.db import models
 from django.db.models import Max, Q, Sum
 from django.utils import timezone
@@ -471,9 +472,20 @@ class SystemSetting(models.Model):
         verbose_name = 'ตั้งค่าระบบ'
         verbose_name_plural = 'ตั้งค่าระบบ'
 
+    SETTING_CACHE_KEY = 'comsc4_system_setting_singleton'
+
+    @classmethod
+    def invalidate_cache(cls):
+        cache.delete(cls.SETTING_CACHE_KEY)
+
     def save(self, *args, **kwargs):
         self.pk = 1
         super().save(*args, **kwargs)
+        cache.set(self.SETTING_CACHE_KEY, self, 30)
+
+    def delete(self, *args, **kwargs):
+        self.invalidate_cache()
+        return super().delete(*args, **kwargs)
 
     def get_theme_colors(self, semester=None):
         sem = (semester or self.current_semester or self.SEMESTER_2).strip()
@@ -573,7 +585,11 @@ class SystemSetting(models.Model):
 
     @classmethod
     def get(cls):
+        cached = cache.get(cls.SETTING_CACHE_KEY)
+        if cached is not None:
+            return cached
         obj, _ = cls.objects.get_or_create(pk=1)
+        cache.set(cls.SETTING_CACHE_KEY, obj, 30)
         return obj
 
 

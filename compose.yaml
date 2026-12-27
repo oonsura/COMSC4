@@ -1,0 +1,12 @@
+# Local run: docker compose up --build  ->  http://localhost:8022
+# Data is kept in ./.data. Production runs the CI-built image from the
+# infrastructure repo's compose.yaml instead.
+services:
+  web:
+    build: .
+    image: oonsurascience-server:local
+    ports:
+      - "${HOST_PORT:-8022}:8888"
+    volumes:
+      - ./.data:/app/data
+    restart: unless-stopped

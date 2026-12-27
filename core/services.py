@@ -1004,6 +1004,10 @@ def get_bingo_room_label(room_code):
         return c.name
     if rc.isdigit():
         return f'ม.4/{int(rc)}'
+    if '-' in rc:
+        g_part, r_part = rc.split('-', 1)
+        if g_part.isdigit() and r_part.isdigit():
+            return f'ม.{int(g_part)}/{int(r_part)}'
     return rc
 
 
@@ -1521,7 +1525,7 @@ def seed_initial_comsc4_data():
     cur_yr = (setting.current_academic_year or '2569').strip() or '2569'
     ensure_academic_year_exists(cur_yr, make_current=True)
 
-    # 1. สร้าง Admin และ Teacher เริ่มต้น
+    # 1. สร้าง Admin และ Teacher เริ่มต้น (ไม่เขียนทับสิทธิ์หรือรหัสผ่านที่ผู้ใช้เปลี่ยนแล้ว)
     if not User.objects.filter(username='admin').exists():
         User.objects.create_superuser(
             'admin', '1234', first_name='ผู้ดูแลระบบสูงสุด', last_name='COMSC4',
@@ -1530,23 +1534,11 @@ def seed_initial_comsc4_data():
         )
     else:
         adm_obj = User.objects.filter(username='admin').first()
-        if adm_obj:
-            upd = []
-            if not adm_obj.allow_password_login:
-                adm_obj.allow_password_login = True
-                upd.append('allow_password_login')
-            if not adm_obj.allow_google_oauth:
-                adm_obj.allow_google_oauth = True
-                upd.append('allow_google_oauth')
-            if not adm_obj.email or adm_obj.email.lower() == 'admin@debsirin.ac.th':
-                adm_obj.email = 'oonsura@debsirin.ac.th'
-                upd.append('email')
-            if upd:
-                adm_obj.save(update_fields=upd)
+        if adm_obj and (not adm_obj.email or adm_obj.email.lower() == 'admin@debsirin.ac.th'):
+            adm_obj.email = 'oonsura@debsirin.ac.th'
+            adm_obj.save(update_fields=['email'])
     if not User.objects.filter(username='teacher').exists():
         User.objects.create_user('teacher', '1234', first_name='ครูผู้สอน', last_name='วิทยาการคำนวณ', role=User.ROLE_TEACHER, email='teacher@debsirin.ac.th', allow_password_login=True)
-    else:
-        User.objects.filter(username='teacher').update(allow_password_login=True)
 
     # 2. สร้างกฎคะแนนมาตรฐาน
     default_rules = [
@@ -1598,40 +1590,53 @@ def seed_initial_comsc4_data():
             with open(csv_file, 'rb') as fp:
                 import_students_file(fp, academic_year=cur_yr)
 
-    # 4.1 เพิ่ม/อัปเดตนักเรียนกรณีพิเศษ 99999 นายสมชาย ใจดี ม.4/1 เลขที่สุดท้าย (username: 99999 / password: 1234)
-    room01 = rooms_map.get('01') or Classroom.objects.filter(code='01').first()
-    max_no_01 = (
-        User.objects.filter(role=User.ROLE_STUDENT, academic_year=cur_yr, room_code='01')
-        .exclude(student_id='99999')
-        .aggregate(m=Max('class_number'))['m']
-        or 0
-    )
-    last_no_01 = max_no_01 + 1
-    special_st = (
-        User.objects.filter(role=User.ROLE_STUDENT, academic_year=cur_yr, student_id='99999').first()
-        or User.objects.filter(username='99999').first()
-    )
-    if not special_st:
-        sp_uname = '99999' if not User.objects.filter(username='99999').exists() else f'99999_{cur_yr}'
-        special_st = User(username=sp_uname, student_id='99999')
-    if not special_st.username:
-        special_st.username = '99999' if not User.objects.filter(username='99999').exists() else f'99999_{cur_yr}'
-    special_st.student_id = '99999'
-    special_st.academic_year = cur_yr
-    special_st.email = 's99999@debsirin.ac.th'
-    special_st.title_prefix = 'นาย'
-    special_st.first_name = 'สมชาย'
-    special_st.last_name = 'ใจดี'
-    special_st.classroom = room01
-    special_st.room_code = '01'
-    special_st.class_number = last_no_01
-    special_st.group_name = special_st.group_name or 'กลุ่ม A'
-    special_st.role = User.ROLE_STUDENT
-    special_st.allow_password_login = True
-    special_st.is_active = True
-    if not special_st.pk or not special_st.check_password('1234'):
-        special_st.set_password('1234')
-    special_st.save()
+    # 4.1 เพิ่มนักเรียนกรณีพิเศษ 99999 เฉพาะเมื่อสร้างครั้งแรก (ไม่เขียนทับรหัสผ่าน/สถานะที่ผู้ใช้เปลี่ยนแล้ว)
+    if os.environ.get('COMSC4_DISABLE_DEMO_STUDENT', '').strip().lower() not in ('1', 'true', 'yes'):
+        room01 = rooms_map.get('01') or Classroom.objects.filter(code='01').first()
+        max_no_01 = (
+            User.objects.filter(role=User.ROLE_STUDENT, academic_year=cur_yr, room_code='01')
+            .exclude(student_id='99999')
+            .aggregate(m=Max('class_number'))['m']
+            or 0
+        )
+        last_no_01 = max_no_01 + 1
+        special_st = (
+            User.objects.filter(role=User.ROLE_STUDENT, academic_year=cur_yr, student_id='99999').first()
+            or User.objects.filter(username='99999').first()
+        )
+        if not special_st:
+            sp_uname = '99999' if not User.objects.filter(username='99999').exists() else f'99999_{cur_yr}'
+            special_st = User(
+                username=sp_uname,
+                student_id='99999',
+                academic_year=cur_yr,
+                email='s99999@debsirin.ac.th',
+                title_prefix='นาย',
+                first_name='สมชาย',
+                last_name='ใจดี',
+                classroom=room01,
+                room_code='01',
+                class_number=last_no_01,
+                group_name='กลุ่ม A',
+                role=User.ROLE_STUDENT,
+                allow_password_login=True,
+                is_active=True,
+            )
+            special_st.set_password('1234')
+            special_st.save()
+        else:
+            upd_fields = []
+            if not special_st.classroom_id and room01:
+                special_st.classroom = room01
+                upd_fields.append('classroom')
+            if not (special_st.room_code or '').strip():
+                special_st.room_code = '01'
+                upd_fields.append('room_code')
+            if not (special_st.academic_year or '').strip():
+                special_st.academic_year = cur_yr
+                upd_fields.append('academic_year')
+            if upd_fields:
+                special_st.save(update_fields=upd_fields)
 
     # 4.2 ห้องเรียนทุกห้องที่ผูกกับแผนผังห้อง (เช่น ห้อง 134) จะใช้นั่งตามเลขเครื่องเป็นค่าเริ่มต้นโดยอัตโนมัติ
     ensure_default_lab_rooms()
@@ -2171,6 +2176,7 @@ def remember_activity_max_score(score_val):
     """บันทึกคะแนนกิจกรรมล่าสุดเพื่อเป็นค่าเริ่มต้นในกิจกรรมใหม่ถัดไป"""
     val = max(1.0, round(float(score_val or 5.0), 2))
     SystemSetting.objects.filter(pk=1).update(last_activity_max_score=val)
+    SystemSetting.invalidate_cache()
     setting = SystemSetting.get()
     if setting.last_activity_max_score != val:
         setting.last_activity_max_score = val

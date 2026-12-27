@@ -2246,16 +2246,24 @@ class Comsc4FullSystemTests(TestCase):
         """ตรวจสอบเมนูใหม่ทั้งฝั่งนักเรียน (แยกบรรทัดชั้น/เลขที่, ข้อมูลส่วนตัว, บทเรียน dropdown, กิจกรรม dropdown) และฝั่งครู/Admin"""
         admin = User.objects.get(username='admin')
         st99 = User.objects.get(student_id='99999')
-        lesson1 = LessonContent.objects.first() or LessonContent.objects.create(
-            unit_number=1, title='บทที่ 1 ทดสอบ', content_html='<p>เนื้อหา</p>', is_published=True, created_by=admin
-        )
+        cur_sem = SystemSetting.get().current_semester
+        cs = Client()
+        cs.force_login(st99)
+        cs.get(reverse('core:student_lessons'))
+        lesson1 = LessonContent.objects.filter(
+            academic_year=st99.academic_year, semester=cur_sem, is_published=True
+        ).order_by('unit_number', 'id').first()
+        if not lesson1:
+            lesson1 = LessonContent.objects.create(
+                academic_year=st99.academic_year, semester=cur_sem,
+                unit_number=1, title='บทที่ 1 ทดสอบ', content_html='<p>เนื้อหา</p>', is_published=True, created_by=admin
+            )
         AIQuiz.objects.create(
-            lesson=lesson1, title='แบบสอบถามท้ายบททดสอบ', is_active=True, created_by=admin
+            lesson=lesson1, academic_year=st99.academic_year, semester=cur_sem,
+            title='แบบสอบถามท้ายบททดสอบ', is_active=True, created_by=admin
         )
 
         # ฝั่งนักเรียน
-        cs = Client()
-        cs.force_login(st99)
         r_dash = cs.get(reverse('core:student_dashboard'))
         html_s = r_dash.content.decode('utf-8')
         self.assertIn('ข้อมูลส่วนตัว', html_s)
@@ -2266,7 +2274,7 @@ class Comsc4FullSystemTests(TestCase):
         self.assertNotIn('โปรไฟล์ &amp; หมุน/Crop รูป', html_s)
         self.assertIn(f'{st99.room_display} · เลขที่ {st99.class_number}', html_s)
 
-        r_less = cs.get(reverse('core:student_lessons'))
+        r_less = cs.get(reverse('core:student_lessons') + f'?lesson_id={lesson1.id}')
         html_less = r_less.content.decode('utf-8')
         self.assertIn('แบบสอบถามท้ายบททดสอบ', html_less)
         self.assertIn('แบบทดสอบประจำบทเรียน', html_less)
@@ -2544,21 +2552,22 @@ class Comsc4FullSystemTests(TestCase):
         self.assertEqual(compute_group_max_size(act, '01', 1), 3)
         self.assertEqual(compute_group_max_size(act, '01', 10), 3)
 
-        # หน้าแก้ไขและหน้าจัดการกิจกรรมต้องแสดงพื้นหลังสีเหลืองอ่อน #fefce8
+        # หน้าแก้ไขและหน้าจัดการกิจกรรมต้องแสดงพื้นหลังตามธีมกลุ่ม (ค่าเริ่มต้น #fce7f3)
+        grp_bg = SystemSetting.DEFAULT_THEME_COLORS['group_activity_bg']
         r_edit = ct.get(reverse('core:teacher_activity_edit', args=[act.id])).content.decode('utf-8')
         self.assertIn('is-group-mode-yellow', r_edit)
         r_list = ct.get(reverse('core:teacher_activities')).content.decode('utf-8')
-        self.assertIn('#fefce8', r_list)
+        self.assertIn(grp_bg, r_list)
         self.assertIn('แบ่ง 10 กลุ่ม', r_list)
 
-        # ฝั่งนักเรียน: ห้อง 01 เห็นพร้อมพื้นหลัง #fefce8 และเห็นจำนวนสูงสุดต่อกลุ่ม; ห้อง 02 ไม่เห็นกิจกรรมนี้เลย
+        # ฝั่งนักเรียน: ห้อง 01 เห็นพร้อมพื้นหลังธีมกลุ่มและเห็นจำนวนสูงสุดต่อกลุ่ม; ห้อง 02 ไม่เห็นกิจกรรมนี้เลย
         c1 = Client()
         c1.force_login(st_r01)
         h1 = c1.get(reverse('core:student_activities')).content.decode('utf-8')
         self.assertIn('ใบงานกลุ่มเฉพาะห้อง ม.4/1', h1)
-        self.assertIn('#fefce8', h1)
+        self.assertIn(grp_bg, h1)
         h1_detail = c1.get(reverse('core:student_activities') + f'?activity_id={act.id}').content.decode('utf-8')
-        self.assertIn('#fefce8', h1_detail)
+        self.assertIn(grp_bg, h1_detail)
         self.assertIn('ไม่เกิน 3 คน', h1_detail)
 
         c2 = Client()
@@ -2675,7 +2684,7 @@ class Comsc4FullSystemTests(TestCase):
         cs.post(reverse('core:student_attendance'), {'seat_row': 1, 'seat_col': 1})
         self.assertEqual(AttendanceRecord.objects.filter(student=st99).count(), 0)
 
-        # 3. ครูเปิดเช็คชื่อ -> ตั้ง auto_close_minutes = 25, นักเรียนเห็นปุ่ม ยืนยันการเข้าเรียน + ตัวจับเวลา
+        # 3. ครูเปิดเช็คชื่อ -> ค่าเริ่มต้นปิดด้วยตนเอง (0), และทดสอบตั้ง auto_close_minutes = 25
         ct = Client()
         ct.force_login(teacher)
         ct.post(reverse('core:teacher_attendance'), {
@@ -2688,7 +2697,9 @@ class Comsc4FullSystemTests(TestCase):
         sess = AttendanceSession.objects.filter(classroom=room01, check_in_code='T25MIN').first()
         self.assertIsNotNone(sess)
         self.assertTrue(sess.is_open)
-        self.assertEqual(sess.auto_close_minutes, 25)
+        self.assertEqual(sess.auto_close_minutes, 0)
+        sess.auto_close_minutes = 25
+        sess.save(update_fields=['auto_close_minutes'])
         self.assertIsNotNone(sess.opened_at)
         self.assertGreater(sess.remaining_seconds, 0)
 
@@ -2708,14 +2719,14 @@ class Comsc4FullSystemTests(TestCase):
         self.assertNotIn('id="studentCheckinForm"', html_expired)
         self.assertNotIn('<button type="submit"', html_expired)
 
-        # 5. ครูสามารถกดเปิดเช็คชื่อใหม่หรือปิดก่อนครบ 25 นาทีได้เอง
+        # 5. ครูสามารถกดเปิดเช็คชื่อใหม่ (ค่าเริ่มต้นปิดด้วยตนเอง auto_close_minutes=0) หรือปิดเองได้
         ct.post(reverse('core:teacher_attendance'), {
             'action': 'toggle_session',
             'session_id': sess.id,
         })
         sess.refresh_from_db()
         self.assertTrue(sess.is_open)
-        self.assertGreater(sess.remaining_seconds, 1400)
+        self.assertEqual(sess.auto_close_minutes, 0)
 
         ct.post(reverse('core:teacher_attendance'), {
             'action': 'toggle_session',
@@ -3582,7 +3593,8 @@ class Comsc4FullSystemTests(TestCase):
 
         h_less2 = cs2.get(reverse('core:student_lessons')).content.decode('utf-8')
         less_content = h_less2[h_less2.find('<div class="content-area">'):]
-        self.assertLess(less_content.find('บทเรียนทดสอบจำ 2'), less_content.find('บทเรียนทดสอบจำ 1'))
+        self.assertIn(f'<h5 class="fw-bold mb-0">{lesson2.title}</h5>', less_content)
+        self.assertNotIn(f'<h5 class="fw-bold mb-0">{lesson1.title}</h5>', less_content)
 
         h_sort2 = cs2.get(reverse('core:student_sorting')).content.decode('utf-8')
         self.assertIn('เรียงลำดับทดสอบ 2', h_sort2)
@@ -7596,7 +7608,7 @@ class SystemRefinementTests(TestCase):
 
         r_set = ct.get(reverse('core:homeroom_settings'))
         self.assertEqual(r_set.status_code, 200)
-        self.assertContains(r_set, 'เปิดดู / ทดลองกรอกแบบฟอร์ม')
+        self.assertContains(r_set, 'ดูตัวอย่างฟอร์ม')
         self.assertContains(r_set, 'openEditProfileFieldModal(this)')
 
         # เปิดดูหน้าทดลองกรอกแบบฟอร์ม (Sandbox)
@@ -9973,7 +9985,7 @@ class SystemRefinementTests(TestCase):
         r_set = ct.get(reverse('core:homeroom_settings'))
         set_html = r_set.content.decode('utf-8')
         self.assertIn('id="hrSetPersonality"', set_html)
-        self.assertIn('6. แบบวิเคราะห์ลักษณะ (44 ข้อ)', set_html)
+        self.assertIn('6. วิเคราะห์ลักษณะ (44)', set_html)
         r_sum = ct.get(reverse('core:homeroom_personality_summary'))
         self.assertEqual(r_sum.status_code, 200)
         sum_html = r_sum.content.decode('utf-8')

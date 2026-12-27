@@ -16,6 +16,7 @@ from pathlib import Path
 from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
+from django.core.cache import cache
 from django.core.files.storage import default_storage
 from django.db import transaction
 from django.db.models import Count, Max, Q, Sum
@@ -202,6 +203,7 @@ from .view_helpers import (
     _parse_check_date,
     _safe_float,
     _safe_int,
+    is_dangerous_upload_filename,
     teacher_required,
 )
 from .views_games import (
@@ -360,6 +362,24 @@ def login_view(request):
         if login_mode == 'staff':
             username = (request.POST.get('username') or '').strip()
             password = (request.POST.get('password') or '').strip()
+            client_ip = get_client_ip(request)
+            norm_uname = re.sub(r'[^a-z0-9_.@-]', '_', username.lower())[:64] or 'empty'
+            rl_user_key = f'comsc4_login_fail_u_{client_ip}_{norm_uname}'
+            rl_ip_key = f'comsc4_login_fail_ip_{client_ip}'
+            user_fails = int(cache.get(rl_user_key) or 0)
+            ip_fails = int(cache.get(rl_ip_key) or 0)
+            if user_fails >= 8 or ip_fails >= 25:
+                messages.error(
+                    request,
+                    'พยายามเข้าสู่ระบบผิดพลาดเกินจำนวนครั้งที่กำหนด กรุณารอ 5 นาทีแล้วลองใหม่อีกครั้ง',
+                )
+                oauth_cfg = get_google_oauth_config(setting)
+                return render(request, 'auth/login.html', {
+                    'site_setting': setting,
+                    'google_oauth_configured': oauth_cfg['is_configured'],
+                    'google_oauth_redirect_uri': build_google_oauth_redirect_uri(request),
+                    'next_url': _get_safe_next_url(request),
+                }, status=429)
             user = authenticate(request, username=username, password=password)
             if not user or not user.is_active:
                 user = None
@@ -382,6 +402,7 @@ def login_view(request):
                         if not allowed_sem:
                             messages.error(request, err_sem)
                             return redirect('core:login')
+                    cache.delete(rl_user_key)
                     return _finalize_user_login(request, user) if not _get_safe_next_url(request) else (
                         request.session.__setitem__('post_login_next_url', _get_safe_next_url(request))
                         or _finalize_user_login(request, user)
@@ -392,6 +413,8 @@ def login_view(request):
                     '(เฉพาะผู้ดูแลหรือบัญชีกรณีพิเศษเท่านั้นที่ล็อกอินด้วยรหัสผ่านได้)'
                 )
             else:
+                cache.set(rl_user_key, user_fails + 1, 300)
+                cache.set(rl_ip_key, ip_fails + 1, 300)
                 messages.error(request, 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง')
 
     oauth_cfg = get_google_oauth_config(setting)
@@ -1042,6 +1065,10 @@ def student_activities_view(request):
         work_text = (request.POST.get('work_text') or '').strip()
         work_file = request.FILES.get('work_file')
         if work_file:
+            is_bad, bad_ext = is_dangerous_upload_filename(work_file.name)
+            if is_bad:
+                messages.error(request, f'ประเภทไฟล์ไม่ถูกต้อง — ไม่อนุญาตให้อัปโหลดไฟล์ประเภท {bad_ext} เพื่อความปลอดภัยของระบบ')
+                return redirect(f'/student/activities/?activity_id={act.id}')
             allowed_exts = act.get_allowed_extensions_list()
             if allowed_exts:
                 raw_name = (work_file.name or '').strip()
@@ -2015,8 +2042,27 @@ def teacher_students_view(request):
     )
     selected_year = (request.GET.get('year') or request.POST.get('year') or cur_yr).strip() or cur_yr
     is_past_year = (selected_year != cur_yr)
-    room_filter = request.GET.get('room') or request.POST.get('room') or '01'
     q = (request.GET.get('q') or request.POST.get('q') or '').strip()
+
+    if selected_year == cur_yr:
+        base_qs = get_active_students_qs(cur_yr)
+    else:
+        base_qs = User.objects.filter(role=User.ROLE_STUDENT, academic_year=selected_year)
+
+    raw_room_param = (request.GET.get('room') or request.POST.get('room') or '').strip()
+    if raw_room_param:
+        room_filter = raw_room_param
+    elif base_qs.filter(room_code='01').exists() or not base_qs.exists():
+        room_filter = '01'
+    else:
+        populated_codes = list(base_qs.exclude(room_code='').values_list('room_code', flat=True).distinct())
+        first_cls_code = (
+            Classroom.objects.filter(code__in=populated_codes)
+            .order_by('grade_level', 'code')
+            .values_list('code', flat=True)
+            .first()
+        )
+        room_filter = first_cls_code or (sorted(populated_codes)[0] if populated_codes else 'all')
 
     def _students_redir(yr=selected_year, rm=room_filter, search=q):
         from urllib.parse import urlencode
@@ -2024,11 +2070,6 @@ def teacher_students_view(request):
         if search:
             params['q'] = search
         return redirect(f"{reverse('core:teacher_students')}?{urlencode(params)}")
-
-    if selected_year == cur_yr:
-        base_qs = get_active_students_qs(cur_yr)
-    else:
-        base_qs = User.objects.filter(role=User.ROLE_STUDENT, academic_year=selected_year)
 
     if request.method == 'POST':
         action = (request.POST.get('action') or '').strip()
@@ -2792,6 +2833,11 @@ def teacher_lessons_quizzes_view(request):
                 pdf_mode = (request.POST.get('pdf_display_mode') or LessonContent.PDF_EMBED).strip()
                 if pdf_mode not in (LessonContent.PDF_EMBED, LessonContent.PDF_DOWNLOAD):
                     pdf_mode = LessonContent.PDF_EMBED
+                _doc_pdf = request.FILES.get('document_pdf')
+                _att_file = request.FILES.get('attachment')
+                if (_doc_pdf and is_dangerous_upload_filename(_doc_pdf.name)[0]) or (_att_file and is_dangerous_upload_filename(_att_file.name)[0]):
+                    messages.error(request, 'ไม่อนุญาตให้อัปโหลดไฟล์ประเภทนี้เพื่อความปลอดภัยของระบบ')
+                    return _lesson_redir()
                 lesson = LessonContent.objects.create(
                     academic_year=cur_yr,
                     semester=cur_sem,
@@ -2800,10 +2846,10 @@ def teacher_lessons_quizzes_view(request):
                     summary=(request.POST.get('summary') or '').strip(),
                     content_html=(request.POST.get('content_html') or '').strip(),
                     interactive_module=imod,
-                    document_pdf=request.FILES.get('document_pdf'),
+                    document_pdf=_doc_pdf,
                     pdf_display_mode=pdf_mode,
                     video_url=(request.POST.get('video_url') or '').strip()[:200],
-                    attachment=request.FILES.get('attachment'),
+                    attachment=_att_file,
                     is_published=(request.POST.get('is_published', '1') != '0'),
                     created_by=request.user,
                 )
@@ -2829,12 +2875,12 @@ def teacher_lessons_quizzes_view(request):
             if request.POST.get('clear_document_pdf') == '1' and lesson.document_pdf:
                 lesson.document_pdf.delete(save=False)
                 lesson.document_pdf = None
-            if request.FILES.get('document_pdf'):
+            if request.FILES.get('document_pdf') and not is_dangerous_upload_filename(request.FILES['document_pdf'].name)[0]:
                 lesson.document_pdf = request.FILES['document_pdf']
             if request.POST.get('clear_attachment') == '1' and lesson.attachment:
                 lesson.attachment.delete(save=False)
                 lesson.attachment = None
-            if request.FILES.get('attachment'):
+            if request.FILES.get('attachment') and not is_dangerous_upload_filename(request.FILES['attachment'].name)[0]:
                 lesson.attachment = request.FILES['attachment']
             lesson.save()
             messages.success(request, f'แก้ไขบทเรียน "{lesson.title}" เรียบร้อยแล้ว')
@@ -3156,12 +3202,12 @@ def api_lesson_autosave(request):
     if request.POST.get('clear_document_pdf') == '1' and lesson.document_pdf:
         lesson.document_pdf.delete(save=False)
         lesson.document_pdf = None
-    if request.FILES.get('document_pdf'):
+    if request.FILES.get('document_pdf') and not is_dangerous_upload_filename(request.FILES['document_pdf'].name)[0]:
         lesson.document_pdf = request.FILES['document_pdf']
     if request.POST.get('clear_attachment') == '1' and lesson.attachment:
         lesson.attachment.delete(save=False)
         lesson.attachment = None
-    if request.FILES.get('attachment'):
+    if request.FILES.get('attachment') and not is_dangerous_upload_filename(request.FILES['attachment'].name)[0]:
         lesson.attachment = request.FILES['attachment']
     lesson.save()
 
@@ -3521,8 +3567,8 @@ def api_activity_upload_media(request):
             return JsonResponse({'ok': False, 'error': 'รองรับเฉพาะไฟล์ .pdf เท่านั้น'}, status=400)
         folder = 'activities/pdfs'
     else:
-        if ext not in ('.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg'):
-            return JsonResponse({'ok': False, 'error': 'รองรับเฉพาะไฟล์รูปภาพ (.png, .jpg, .webp, .gif)'}, status=400)
+        if ext not in ('.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp'):
+            return JsonResponse({'ok': False, 'error': 'รองรับเฉพาะไฟล์รูปภาพ (.png, .jpg, .webp, .gif, .bmp)'}, status=400)
         folder = 'activities/editor'
 
     rel_path = default_storage.save(f'{folder}/{uuid.uuid4().hex[:12]}{ext}', up_file)
@@ -3833,7 +3879,7 @@ def teacher_activity_editor_view(request, activity_id=None):
         if request.POST.get('clear_worksheet_pdf') == '1' and activity.worksheet_pdf:
             activity.worksheet_pdf.delete(save=False)
             activity.worksheet_pdf = None
-        if request.FILES.get('worksheet_pdf'):
+        if request.FILES.get('worksheet_pdf') and not is_dangerous_upload_filename(request.FILES['worksheet_pdf'].name)[0]:
             activity.worksheet_pdf = request.FILES['worksheet_pdf']
         activity.save()
         if activity.activity_type == LearningActivity.TYPE_QA and not (activity.interactive_worksheet or '').strip():
@@ -3862,6 +3908,8 @@ def teacher_activity_editor_view(request, activity_id=None):
             ans_rev = (request.POST.get(f'ans_revealed_{slot}') == '1')
             ans_clear_pdf = (request.POST.get(f'ans_clear_pdf_{slot}') == '1')
             ans_pdf_file = request.FILES.get(f'ans_pdf_file_{slot}')
+            if ans_pdf_file and is_dangerous_upload_filename(ans_pdf_file.name)[0]:
+                ans_pdf_file = None
             raw_order = (request.POST.get(f'ans_order_{slot}') or '').strip()
             order_no = int(raw_order) if raw_order.isdigit() and int(raw_order) > 0 else seq_idx
 
@@ -5537,6 +5585,7 @@ def teacher_attendance_view(request):
             today_date = timezone.localdate(now_dt)
             recent_sess = _find_recent_reopenable_session(room, check_date=today_date, now=now_dt, cur_yr=cur_yr_post, cur_sem=cur_sem_post)
             allow_multi = bool(SystemSetting.get().allow_multi_room_attendance)
+            req_auto_close = _safe_int(request.POST.get('auto_close_minutes'), 0, min_val=0, max_val=240)
             if recent_sess is not None:
                 if allow_multi:
                     AttendanceSession.objects.filter(classroom=room, semester=cur_sem_post, is_open=True).exclude(pk=recent_sess.pk).update(is_open=False)
@@ -5544,7 +5593,7 @@ def teacher_attendance_view(request):
                     AttendanceSession.objects.filter(academic_year=cur_yr_post, semester=cur_sem_post, is_open=True).exclude(pk=recent_sess.pk).update(is_open=False)
                 recent_sess.is_open = True
                 recent_sess.opened_at = now_dt
-                recent_sess.auto_close_minutes = 0
+                recent_sess.auto_close_minutes = req_auto_close
                 recent_sess.save(update_fields=['is_open', 'opened_at', 'auto_close_minutes'])
                 _attach_unlinked_attendance_items_to_session(room, recent_sess, check_date=today_date)
                 d_str, t_str = _fmt_thai_be_date_time(
@@ -5575,7 +5624,7 @@ def teacher_attendance_view(request):
                 is_open=True,
                 self_seat_mode=room.self_seat_mode,
                 opened_at=now_dt,
-                auto_close_minutes=0,
+                auto_close_minutes=req_auto_close,
                 created_by=request.user,
             )
             _attach_unlinked_attendance_items_to_session(room, sess, check_date=today_date)
@@ -7656,9 +7705,13 @@ def admin_oauth_settings_view(request):
             return redirect('core:admin_oauth_settings')
 
         if action == 'verify_default_gdrive':
-            sa_raw = (request.POST.get('gdrive_service_account_json') or setting.gdrive_service_account_json or '').strip()
+            if request.POST.get('clear_gdrive_service_account_json') == '1':
+                setting.gdrive_service_account_json = ''
+            else:
+                sa_new = (request.POST.get('gdrive_service_account_json') or '').strip()
+                if sa_new:
+                    setting.gdrive_service_account_json = sa_new
             df_raw = (request.POST.get('gdrive_default_folder_url') or setting.gdrive_default_folder_url or '').strip()
-            setting.gdrive_service_account_json = sa_raw
             setting.gdrive_default_folder_url = df_raw
             res = verify_gdrive_folder_access(df_raw, setting=setting)
             setting.gdrive_default_folder_verified = bool(res.get('ok'))
@@ -7694,13 +7747,26 @@ def admin_oauth_settings_view(request):
             setting.bingo_menu_open = (request.POST.get('bingo_menu_open') == '1')
             setting.lotto_menu_open = (request.POST.get('lotto_menu_open') == '1')
 
-        setting.allowed_oauth_domain = (request.POST.get('allowed_oauth_domain') or 'debsirin.ac.th').strip().lstrip('@')
-        setting.google_client_id = (request.POST.get('google_client_id') or '').strip()
-        setting.google_client_secret = (request.POST.get('google_client_secret') or '').strip()
-        setting.ai_provider = request.POST.get('ai_provider', 'gemini')
-        setting.gemini_api_key = (request.POST.get('gemini_api_key') or '').strip()
-        setting.claude_api_key = (request.POST.get('claude_api_key') or '').strip()
-        setting.attendance_check_ip_prefix = (request.POST.get('attendance_check_ip_prefix') or '').strip()
+        if 'allowed_oauth_domain' in request.POST:
+            setting.allowed_oauth_domain = (request.POST.get('allowed_oauth_domain') or 'debsirin.ac.th').strip().lstrip('@')
+        if 'google_client_id' in request.POST:
+            setting.google_client_id = (request.POST.get('google_client_id') or '').strip()
+        if 'ai_provider' in request.POST:
+            setting.ai_provider = request.POST.get('ai_provider') or 'gemini'
+        for _sec_field, _clr_key in (
+            ('google_client_secret', 'clear_google_client_secret'),
+            ('gemini_api_key', 'clear_gemini_api_key'),
+            ('claude_api_key', 'clear_claude_api_key'),
+            ('gdrive_service_account_json', 'clear_gdrive_service_account_json'),
+        ):
+            if request.POST.get(_clr_key) == '1':
+                setattr(setting, _sec_field, '')
+            else:
+                _new_sec = (request.POST.get(_sec_field) or '').strip()
+                if _new_sec:
+                    setattr(setting, _sec_field, _new_sec)
+        if 'attendance_check_ip_prefix' in request.POST:
+            setting.attendance_check_ip_prefix = (request.POST.get('attendance_check_ip_prefix') or '').strip()
         if 'allow_multi_room_attendance' in request.POST:
             setting.allow_multi_room_attendance = (request.POST.get('allow_multi_room_attendance') == '1')
 
@@ -7726,8 +7792,6 @@ def admin_oauth_settings_view(request):
             raw_hr = (request.POST.get('homeroom_class_code') or '').strip()[:20]
             setting.homeroom_class_code = raw_hr.zfill(2) if raw_hr.isdigit() and len(raw_hr) < 2 else raw_hr
 
-        if 'gdrive_service_account_json' in request.POST:
-            setting.gdrive_service_account_json = (request.POST.get('gdrive_service_account_json') or '').strip()
         if 'gdrive_default_folder_url' in request.POST:
             new_gd_url = (request.POST.get('gdrive_default_folder_url') or '').strip()[:500]
             if new_gd_url != setting.gdrive_default_folder_url:
@@ -7847,7 +7911,7 @@ def admin_rank_settings_view(request):
                 tier.custom_icon.delete(save=False)
                 tier.custom_icon = None
             up_icon = request.FILES.get(f'custom_icon_{tier.id}')
-            if up_icon:
+            if up_icon and not is_dangerous_upload_filename(up_icon.name)[0]:
                 tier.custom_icon = up_icon
             tier.save()
 

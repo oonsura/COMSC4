@@ -1,0 +1,40 @@
+# Git and CI
+.git
+.gitignore
+.gitlab-ci.yml
+
+# Docker files themselves
+Dockerfile
+.dockerignore
+compose.yaml
+
+# Python caches and local environments
+**/__pycache__
+**/*.pyc
+.venv
+venv
+.env
+
+# Runtime data: lives in the data volume, never in the image
+db.sqlite3
+db.sqlite3-*
+media
+staticfiles
+audit_logs
+backups
+.data
+
+# Not needed by the web app. Keep patterns ASCII-only: BuildKit sends them
+# in a request header, so a non-ASCII pattern fails the build in CI. The
+# Thai-named reference folder stays out of git through .gitignore.
+Bingo
+*.bat
+run.sh
+deploy/README.md
+README.md
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode
+.idea

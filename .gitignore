@@ -9,21 +9,36 @@ __pycache__/
 venv/
 env/
 
-# Local environment secrets
+# Local environment secrets & EDUPRINT offline PII cache
 .env
 .env.local
+eduprint_cache.json
+eduprint_cache.json.tmp
 
-# SQLite transient journal files
+# Runtime data: in production it lives in the data volume (/app/data)
+/db.sqlite3
+/db.sqlite3-*
 *.sqlite3-shm
 *.sqlite3-wal
 *.sqlite3-journal
+/media/
+/staticfiles/
+/audit_logs/
+/backups/
+/.data/
+
+# Reference / legacy desktop build artifacts
+/อ้างอิง/
+.vs/
+bin/
+obj/
+*.user
+*.suo
+*.lnk
 
 # OS / IDE artifacts
 .DS_Store
 Thumbs.db
+desktop.ini
 .vscode/
 .idea/
-
-# EDUPRINT local offline fallback cache (contains student PII)
-eduprint_cache.json
-eduprint_cache.json.tmp

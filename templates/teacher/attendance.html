@@ -1402,6 +1402,18 @@
       <!-- Toolbar Row 1: สถานะผัง + ตัวช่วยรันเลขที่นักเรียน + กด OK -->
       <div class="seating-subbar">
         <div class="d-flex flex-wrap align-items-center gap-1">
+          <select id="classroomSelectorSelect"
+                  class="form-select form-select-sm fw-bold classroom-select-status {% if not edit_classroom.seat_is_complete %}is-seat-incomplete{% else %}is-seat-complete{% endif %}"
+                  style="width:auto;"
+                  onchange="window.location.href='?classroom_id=' + encodeURIComponent(this.value) + '&tab=design{% if check_date_str %}&check_date={{ check_date_str|urlencode }}{% endif %}';">
+            {% for c in classrooms %}
+            <option value="{{ c.id }}"
+                    {% if edit_classroom and edit_classroom.id == c.id %}selected{% endif %}
+                    style="{% if not c.seat_is_complete %}color:#dc2626;font-weight:700;{% else %}color:#0f172a;{% endif %}">
+              {{ c.name }}{% if not c.seat_is_complete %} (ขาด {{ c.seat_missing_count }}){% endif %}
+            </option>
+            {% endfor %}
+          </select>
           <span class="badge bg-dark">
             ใช้ผัง: {% if edit_classroom.lab_room %}{{ edit_classroom.lab_room.name }}{% else %}กำหนดเอง{% endif %} ({{ edit_classroom.get_effective_rows }}×{{ edit_classroom.get_effective_cols }})
           </span>

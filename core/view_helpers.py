@@ -1,11 +1,45 @@
 """Shared helpers and decorators for COMSC4 views."""
+import re
 from datetime import datetime
 from functools import wraps
+from pathlib import Path
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import redirect
 from django.utils import timezone
+from django.views.static import serve as django_static_serve
+
+BLOCKED_UPLOAD_EXTENSIONS = frozenset({
+    '.html', '.htm', '.xhtml', '.shtml', '.svg', '.svgz',
+    '.js', '.mjs', '.cjs', '.swf', '.xml', '.xsl', '.xslt',
+    '.php', '.phtml', '.asp', '.aspx', '.jsp',
+    '.exe', '.bat', '.cmd', '.com', '.ps1', '.sh', '.vbs', '.msi', '.dll', '.scr', '.hta',
+})
+SAFE_INLINE_MEDIA_EXTENSIONS = frozenset({
+    '.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.ico',
+    '.pdf', '.mp4', '.webm', '.mp3', '.wav', '.ogg',
+})
+
+
+def is_dangerous_upload_filename(filename):
+    """ตรวจสอบว่าชื่อไฟล์ที่อัปโหลดมีนามสกุลอันตราย (HTML/SVG/JS/script/executable) หรือไม่"""
+    clean = str(filename or '').strip().rstrip('. ')
+    ext = ('.' + clean.rsplit('.', 1)[-1].lower()) if '.' in clean else ''
+    return (ext in BLOCKED_UPLOAD_EXTENSIONS), ext
+
+
+def safe_media_serve(request, path, document_root=None):
+    """เสิร์ฟไฟล์ /media/ อย่างปลอดภัย: เพิ่ม nosniff และบังคับ sandbox + attachment สำหรับไฟล์ที่ไม่ใช่รูป/PDF/สื่อ"""
+    resp = django_static_serve(request, path, document_root=document_root)
+    resp['X-Content-Type-Options'] = 'nosniff'
+    clean = str(path or '').strip().rstrip('. ')
+    ext = ('.' + clean.rsplit('.', 1)[-1].lower()) if '.' in clean else ''
+    if ext not in SAFE_INLINE_MEDIA_EXTENSIONS:
+        resp['Content-Security-Policy'] = "sandbox; default-src 'none'"
+        safe_name = re.sub(r'["\\\r\n]', '_', Path(path).name) or 'download'
+        resp['Content-Disposition'] = f'attachment; filename="{safe_name}"'
+    return resp
 
 
 def _safe_int(val, default=0, min_val=None, max_val=None):

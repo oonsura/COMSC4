@@ -761,3 +761,183 @@ class EduprintIntegrationTests(TestCase):
                 'action': 'update_roster',
             })
         self.assertContains(r_clean, 'ไม่พบการเปลี่ยนแปลงใดๆ')
+
+
+class SystemAuditRemediationTests(TestCase):
+    """ทดสอบผลการปรับปรุงความปลอดภัย ประสิทธิภาพ และ multi-grade จากการตรวจสอบระบบ"""
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        self.tmpdir = tempfile.mkdtemp(prefix='audit_test_')
+
+    def tearDown(self):
+        from django.core.cache import cache
+        cache.clear()
+        shutil.rmtree(self.tmpdir, ignore_errors=True)
+        super().tearDown()
+
+    def test_seed_keeps_initial_1234_but_does_not_overwrite_user_changes(self):
+        from .services import seed_initial_comsc4_data
+        seed_initial_comsc4_data()
+
+        adm = User.objects.get(username='admin')
+        tch = User.objects.get(username='teacher')
+        demo = User.objects.get(student_id='99999')
+        self.assertTrue(adm.check_password('1234'))
+        self.assertTrue(tch.check_password('1234'))
+        self.assertTrue(demo.check_password('1234'))
+
+        # Simulate user changing passwords and disabling login / demo account
+        adm.set_password('NewAdm#2026')
+        adm.allow_password_login = False
+        adm.save()
+        tch.allow_password_login = False
+        tch.save()
+        demo.set_password('NewDemo#2026')
+        demo.allow_password_login = False
+        demo.is_active = False
+        demo.save()
+
+        # Re-run seeder (like container restart) -> MUST NOT revert any changes
+        seed_initial_comsc4_data()
+        adm.refresh_from_db()
+        tch.refresh_from_db()
+        demo.refresh_from_db()
+        self.assertTrue(adm.check_password('NewAdm#2026'))
+        self.assertFalse(adm.allow_password_login)
+        self.assertFalse(tch.allow_password_login)
+        self.assertTrue(demo.check_password('NewDemo#2026'))
+        self.assertFalse(demo.allow_password_login)
+        self.assertFalse(demo.is_active)
+
+    def test_login_rate_limiting_returns_429(self):
+        User.objects.create_user(username='rl_admin', password='correct', role=User.ROLE_ADMIN)
+        c = Client()
+        for _ in range(8):
+            r = c.post(reverse('core:login'), {'login_mode': 'staff', 'username': 'rl_admin', 'password': 'wrong'})
+            self.assertEqual(r.status_code, 200)
+        r_blocked = c.post(reverse('core:login'), {'login_mode': 'staff', 'username': 'rl_admin', 'password': 'correct'})
+        self.assertEqual(r_blocked.status_code, 429)
+
+    def test_dangerous_upload_blocked_and_safe_media_serve_headers(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from django.test import RequestFactory
+        from .models import LearningActivity, ScorePeriod
+        from .view_helpers import is_dangerous_upload_filename, safe_media_serve
+
+        for bad in ('evil.html', 'xss.svg', 'run.js', 'shell.sh', 'bad.HTM '):
+            self.assertTrue(is_dangerous_upload_filename(bad)[0], bad)
+        for ok in ('report.pdf', 'photo.png', 'main.py', 'data.xlsx'):
+            self.assertFalse(is_dangerous_upload_filename(ok)[0], ok)
+
+        AcademicYear.objects.get_or_create(year='2569', defaults={'is_current': True})
+        period = ScorePeriod.objects.create(name='ช่วง 1', academic_year='2569', semester='2', order_no=1, max_score=10)
+        act = LearningActivity.objects.create(
+            title='งานทั่วไปไม่จำกัดนามสกุล',
+            academic_year='2569',
+            semester='2',
+            score_period=period,
+            max_score=5,
+            allowed_file_extensions='',
+            is_active=True,
+        )
+        stu = User.objects.create_user(
+            username='s88881', password='pw', role=User.ROLE_STUDENT,
+            student_id='88881', academic_year='2569', room_code='01',
+        )
+        cs = Client()
+        cs.force_login(stu)
+        r_bad = cs.post(reverse('core:student_activities'), {
+            'action': 'submit_work',
+            'activity_id': act.id,
+            'work_title': 'XSS',
+            'work_file': SimpleUploadedFile('xss.svg', b'<svg onload=alert(1)>', content_type='image/svg+xml'),
+        }, follow=True)
+        self.assertContains(r_bad, 'ไม่อนุญาตให้อัปโหลดไฟล์ประเภท .svg')
+
+        # Test safe_media_serve response headers
+        media_dir = Path(self.tmpdir) / 'media'
+        media_dir.mkdir()
+        (media_dir / 'note.html').write_text('<script>alert(1)</script>', encoding='utf-8')
+        (media_dir / 'doc.pdf').write_bytes(b'%PDF-1.4\n')
+        rf = RequestFactory()
+        resp_html = safe_media_serve(rf.get('/media/note.html'), 'note.html', document_root=media_dir)
+        self.assertEqual(resp_html['X-Content-Type-Options'], 'nosniff')
+        self.assertIn('sandbox', resp_html['Content-Security-Policy'])
+        self.assertIn('attachment', resp_html['Content-Disposition'])
+        resp_html.close()
+
+        resp_pdf = safe_media_serve(rf.get('/media/doc.pdf'), 'doc.pdf', document_root=media_dir)
+        self.assertEqual(resp_pdf['X-Content-Type-Options'], 'nosniff')
+        self.assertNotIn('attachment', resp_pdf.get('Content-Disposition', ''))
+        resp_pdf.close()
+
+    def test_admin_oauth_settings_masks_secrets_and_preserves_on_blank(self):
+        adm = User.objects.create_user(username='sec_admin', password='pw', role=User.ROLE_ADMIN)
+        s = SystemSetting.get()
+        s.google_client_secret = 'GOCSPX_HIDDEN_SECRET'
+        s.gemini_api_key = 'AIza_HIDDEN_GEMINI'
+        s.claude_api_key = 'sk-ant-HIDDEN_CLAUDE'
+        s.gdrive_service_account_json = '{"private_key":"HIDDEN_SA_KEY"}'
+        s.save()
+
+        c = Client()
+        c.force_login(adm)
+        r_get = c.get(reverse('core:admin_oauth_settings'))
+        self.assertEqual(r_get.status_code, 200)
+        body = r_get.content.decode('utf-8')
+        for secret in ('GOCSPX_HIDDEN_SECRET', 'AIza_HIDDEN_GEMINI', 'sk-ant-HIDDEN_CLAUDE', 'HIDDEN_SA_KEY'):
+            self.assertNotIn(secret, body)
+
+        # Save with blank secret inputs -> preserves all existing secrets
+        c.post(reverse('core:admin_oauth_settings'), {
+            'action': 'save_all',
+            'allowed_oauth_domain': 'debsirin.ac.th',
+            'google_client_secret': '',
+            'gemini_api_key': '',
+            'claude_api_key': '',
+            'gdrive_service_account_json': '',
+        })
+        s = SystemSetting.get()
+        self.assertEqual(s.google_client_secret, 'GOCSPX_HIDDEN_SECRET')
+        self.assertEqual(s.gemini_api_key, 'AIza_HIDDEN_GEMINI')
+        self.assertEqual(s.claude_api_key, 'sk-ant-HIDDEN_CLAUDE')
+        self.assertEqual(s.gdrive_service_account_json, '{"private_key":"HIDDEN_SA_KEY"}')
+
+        # Explicit clear checkbox removes secret
+        c.post(reverse('core:admin_oauth_settings'), {
+            'action': 'save_all',
+            'clear_gemini_api_key': '1',
+        })
+        self.assertEqual(SystemSetting.get().gemini_api_key, '')
+
+    def test_system_setting_cache_and_multigrade_room_defaults(self):
+        from .services import get_bingo_room_label
+
+        _ = SystemSetting.get()
+        with self.assertNumQueries(0):
+            cached = SystemSetting.get()
+            self.assertIsNotNone(cached)
+
+        cached.site_title = 'UPDATED TITLE'
+        cached.save()
+        with self.assertNumQueries(0):
+            self.assertEqual(SystemSetting.get().site_title, 'UPDATED TITLE')
+
+        self.assertEqual(get_bingo_room_label('5-02'), 'ม.5/2')
+
+        # Multi-grade room default when room '01' has no students
+        AcademicYear.objects.get_or_create(year='2569', defaults={'is_current': True})
+        r101 = Classroom.objects.create(code='1-01', name='ม.1/1', grade_level='1')
+        User.objects.create_user(
+            username='s77771', password='pw', role=User.ROLE_STUDENT,
+            student_id='77771', academic_year='2569', classroom=r101, room_code='1-01',
+            first_name='ก้อง', last_name='ม.1',
+        )
+        t = User.objects.create_user(username='mg_teacher', password='pw', role=User.ROLE_TEACHER)
+        ct = Client()
+        ct.force_login(t)
+        r_stu = ct.get(reverse('core:teacher_students'))
+        self.assertEqual(r_stu.status_code, 200)
+        self.assertContains(r_stu, '77771')

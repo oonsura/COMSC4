@@ -505,9 +505,18 @@
                 Google OAuth Client Secret
                 {% if google_oauth_config.client_secret_source == 'env' %}
                   <span class="badge bg-info text-dark ms-1">ใช้งานจาก Env Var</span>
+                {% elif setting.google_client_secret %}
+                  <span class="badge bg-success-subtle text-success border border-success-subtle ms-1">ตั้งค่าแล้ว</span>
                 {% endif %}
               </label>
-              <input type="password" name="google_client_secret" class="form-control" value="{{ setting.google_client_secret }}">
+              <input type="password" name="google_client_secret" class="form-control" value="" autocomplete="new-password"
+                     placeholder="{% if setting.google_client_secret %}เว้นว่างเพื่อใช้ Secret เดิม{% endif %}">
+              {% if setting.google_client_secret %}
+              <label class="form-check form-check-inline small text-danger mt-1">
+                <input type="checkbox" class="form-check-input" name="clear_google_client_secret" value="1">
+                <span>ล้างค่า Secret ที่บันทึกไว้</span>
+              </label>
+              {% endif %}
             </div>
           </div>
         </div>
@@ -524,12 +533,36 @@
               </select>
             </div>
             <div class="col-md-4">
-              <label class="form-label small fw-bold">Gemini API Key</label>
-              <input type="password" name="gemini_api_key" class="form-control" value="{{ setting.gemini_api_key }}" placeholder="เว้นว่าง=ใช้ Smart CS AI ในตัว">
+              <label class="form-label small fw-bold">
+                Gemini API Key
+                {% if setting.gemini_api_key %}
+                  <span class="badge bg-success-subtle text-success border border-success-subtle ms-1">ตั้งค่าแล้ว</span>
+                {% endif %}
+              </label>
+              <input type="password" name="gemini_api_key" class="form-control" value="" autocomplete="new-password"
+                     placeholder="{% if setting.gemini_api_key %}เว้นว่างเพื่อใช้ Key เดิม{% else %}เว้นว่าง=ใช้ Smart CS AI ในตัว{% endif %}">
+              {% if setting.gemini_api_key %}
+              <label class="form-check form-check-inline small text-danger mt-1">
+                <input type="checkbox" class="form-check-input" name="clear_gemini_api_key" value="1">
+                <span>ล้างค่า Key</span>
+              </label>
+              {% endif %}
             </div>
             <div class="col-md-4">
-              <label class="form-label small fw-bold">Claude API Key</label>
-              <input type="password" name="claude_api_key" class="form-control" value="{{ setting.claude_api_key }}" placeholder="เว้นว่าง=ใช้ Smart CS AI ในตัว">
+              <label class="form-label small fw-bold">
+                Claude API Key
+                {% if setting.claude_api_key %}
+                  <span class="badge bg-success-subtle text-success border border-success-subtle ms-1">ตั้งค่าแล้ว</span>
+                {% endif %}
+              </label>
+              <input type="password" name="claude_api_key" class="form-control" value="" autocomplete="new-password"
+                     placeholder="{% if setting.claude_api_key %}เว้นว่างเพื่อใช้ Key เดิม{% else %}เว้นว่าง=ใช้ Smart CS AI ในตัว{% endif %}">
+              {% if setting.claude_api_key %}
+              <label class="form-check form-check-inline small text-danger mt-1">
+                <input type="checkbox" class="form-check-input" name="clear_claude_api_key" value="1">
+                <span>ล้างค่า Key</span>
+              </label>
+              {% endif %}
             </div>
           </div>
 
@@ -557,9 +590,23 @@
               </div>
             </div>
             <div class="col-12">
-              <label class="form-label small fw-bold">Service Account JSON (ไม่บังคับ)</label>
-              <textarea name="gdrive_service_account_json" rows="3" class="form-control font-monospace small" placeholder='{"type": "service_account", "client_email": "...", "private_key": "..."}'>{{ setting.gdrive_service_account_json }}</textarea>
-              <div class="form-text">เว้นว่าง = ตรวจสิทธิ์จากลิงก์ Folder สาธารณะ</div>
+              <label class="form-label small fw-bold">
+                Service Account JSON (ไม่บังคับ)
+                {% if setting.gdrive_service_account_json %}
+                  <span class="badge bg-success-subtle text-success border border-success-subtle ms-1">ตั้งค่าแล้ว</span>
+                {% endif %}
+              </label>
+              <textarea name="gdrive_service_account_json" rows="3" class="form-control font-monospace small"
+                        placeholder='{% if setting.gdrive_service_account_json %}ตั้งค่า JSON ไว้แล้ว — เว้นว่างเพื่อใช้ค่าเดิม หรือวาง JSON ใหม่เพื่อเปลี่ยน{% else %}{"type": "service_account", "client_email": "...", "private_key": "..."}{% endif %}'></textarea>
+              <div class="d-flex flex-wrap justify-content-between align-items-center mt-1">
+                <div class="form-text m-0">เว้นว่าง = ตรวจสิทธิ์จากลิงก์ Folder สาธารณะ (หรือใช้ค่าเดิมที่บันทึกไว้)</div>
+                {% if setting.gdrive_service_account_json %}
+                <label class="form-check form-check-inline small text-danger m-0">
+                  <input type="checkbox" class="form-check-input" name="clear_gdrive_service_account_json" value="1">
+                  <span>ล้างค่า Service Account JSON</span>
+                </label>
+                {% endif %}
+              </div>
             </div>
           </div>
         </div>
