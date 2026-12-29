@@ -41,7 +41,8 @@
 
   function renderVideoQuiz(part, actId) {
     const qs = part.questions || [];
-    return qs.map((q, qIdx) => `
+    const tip = `<div class="alert alert-warning py-1 px-2 small mb-2"><i class="bi bi-play-circle-fill me-1"></i><b>คำแนะนำ:</b> ตรวจสอบคำตอบจากเนื้อหาวิดีโอให้มั่นใจก่อนกดส่ง (หากตอบผิดแม้แต่ข้อเดียว ระบบจะสุ่มโจทย์ใหม่ทั้งหมด)</div>`;
+    return tip + qs.map((q, qIdx) => `
       <div class="border rounded-3 p-2 mb-2 bg-light-subtle cws-vq-item" data-pid="${esc(part.id)}" data-qid="${esc(q.id)}">
         <div class="small fw-bold mb-2">${qIdx + 1}. ${esc(q.question)}</div>
         <div class="row g-1">
@@ -124,19 +125,20 @@
 
   function renderOrderSteps(part) {
     const items = part.items || [];
+    const isCode = Boolean(part.is_code);
     return `
       <div class="cws-order-list" data-pid="${esc(part.id)}">
         ${items.map((it, idx) => `
-          <div class="cws-order-item" draggable="true" data-pid="${esc(part.id)}" data-iid="${esc(it.id)}">
+          <div class="cws-order-item ${isCode ? 'bg-dark text-light border-secondary' : ''}" draggable="true" data-pid="${esc(part.id)}" data-iid="${esc(it.id)}">
             <div class="d-flex align-items-center gap-2 min-w-0">
               <span class="badge bg-primary cws-order-pos">${idx + 1}</span>
-              <span class="small fw-semibold font-monospace-if-code">${esc(it.text)}</span>
+              <span class="small fw-semibold ${isCode ? 'font-monospace text-warning' : ''}">${esc(it.text)}</span>
             </div>
             <div class="d-flex gap-1 flex-shrink-0">
-              <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 cws-order-up" title="เลื่อนขึ้น">
+              <button type="button" class="btn btn-sm ${isCode ? 'btn-outline-light' : 'btn-outline-secondary'} py-0 px-2 cws-order-up" title="เลื่อนขึ้น">
                 <i class="bi bi-arrow-up"></i>
               </button>
-              <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 cws-order-down" title="เลื่อนลง">
+              <button type="button" class="btn btn-sm ${isCode ? 'btn-outline-light' : 'btn-outline-secondary'} py-0 px-2 cws-order-down" title="เลื่อนลง">
                 <i class="bi bi-arrow-down"></i>
               </button>
             </div>
@@ -151,6 +153,7 @@
     (part.blanks || []).forEach(b => { blanksById[b.id] = b; });
     const chips = part.word_bank || [];
     const lines = part.code_lines || [];
+    const isProse = part.display_style === 'prose';
 
     const codeHtml = lines.map((line, lIdx) => {
       const rendered = esc(line).replace(/\{\{([a-zA-Z0-9_]+)\}\}/g, (_, bid) => {
@@ -167,6 +170,9 @@
         }
         return `<input type="text" class="cws-blank-input" data-pid="${esc(part.id)}" data-bid="${esc(bid)}" placeholder="${esc(b.placeholder || '...')}" autocomplete="off" spellcheck="false">`;
       });
+      if (isProse) {
+        return `<div class="mb-2" style="line-height:2.1;">${rendered}</div>`;
+      }
       return `<div class="cws-code-line"><span class="cws-line-no">${lIdx + 1}</span><span>${rendered}</span></div>`;
     }).join('');
 
@@ -181,6 +187,9 @@
       </div>
     ` : '';
 
+    if (isProse) {
+      return `${bankHtml}<div class="border rounded-3 p-3 bg-light" style="font-size:0.95rem;">${codeHtml}</div>`;
+    }
     return `${bankHtml}<div class="cws-code-box">${codeHtml}</div>`;
   }
 

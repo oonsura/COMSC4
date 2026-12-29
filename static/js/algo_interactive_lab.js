@@ -934,6 +934,9 @@
 
   function setupLabInstance(root, overrideType) {
     const algoType = (overrideType || root.dataset.algoType || 'linear_search').trim();
+    if (algoType.startsWith('clang_')) {
+      return;
+    }
     if (!ALGO_INFO[algoType]) {
       root.innerHTML = '';
       return;
@@ -1436,6 +1439,7 @@
 
   window.initAlgoInteractiveLabs = function () {
     document.querySelectorAll('[data-algo-lab]').forEach(el => {
+      if ((el.dataset.algoType || '').trim().startsWith('clang_')) return;
       if (el.dataset.initialized === '1') return;
       el.dataset.initialized = '1';
       setupLabInstance(el);

@@ -11716,6 +11716,326 @@ class Phase1ClangFoundationTests(TestCase):
         self.assertIn('Grid Output', res_bad['error_message'])
 
 
+def _build_correct_answers_from_challenge(challenge):
+    answers = {}
+    for part in challenge.get('parts') or []:
+        pid = part['id']
+        ptype = part['type']
+        if ptype == 'video_quiz':
+            answers[pid] = {q['id']: q['_answer'] for q in part['questions']}
+        elif ptype == 'typing_drill':
+            tlines = part['target_lines']
+            answers[pid] = {'lines': [tlines[i % len(tlines)] for i in range(part['repeat_count'])]}
+        elif ptype == 'classify':
+            answers[pid] = {it['id']: it['_cat'] for it in part['items']}
+        elif ptype == 'order_steps':
+            answers[pid] = list(part['_correct_order'])
+        elif ptype == 'fill_blank':
+            answers[pid] = {b['id']: b['_answer'] for b in part['blanks']}
+        elif ptype == 'fix_bug':
+            answers[pid] = {str(ln['no']): ln['_answer'] for ln in part['lines'] if ln.get('editable')}
+        elif ptype == 'var_trace':
+            answers[pid] = {st['id']: {v: str(st['_values'][v]) for v in part['variables']} for st in part['steps']}
+        elif ptype == 'trace_output':
+            answers[pid] = {q['id']: str(q['_answer']) for q in part['questions']}
+        elif ptype == 'grid_output':
+            answers[pid] = [list(r) for r in part['_expected_grid']]
+    return answers
+
+
+class Phase2ClangLessons1To9Tests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        setting = SystemSetting.get()
+        setting.current_semester = '1'
+        setting.current_academic_year = '2569'
+        setting.save()
+        cls.yr = '2569'
+        cls.classroom = Classroom.objects.create(code='01', name='ม.4/1', grade_level='4')
+        cls.student = User.objects.create_user(
+            's_phase2_1', None,
+            student_id='91001',
+            first_name='นักเรียน',
+            last_name='เฟส2',
+            role=User.ROLE_STUDENT,
+            classroom=cls.classroom,
+            room_code='01',
+            class_number=1,
+            academic_year=cls.yr,
+        )
+        cls.period = ScorePeriod.objects.create(
+            name='ช่วงคะแนนที่ 1', academic_year=cls.yr, semester='1', order_no=1, max_score=45.0
+        )
+        cls.lesson1 = LessonContent.objects.create(
+            title='100 ภาษาคอมพิวเตอร์', academic_year=cls.yr, semester='1', unit_number=1, is_published=True
+        )
+        cls.lesson6 = LessonContent.objects.create(
+            title='210 ตัวแปร', academic_year=cls.yr, semester='1', unit_number=6,
+            interactive_module=LessonContent.INTERACTIVE_CLANG_VAR_CALC, is_published=True,
+        )
+        cls.lesson7 = LessonContent.objects.create(
+            title='300 ตัวแปรกับการคำนวณ', academic_year=cls.yr, semester='1', unit_number=7,
+            interactive_module=LessonContent.INTERACTIVE_CLANG_VAR_CALC, is_published=True,
+        )
+        cls.lesson8 = LessonContent.objects.create(
+            title='301 ตัวแปรกับรูปแบบย่อ', academic_year=cls.yr, semester='1', unit_number=8,
+            interactive_module=LessonContent.INTERACTIVE_CLANG_VAR_SHORTHAND, is_published=True,
+        )
+        cls.act1 = LearningActivity.objects.create(
+            title='ใบงานที่ 1: 100 ภาษาคอมพิวเตอร์', order_no=1, lesson=cls.lesson1,
+            require_prev_activity=True, interactive_worksheet=LearningActivity.WS_CLANG_01,
+            academic_year=cls.yr, semester='1', score_period=cls.period, max_score=5.0, is_active=True,
+        )
+        cls.act2 = LearningActivity.objects.create(
+            title='ใบงานที่ 2: 101 ขั้นตอนการพัฒนาโปรแกรม', order_no=2,
+            require_prev_activity=True, interactive_worksheet=LearningActivity.WS_CLANG_02,
+            academic_year=cls.yr, semester='1', score_period=cls.period, max_score=5.0, is_active=True,
+        )
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        setting = SystemSetting.get()
+        setting.current_semester = '1'
+        setting.save()
+
+    def test_all_9_lessons_3_variants_generate_sanitize_validate(self):
+        from .clang_worksheets import (
+            CLANG_WORKSHEET_BUILDERS,
+            sanitize_challenge_for_client,
+            validate_clang_challenge,
+        )
+        for lesson_no in range(1, 10):
+            ws_code = f'clang_{lesson_no:02d}'
+            self.assertIn(ws_code, CLANG_WORKSHEET_BUILDERS, f'{ws_code} ต้องลงทะเบียนไว้')
+            builder = CLANG_WORKSHEET_BUILDERS[ws_code]
+            for v_idx in (0, 1, 2):
+                built = builder(v_idx)
+                challenge = {
+                    'type': 'clang_multi',
+                    'ws_code': ws_code,
+                    'variant_index': v_idx,
+                    'variant_label': ('ชุด A', 'ชุด B', 'ชุด C')[v_idx],
+                    'title': built['title'],
+                    'parts': built['parts'],
+                }
+                self.assertTrue(len(challenge['parts']) >= 2, f'{ws_code} v{v_idx} ควรมีอย่างน้อย 2 ส่วน')
+                self.assertTrue(
+                    any(p['type'] == 'video_quiz' for p in challenge['parts']),
+                    f'{ws_code} v{v_idx} ต้องมีคำถามจากวิดีโอ',
+                )
+                if lesson_no in (4, 5, 9) and v_idx == 0:
+                    td = next(p for p in challenge['parts'] if p['type'] == 'typing_drill')
+                    self.assertEqual(td['repeat_count'], 20)
+
+                # Check sanitization leaves zero underscore keys
+                cleaned_json = json.dumps(sanitize_challenge_for_client(challenge), ensure_ascii=False)
+                for secret_key in ('"_answer"', '"_accept"', '"_cat"', '"_correct_order"', '"_values"', '"_expected_grid"'):
+                    self.assertNotIn(secret_key, cleaned_json, f'{ws_code} v{v_idx} หลุด {secret_key}')
+
+                # Round-trip correct answer must pass 100%
+                good = _build_correct_answers_from_challenge(challenge)
+                res_ok = validate_clang_challenge(challenge, {'answers': good})
+                self.assertTrue(res_ok['complete'], f'{ws_code} v{v_idx} complete failed: {res_ok}')
+                self.assertTrue(res_ok['passed'], f'{ws_code} v{v_idx} passed failed: {res_ok}')
+
+                # Corrupt first video_quiz answer -> complete=True, passed=False
+                bad = json.loads(json.dumps(good))
+                vq = next(p for p in challenge['parts'] if p['type'] == 'video_quiz')
+                q0 = vq['questions'][0]
+                wrong_choice = next(c['id'] for c in q0['choices'] if c['id'] != q0['_answer'])
+                bad[vq['id']][q0['id']] = wrong_choice
+                res_bad = validate_clang_challenge(challenge, {'answers': bad})
+                self.assertTrue(res_bad['complete'], f'{ws_code} v{v_idx} bad complete')
+                self.assertFalse(res_bad['passed'], f'{ws_code} v{v_idx} bad should fail')
+
+    def test_api_clang_worksheet_wrong_resets_and_right_unlocks_next(self):
+        from .models import ActivityInteractiveState
+        cs = Client()
+        cs.force_login(self.student)
+
+        # Fetch state for act1
+        r_state = cs.get(reverse('core:api_activity_ws_state', args=[self.act1.id]))
+        self.assertEqual(r_state.status_code, 200)
+        st_data = r_state.json()
+        self.assertTrue(st_data['ok'])
+        self.assertNotIn('"_answer"', json.dumps(st_data['challenge']))
+        orig_variant = st_data['challenge']['variant_index']
+
+        # Read server challenge to craft 1 wrong answer
+        state_obj = ActivityInteractiveState.objects.get(activity=self.act1, student=self.student)
+        server_ch = json.loads(state_obj.challenge_json)
+        bad_ans = _build_correct_answers_from_challenge(server_ch)
+        vq = next(p for p in server_ch['parts'] if p['type'] == 'video_quiz')
+        q0 = vq['questions'][0]
+        bad_ans[vq['id']][q0['id']] = next(c['id'] for c in q0['choices'] if c['id'] != q0['_answer'])
+
+        r_wrong = cs.post(
+            reverse('core:api_activity_ws_submit', args=[self.act1.id]),
+            data=json.dumps({'answers': bad_ans}),
+            content_type='application/json',
+        )
+        self.assertEqual(r_wrong.status_code, 200)
+        w_data = r_wrong.json()
+        self.assertFalse(w_data['passed'])
+        self.assertTrue(w_data['reset'])
+        self.assertEqual(w_data['wrong_count'], 1)
+        self.assertEqual(w_data['challenge']['variant_index'], orig_variant)
+        self.assertNotIn('"_answer"', json.dumps(w_data['challenge']))
+
+        # Now submit 100% correct answers for the freshly re-randomized challenge
+        state_obj.refresh_from_db()
+        new_server_ch = json.loads(state_obj.challenge_json)
+        good_ans = _build_correct_answers_from_challenge(new_server_ch)
+        r_ok = cs.post(
+            reverse('core:api_activity_ws_submit', args=[self.act1.id]),
+            data=json.dumps({'answers': good_ans}),
+            content_type='application/json',
+        )
+        self.assertEqual(r_ok.status_code, 200)
+        ok_data = r_ok.json()
+        self.assertTrue(ok_data['passed'])
+        self.assertTrue(ActivitySubmission.objects.filter(activity=self.act1, student=self.student).exists())
+
+        # Activity 2 should now be unlocked!
+        access2 = get_student_activity_access(self.act2, self.student)
+        self.assertFalse(access2['is_locked'])
+        self.assertFalse(access2['is_prereq_locked'])
+
+    def test_lessons_6_7_8_render_clang_variable_animation_lab(self):
+        cs = Client()
+        cs.force_login(self.student)
+        for lesson, expected_mod in [
+            (self.lesson6, 'clang_var_calc'),
+            (self.lesson7, 'clang_var_calc'),
+            (self.lesson8, 'clang_var_shorthand'),
+        ]:
+            resp = cs.get(reverse('core:student_lessons') + f'?lesson_id={lesson.id}')
+            self.assertEqual(resp.status_code, 200)
+            self.assertContains(resp, f'data-algo-type="{expected_mod}"')
+            self.assertContains(resp, 'clang_interactive_lab.js')
+
+
+class Phase3And4ClangLessons10To18Tests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        setting = SystemSetting.get()
+        setting.current_semester = '1'
+        setting.current_academic_year = '2569'
+        setting.save()
+        cls.yr = '2569'
+        cls.classroom = Classroom.objects.create(code='01', name='ม.4/1', grade_level='4')
+        cls.student = User.objects.create_user(
+            's_phase34_1', None,
+            student_id='92001',
+            first_name='นักเรียน',
+            last_name='เฟส34',
+            role=User.ROLE_STUDENT,
+            classroom=cls.classroom,
+            room_code='01',
+            class_number=1,
+            academic_year=cls.yr,
+        )
+        cls.mod_map = {
+            10: LessonContent.INTERACTIVE_CLANG_IF,
+            11: LessonContent.INTERACTIVE_CLANG_IF_ELSE,
+            12: LessonContent.INTERACTIVE_CLANG_IF_ELSEIF,
+            13: LessonContent.INTERACTIVE_CLANG_LOGIC,
+            14: LessonContent.INTERACTIVE_CLANG_WHILE,
+            15: LessonContent.INTERACTIVE_CLANG_DO_WHILE,
+            16: LessonContent.INTERACTIVE_CLANG_BREAK_CONTINUE,
+            17: LessonContent.INTERACTIVE_CLANG_FOR,
+            18: LessonContent.INTERACTIVE_CLANG_NESTED,
+        }
+        cls.lessons = [
+            LessonContent.objects.create(
+                title=f'บทเรียน CLANG {u}',
+                academic_year=cls.yr,
+                semester='1',
+                unit_number=u,
+                interactive_module=mod,
+                is_published=True,
+            )
+            for u, mod in cls.mod_map.items()
+        ]
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        setting = SystemSetting.get()
+        setting.current_semester = '1'
+        setting.save()
+
+    def test_all_18_lessons_54_variants_generate_sanitize_validate(self):
+        from .clang_worksheets import (
+            CLANG_WORKSHEET_BUILDERS,
+            sanitize_challenge_for_client,
+            validate_clang_challenge,
+        )
+        for lesson_no in range(1, 19):
+            ws_code = f'clang_{lesson_no:02d}'
+            self.assertIn(ws_code, CLANG_WORKSHEET_BUILDERS, f'{ws_code} ต้องลงทะเบียนไว้')
+            builder = CLANG_WORKSHEET_BUILDERS[ws_code]
+            for v_idx in (0, 1, 2):
+                built = builder(v_idx)
+                challenge = {
+                    'type': 'clang_multi',
+                    'ws_code': ws_code,
+                    'variant_index': v_idx,
+                    'variant_label': ('ชุด A', 'ชุด B', 'ชุด C')[v_idx],
+                    'title': built['title'],
+                    'parts': built['parts'],
+                }
+                self.assertTrue(len(challenge['parts']) >= 2, f'{ws_code} v{v_idx} ควรมีอย่างน้อย 2 ส่วน')
+                self.assertTrue(
+                    any(p['type'] == 'video_quiz' for p in challenge['parts']),
+                    f'{ws_code} v{v_idx} ต้องมี video_quiz',
+                )
+                cleaned_json = json.dumps(sanitize_challenge_for_client(challenge), ensure_ascii=False)
+                for secret_key in ('"_answer"', '"_accept"', '"_cat"', '"_correct_order"', '"_values"', '"_expected_grid"'):
+                    self.assertNotIn(secret_key, cleaned_json, f'{ws_code} v{v_idx} หลุด {secret_key}')
+
+                good = _build_correct_answers_from_challenge(challenge)
+                res_ok = validate_clang_challenge(challenge, {'answers': good})
+                self.assertTrue(res_ok['complete'], f'{ws_code} v{v_idx} complete failed: {res_ok}')
+                self.assertTrue(res_ok['passed'], f'{ws_code} v{v_idx} passed failed: {res_ok}')
+
+                bad = json.loads(json.dumps(good))
+                vq = next(p for p in challenge['parts'] if p['type'] == 'video_quiz')
+                q0 = vq['questions'][0]
+                bad[vq['id']][q0['id']] = next(c['id'] for c in q0['choices'] if c['id'] != q0['_answer'])
+                res_bad = validate_clang_challenge(challenge, {'answers': bad})
+                self.assertTrue(res_bad['complete'], f'{ws_code} v{v_idx} bad complete')
+                self.assertFalse(res_bad['passed'], f'{ws_code} v{v_idx} bad should fail')
+
+    def test_nested_grid_output_validation(self):
+        from .clang_worksheets import CLANG_WORKSHEET_BUILDERS, validate_clang_challenge
+        built = CLANG_WORKSHEET_BUILDERS['clang_18'](0)
+        challenge = {
+            'type': 'clang_multi', 'ws_code': 'clang_18',
+            'variant_index': 0, 'variant_label': 'ชุด A',
+            'title': built['title'], 'parts': built['parts'],
+        }
+        good = _build_correct_answers_from_challenge(challenge)
+        self.assertTrue(validate_clang_challenge(challenge, {'answers': good})['passed'])
+        bad = json.loads(json.dumps(good))
+        g_part = next(p for p in challenge['parts'] if p['type'] == 'grid_output')
+        bad[g_part['id']][0][0] = 0 if bad[g_part['id']][0][0] else 1
+        res_bad = validate_clang_challenge(challenge, {'answers': bad})
+        self.assertTrue(res_bad['complete'])
+        self.assertFalse(res_bad['passed'])
+
+    def test_lessons_10_to_18_render_animation_labs(self):
+        cs = Client()
+        cs.force_login(self.student)
+        for lesson in self.lessons:
+            resp = cs.get(reverse('core:student_lessons') + f'?lesson_id={lesson.id}')
+            self.assertEqual(resp.status_code, 200)
+            self.assertContains(resp, f'data-algo-type="{lesson.interactive_module}"')
+            self.assertContains(resp, 'clang_interactive_lab_flow.js')
+
+
+
 
 
 

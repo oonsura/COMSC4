@@ -389,3 +389,9 @@ def validate_clang_challenge(challenge, payload):
         'error_message': '',
         'summary_text': '\n'.join(summary_lines),
     }
+
+
+# Register built-in CLANG multi-part worksheet builders (all 18 lessons).
+from . import clang_worksheets_p1  # noqa: E402,F401
+from . import clang_worksheets_p2  # noqa: E402,F401
+from . import clang_worksheets_p3  # noqa: E402,F401
