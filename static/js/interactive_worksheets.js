@@ -290,6 +290,10 @@
       const ch = ctx.data.challenge;
       const t = ch.type;
 
+      if (t === 'clang_multi' && window.ClangWorksheetEngine) {
+        return window.ClangWorksheetEngine.collect(root, ch);
+      }
+
       if (t === 'sorting_bubble' || t === 'sorting_selection' || t === 'sorting_insertion') {
         const answers = {};
         let filled = 0;
@@ -406,6 +410,13 @@
     function bindEvents() {
       const ch = ctx.data.challenge;
       const t = ch.type;
+
+      if (t === 'clang_multi' && window.ClangWorksheetEngine) {
+        window.ClangWorksheetEngine.bind(root, ch, updateProgressAndButton);
+        root.querySelector('[data-role="ws-submit-btn"]')?.addEventListener('click', submitCurrent);
+        updateProgressAndButton();
+        return;
+      }
 
       if (t === 'sorting_bubble' || t === 'sorting_selection' || t === 'sorting_insertion') {
         const allCells = Array.from(root.querySelectorAll('.ws-sort-cell'));
@@ -535,7 +546,9 @@
       }
       const ch = d.challenge || {};
       let bodyHtml = '';
-      if (ch.type === 'sorting_bubble' || ch.type === 'sorting_selection' || ch.type === 'sorting_insertion') {
+      if (ch.type === 'clang_multi' && window.ClangWorksheetEngine) {
+        bodyHtml = window.ClangWorksheetEngine.render(ch, d.activity_id);
+      } else if (ch.type === 'sorting_bubble' || ch.type === 'sorting_selection' || ch.type === 'sorting_insertion') {
         bodyHtml = renderSorting(ch);
       } else if (ch.type === 'leap_year') {
         bodyHtml = renderLeapYear(ch);
@@ -545,12 +558,19 @@
         bodyHtml = renderBinarySearch(ch);
       }
 
+      const variantBadge = ch.variant_label
+        ? `<span class="badge bg-info text-dark border border-info-subtle px-2 py-1"><i class="bi bi-layers-fill me-1"></i>${esc(ch.variant_label)}</span>`
+        : '';
+
       root.innerHTML = `
         <div class="border rounded-3 p-3 bg-white">
           <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-            <span class="badge bg-primary-subtle text-primary border border-primary-subtle px-2 py-1">
-              <i class="bi bi-shuffle me-1"></i>โจทย์สุ่มเฉพาะตัวคุณ (สุ่มใหม่แล้ว ${esc(d.wrong_count || 0)} ครั้ง)
-            </span>
+            <div class="d-flex flex-wrap align-items-center gap-1">
+              ${variantBadge}
+              <span class="badge bg-primary-subtle text-primary border border-primary-subtle px-2 py-1">
+                <i class="bi bi-shuffle me-1"></i>โจทย์สุ่มเฉพาะตัวคุณ (สุ่มใหม่แล้ว ${esc(d.wrong_count || 0)} ครั้ง)
+              </span>
+            </div>
             <span class="badge bg-secondary fs-6 px-3 py-1" data-role="ws-progress">กำลังเตรียม...</span>
           </div>
           <div data-role="ws-alert-slot">${ctx.alertHtml}</div>

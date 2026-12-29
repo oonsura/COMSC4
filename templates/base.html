@@ -426,6 +426,8 @@
               <span class="text-truncate" style="max-width:140px;">{{ na.order_no }}: {{ na.title }}</span>
               {% if na.is_submitted_by_me %}
                 <span class="badge bg-success">ส่งแล้ว</span>
+              {% elif na.is_prereq_locked %}
+                <span class="badge bg-secondary" title="ต้องส่งกิจกรรมก่อนหน้าก่อน"><i class="bi bi-lock-fill"></i></span>
               {% else %}
                 <span class="badge bg-warning text-dark">ค้าง</span>
               {% endif %}
@@ -570,14 +572,19 @@
     {% if user.is_teacher_role %}
       <a class="d-flex align-items-center justify-content-between text-decoration-none pe-3 sidebar-dropdown-toggle"
          data-bs-toggle="collapse" href="#teacherMainNav" role="button"
-         aria-expanded="{% if url_name == 'teacher_dashboard' or url_name == 'teacher_attendance' or url_name == 'teacher_lessons_quizzes' or url_name == 'teacher_lesson_access' or url_name == 'teacher_activities' or url_name == 'teacher_activity_create' or url_name == 'teacher_activity_edit' or url_name == 'teacher_presentations' or url_name == 'teacher_submissions' %}true{% else %}false{% endif %}">
+         aria-expanded="{% if url_name == 'teacher_dashboard' or url_name == 'teacher_students' or url_name == 'teacher_student_edit' or url_name == 'teacher_import_students' or url_name == 'teacher_eduprint_import' or url_name == 'teacher_attendance' or url_name == 'teacher_lessons_quizzes' or url_name == 'teacher_lesson_access' or url_name == 'teacher_activities' or url_name == 'teacher_activity_create' or url_name == 'teacher_activity_edit' or url_name == 'teacher_presentations' or url_name == 'teacher_submissions' %}true{% else %}false{% endif %}">
         <div class="sidebar-section">บทเรียน กิจกรรม</div>
         <i class="bi bi-chevron-down text-white-50" style="font-size:0.75rem;"></i>
       </a>
-      <div class="collapse {% if url_name == 'teacher_dashboard' or url_name == 'teacher_attendance' or url_name == 'teacher_lessons_quizzes' or url_name == 'teacher_lesson_access' or url_name == 'teacher_activities' or url_name == 'teacher_activity_create' or url_name == 'teacher_activity_edit' or url_name == 'teacher_presentations' or url_name == 'teacher_submissions' %}show{% endif %}" id="teacherMainNav">
+      <div class="collapse {% if url_name == 'teacher_dashboard' or url_name == 'teacher_students' or url_name == 'teacher_student_edit' or url_name == 'teacher_import_students' or url_name == 'teacher_eduprint_import' or url_name == 'teacher_attendance' or url_name == 'teacher_lessons_quizzes' or url_name == 'teacher_lesson_access' or url_name == 'teacher_activities' or url_name == 'teacher_activity_create' or url_name == 'teacher_activity_edit' or url_name == 'teacher_presentations' or url_name == 'teacher_submissions' %}show{% endif %}" id="teacherMainNav">
         <li class="nav-item">
           <a class="nav-link {% if url_name == 'teacher_dashboard' %}active{% endif %}" href="{% url 'core:teacher_dashboard' %}">
             <i class="bi bi-speedometer2"></i>แดชบอร์ด
+          </a>
+        </li>
+        <li class="nav-item">
+          <a class="nav-link {% if url_name == 'teacher_students' or url_name == 'teacher_student_edit' or url_name == 'teacher_import_students' or url_name == 'teacher_eduprint_import' %}active{% endif %}" href="{% url 'core:teacher_students' %}">
+            <i class="bi bi-people-fill"></i>จัดการนักเรียน
           </a>
         </li>
         <li class="nav-item">
@@ -586,13 +593,13 @@
           </a>
         </li>
         <li class="nav-item">
-          <a class="nav-link {% if url_name == 'teacher_lessons_quizzes' %}active{% endif %}" href="{% url 'core:teacher_lessons_quizzes' %}">
-            <i class="bi bi-book-half"></i>บทเรียน
+          <a class="nav-link {% if url_name == 'teacher_lesson_access' %}active{% endif %}" href="{% url 'core:teacher_lesson_access' %}">
+            <i class="bi bi-person-check-fill"></i>การเข้าใช้บทเรียน
           </a>
         </li>
         <li class="nav-item">
-          <a class="nav-link {% if url_name == 'teacher_lesson_access' %}active{% endif %}" href="{% url 'core:teacher_lesson_access' %}">
-            <i class="bi bi-person-check-fill"></i>การเข้าใช้บทเรียน
+          <a class="nav-link {% if url_name == 'teacher_lessons_quizzes' %}active{% endif %}" href="{% url 'core:teacher_lessons_quizzes' %}">
+            <i class="bi bi-book-half"></i>บทเรียน
           </a>
         </li>
         <li class="nav-item">
@@ -656,11 +663,11 @@
 
       <a class="d-flex align-items-center justify-content-between text-decoration-none pe-3 sidebar-dropdown-toggle"
          data-bs-toggle="collapse" href="#teacherSettingsNav" role="button"
-         aria-expanded="{% if url_name == 'teacher_students' or url_name == 'teacher_student_edit' or url_name == 'teacher_import_students' or url_name == 'teacher_eduprint_import' or url_name == 'teacher_scores' or url_name == 'admin_oauth_settings' or url_name == 'admin_manage_staff' or url_name == 'admin_session_settings' or url_name == 'admin_rank_settings' or url_name == 'admin_data_files' %}true{% else %}false{% endif %}">
+         aria-expanded="{% if url_name == 'teacher_scores' or url_name == 'admin_oauth_settings' or url_name == 'admin_manage_staff' or url_name == 'admin_session_settings' or url_name == 'admin_rank_settings' or url_name == 'admin_data_files' %}true{% else %}false{% endif %}">
         <div class="sidebar-section">ตั้งค่าระบบ</div>
         <i class="bi bi-chevron-down text-white-50" style="font-size:0.75rem;"></i>
       </a>
-      <div class="collapse {% if url_name == 'teacher_students' or url_name == 'teacher_student_edit' or url_name == 'teacher_import_students' or url_name == 'teacher_eduprint_import' or url_name == 'teacher_scores' or url_name == 'admin_oauth_settings' or url_name == 'admin_manage_staff' or url_name == 'admin_session_settings' or url_name == 'admin_rank_settings' or url_name == 'admin_data_files' %}show{% endif %}" id="teacherSettingsNav">
+      <div class="collapse {% if url_name == 'teacher_scores' or url_name == 'admin_oauth_settings' or url_name == 'admin_manage_staff' or url_name == 'admin_session_settings' or url_name == 'admin_rank_settings' or url_name == 'admin_data_files' %}show{% endif %}" id="teacherSettingsNav">
         {% if user.is_admin_role %}
         <li class="nav-item">
           <a class="nav-link {% if url_name == 'admin_oauth_settings' %}active{% endif %}" href="{% url 'core:admin_oauth_settings' %}">
@@ -668,11 +675,6 @@
           </a>
         </li>
         {% endif %}
-        <li class="nav-item">
-          <a class="nav-link {% if url_name == 'teacher_students' or url_name == 'teacher_student_edit' or url_name == 'teacher_import_students' or url_name == 'teacher_eduprint_import' %}active{% endif %}" href="{% url 'core:teacher_students' %}">
-            <i class="bi bi-people-fill"></i>จัดการนักเรียน
-          </a>
-        </li>
         <li class="nav-item">
           <a class="nav-link {% if url_name == 'teacher_scores' %}active{% endif %}" href="{% url 'core:teacher_scores' %}">
             <i class="bi bi-award-fill"></i>ระบบคะแนน &amp; กฎคะแนน

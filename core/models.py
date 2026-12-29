@@ -870,6 +870,17 @@ class LessonContent(models.Model):
     INTERACTIVE_BUBBLE_SORT = 'bubble_sort'
     INTERACTIVE_SELECTION_SORT = 'selection_sort'
     INTERACTIVE_INSERTION_SORT = 'insertion_sort'
+    INTERACTIVE_CLANG_VAR_CALC = 'clang_var_calc'
+    INTERACTIVE_CLANG_VAR_SHORTHAND = 'clang_var_shorthand'
+    INTERACTIVE_CLANG_IF = 'clang_if'
+    INTERACTIVE_CLANG_IF_ELSE = 'clang_if_else'
+    INTERACTIVE_CLANG_IF_ELSEIF = 'clang_if_elseif'
+    INTERACTIVE_CLANG_LOGIC = 'clang_logic'
+    INTERACTIVE_CLANG_WHILE = 'clang_while'
+    INTERACTIVE_CLANG_DO_WHILE = 'clang_do_while'
+    INTERACTIVE_CLANG_BREAK_CONTINUE = 'clang_break_continue'
+    INTERACTIVE_CLANG_FOR = 'clang_for'
+    INTERACTIVE_CLANG_NESTED = 'clang_nested'
     INTERACTIVE_MODULE_CHOICES = [
         (INTERACTIVE_NONE, 'ไม่มีชุดจำลองอัลกอริทึม'),
         (INTERACTIVE_LINEAR_SEARCH, 'การค้นหาข้อมูลแบบเรียงลำดับ'),
@@ -878,6 +889,17 @@ class LessonContent(models.Model):
         (INTERACTIVE_BUBBLE_SORT, 'การเรียงลำดับแบบฟอง'),
         (INTERACTIVE_SELECTION_SORT, 'การเรียงลำดับแบบเลือก'),
         (INTERACTIVE_INSERTION_SORT, 'การเรียงลำดับแบบแทรก'),
+        (INTERACTIVE_CLANG_VAR_CALC, 'จำลองตัวแปรและการคำนวณ (ภาษาซี)'),
+        (INTERACTIVE_CLANG_VAR_SHORTHAND, 'จำลองตัวแปรกับรูปแบบย่อ (ภาษาซี)'),
+        (INTERACTIVE_CLANG_IF, 'จำลองเงื่อนไข if (ภาษาซี)'),
+        (INTERACTIVE_CLANG_IF_ELSE, 'จำลองเงื่อนไข if...else (ภาษาซี)'),
+        (INTERACTIVE_CLANG_IF_ELSEIF, 'จำลองเงื่อนไข if...else if...else (ภาษาซี)'),
+        (INTERACTIVE_CLANG_LOGIC, 'จำลองตัวเชื่อมเงื่อนไข && || ! (ภาษาซี)'),
+        (INTERACTIVE_CLANG_WHILE, 'จำลองการวนซ้ำ while (ภาษาซี)'),
+        (INTERACTIVE_CLANG_DO_WHILE, 'จำลองการวนซ้ำ do...while (ภาษาซี)'),
+        (INTERACTIVE_CLANG_BREAK_CONTINUE, 'จำลอง break & continue (ภาษาซี)'),
+        (INTERACTIVE_CLANG_FOR, 'จำลองการวนซ้ำ for (ภาษาซี)'),
+        (INTERACTIVE_CLANG_NESTED, 'จำลองลูปซ้อนลูป Nested Loop (ภาษาซี)'),
     ]
     PDF_EMBED = 'embed'
     PDF_DOWNLOAD = 'download'
@@ -1050,6 +1072,24 @@ class LearningActivity(models.Model):
     WS_LEAP_YEAR = 'leap_year'
     WS_LINEAR_SEARCH = 'linear_search'
     WS_BINARY_SEARCH = 'binary_search'
+    WS_CLANG_01 = 'clang_01'
+    WS_CLANG_02 = 'clang_02'
+    WS_CLANG_03 = 'clang_03'
+    WS_CLANG_04 = 'clang_04'
+    WS_CLANG_05 = 'clang_05'
+    WS_CLANG_06 = 'clang_06'
+    WS_CLANG_07 = 'clang_07'
+    WS_CLANG_08 = 'clang_08'
+    WS_CLANG_09 = 'clang_09'
+    WS_CLANG_10 = 'clang_10'
+    WS_CLANG_11 = 'clang_11'
+    WS_CLANG_12 = 'clang_12'
+    WS_CLANG_13 = 'clang_13'
+    WS_CLANG_14 = 'clang_14'
+    WS_CLANG_15 = 'clang_15'
+    WS_CLANG_16 = 'clang_16'
+    WS_CLANG_17 = 'clang_17'
+    WS_CLANG_18 = 'clang_18'
     INTERACTIVE_WORKSHEET_CHOICES = [
         (WS_NONE, 'ใบงานทั่วไป (พิมพ์คำตอบ / แนบไฟล์)'),
         (WS_SORTING_BUBBLE, 'ใบงานสุ่มโจทย์: การเรียงลำดับแบบฟอง (8 ตัว · 8 รอบ · 2 ข้อ)'),
@@ -1058,10 +1098,35 @@ class LearningActivity(models.Model):
         (WS_LEAP_YEAR, 'ใบงานสุ่มโจทย์: ปีอธิกสุรทิน (พ.ศ. 2 ข้อ + ค.ศ. 2 ข้อ)'),
         (WS_LINEAR_SEARCH, 'ใบงานสุ่มโจทย์: การค้นหาแบบเรียงลำดับ (12 ข้อมูล · 8 ข้อ)'),
         (WS_BINARY_SEARCH, 'ใบงานสุ่มโจทย์: การค้นหาแบบทวิภาค (12 ข้อมูล · 2 ข้อ)'),
+        (WS_CLANG_01, 'CLANG บทที่ 1: 100 ภาษาคอมพิวเตอร์ (3 ชุดสุ่ม)'),
+        (WS_CLANG_02, 'CLANG บทที่ 2: 101 ขั้นตอนการพัฒนาโปรแกรม (3 ชุดสุ่ม)'),
+        (WS_CLANG_03, 'CLANG บทที่ 3: 110 ประวัติภาษาซี (3 ชุดสุ่ม)'),
+        (WS_CLANG_04, 'CLANG บทที่ 4: 111 ส่วนประกอบภาษาซี (3 ชุดสุ่ม)'),
+        (WS_CLANG_05, 'CLANG บทที่ 5: 200 printf (3 ชุดสุ่ม)'),
+        (WS_CLANG_06, 'CLANG บทที่ 6: 210 ตัวแปร (3 ชุดสุ่ม)'),
+        (WS_CLANG_07, 'CLANG บทที่ 7: 300 ตัวแปรกับการคำนวณ (3 ชุดสุ่ม)'),
+        (WS_CLANG_08, 'CLANG บทที่ 8: 301 ตัวแปรกับรูปแบบย่อ (3 ชุดสุ่ม)'),
+        (WS_CLANG_09, 'CLANG บทที่ 9: 310 scanf (3 ชุดสุ่ม)'),
+        (WS_CLANG_10, 'CLANG บทที่ 10: 410 if (3 ชุดสุ่ม)'),
+        (WS_CLANG_11, 'CLANG บทที่ 11: 420 if else 1 (3 ชุดสุ่ม)'),
+        (WS_CLANG_12, 'CLANG บทที่ 12: 421 if else 2 (3 ชุดสุ่ม)'),
+        (WS_CLANG_13, 'CLANG บทที่ 13: 411 ตัวเชื่อมประโยค (3 ชุดสุ่ม)'),
+        (WS_CLANG_14, 'CLANG บทที่ 14: 510 while statement (3 ชุดสุ่ม)'),
+        (WS_CLANG_15, 'CLANG บทที่ 15: 520 do while statement (3 ชุดสุ่ม)'),
+        (WS_CLANG_16, 'CLANG บทที่ 16: 521 break continue (3 ชุดสุ่ม)'),
+        (WS_CLANG_17, 'CLANG บทที่ 17: 530 for statement (3 ชุดสุ่ม)'),
+        (WS_CLANG_18, 'CLANG บทที่ 18: 531 nested statement (3 ชุดสุ่ม)'),
     ]
 
     title = models.CharField('ชื่อใบงาน/กิจกรรม', max_length=200)
     order_no = models.PositiveIntegerField('ลำดับหน่วยใบงาน', default=1, db_index=True)
+    lesson = models.ForeignKey(
+        LessonContent, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='activities', verbose_name='บทเรียนที่เชื่อมโยง'
+    )
+    require_prev_activity = models.BooleanField(
+        'ต้องส่งกิจกรรมก่อนหน้าก่อนจึงทำได้', default=False
+    )
     description = models.TextField('คำชี้แจงกิจกรรม', blank=True)
     content_html = models.TextField('เนื้อหาใบงานแบบตบแต่ง (Rich HTML)', blank=True)
     qa_questions_json = models.TextField('รายการคำถามรายข้อ (JSON)', blank=True, default='[]')

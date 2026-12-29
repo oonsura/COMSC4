@@ -11444,6 +11444,279 @@ class FlexibleTemplateImportTests(TestCase):
         self.assertTrue(HomeroomWaitlistEntry.objects.filter(student=self.st2, reason='ไม่เข้าแถวตอนเช้า').exists())
 
 
+class Phase1ClangFoundationTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        setting = SystemSetting.get()
+        setting.current_semester = '1'
+        setting.current_academic_year = '2569'
+        setting.save()
+        cls.yr = '2569'
+        cls.teacher = User.objects.create_user(
+            't_phase1', 'pass1234', first_name='ครูทดสอบ', last_name='เฟส1',
+            role=User.ROLE_TEACHER, email='t_phase1@debsirin.ac.th',
+        )
+        cls.classroom = Classroom.objects.create(code='01', name='ม.4/1', grade_level='4')
+        cls.students = [
+            User.objects.create_user(
+                f's_phase1_{i}', None,
+                student_id=f'9000{i}',
+                first_name=f'นักเรียน{i}',
+                last_name='ทดสอบ',
+                role=User.ROLE_STUDENT,
+                classroom=cls.classroom,
+                room_code='01',
+                class_number=i,
+                academic_year=cls.yr,
+            )
+            for i in (1, 2, 3)
+        ]
+        cls.period = ScorePeriod.objects.create(
+            name='ช่วงคะแนนที่ 1',
+            academic_year=cls.yr,
+            semester='1',
+            order_no=1,
+            max_score=45.0,
+        )
+        cls.lesson1 = LessonContent.objects.create(
+            title='บทที่ 1 ทดสอบ CLANG',
+            academic_year=cls.yr,
+            semester='1',
+            unit_number=1,
+            is_published=True,
+        )
+        cls.lesson2 = LessonContent.objects.create(
+            title='บทที่ 2 ทดสอบ CLANG',
+            academic_year=cls.yr,
+            semester='1',
+            unit_number=2,
+            is_published=True,
+        )
+        cls.act1 = LearningActivity.objects.create(
+            title='ใบงานที่ 1 ทดสอบ',
+            order_no=1,
+            lesson=cls.lesson1,
+            require_prev_activity=True,
+            academic_year=cls.yr,
+            semester='1',
+            score_period=cls.period,
+            max_score=5.0,
+            is_active=True,
+        )
+        cls.act2 = LearningActivity.objects.create(
+            title='ใบงานที่ 2 ทดสอบ',
+            order_no=2,
+            lesson=cls.lesson2,
+            require_prev_activity=True,
+            interactive_worksheet=LearningActivity.WS_CLANG_02,
+            academic_year=cls.yr,
+            semester='1',
+            score_period=cls.period,
+            max_score=5.0,
+            is_active=True,
+        )
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        setting = SystemSetting.get()
+        setting.current_semester = '1'
+        setting.save()
+
+    def test_teacher_sidebar_menu_order(self):
+        ct = Client()
+        ct.force_login(self.teacher)
+        resp = ct.get(reverse('core:teacher_dashboard'))
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode('utf-8')
+        idx_students = html.find('จัดการนักเรียน')
+        idx_attendance = html.find('เช็คชื่อ &amp; แผนผังห้องเรียน')
+        idx_access = html.find('การเข้าใช้บทเรียน')
+        idx_lessons = html.find('<i class="bi bi-book-half"></i>บทเรียน')
+        self.assertTrue(0 < idx_students < idx_attendance, 'จัดการนักเรียน ต้องอยู่เหนือ เช็คชื่อ')
+        self.assertTrue(0 < idx_access < idx_lessons, 'การเข้าใช้บทเรียน ต้องอยู่เหนือ บทเรียน')
+
+    def test_lessons_open_freely_and_show_linked_activity_buttons(self):
+        st = self.students[0]
+        cs = Client()
+        cs.force_login(st)
+
+        # นักเรียนเข้าเรียนบทที่ 1 ได้และเห็นปุ่มไปทำใบงานที่ 1
+        r1 = cs.get(reverse('core:student_lessons') + f'?lesson_id={self.lesson1.id}')
+        self.assertEqual(r1.status_code, 200)
+        self.assertContains(r1, f'activity_id={self.act1.id}')
+        self.assertContains(r1, 'ไปทำใบงาน / กิจกรรม')
+
+        # นักเรียนเข้าเรียนบทที่ 2 ได้อิสระ (ไม่ล็อกบทเรียน) แต่ปุ่มใบงานจะแจ้งให้ทำกิจกรรมก่อนหน้าก่อน
+        r2 = cs.get(reverse('core:student_lessons') + f'?lesson_id={self.lesson2.id}')
+        self.assertEqual(r2.status_code, 200)
+        self.assertContains(r2, self.lesson2.title)
+        self.assertContains(r2, 'ต้องส่งกิจกรรมก่อนหน้าก่อน')
+        self.assertContains(r2, f'activity_id={self.act1.id}')
+
+    def test_sequential_activity_lock_enforced_and_unlocks_after_submit(self):
+        st = self.students[0]
+        cs = Client()
+        cs.force_login(st)
+
+        # ก่อนส่งใบงาน 1: กดส่งใบงาน 2 ผ่าน POST ปกติต้องถูกบล็อก
+        r_block_post = cs.post(reverse('core:student_activities'), {
+            'action': 'submit_work',
+            'activity_id': self.act2.id,
+            'work_title': 'พยายามข้าม',
+            'work_text': 'ทดสอบ',
+        })
+        self.assertEqual(r_block_post.status_code, 302)
+        self.assertFalse(ActivitySubmission.objects.filter(activity=self.act2, student=st).exists())
+
+        # ก่อนส่งใบงาน 1: api_activity_ws_submit ของใบงาน 2 ต้องคืน 403
+        r_block_ws = cs.post(
+            reverse('core:api_activity_ws_submit', args=[self.act2.id]),
+            data=json.dumps({'answers': {}}),
+            content_type='application/json',
+        )
+        self.assertEqual(r_block_ws.status_code, 403)
+
+        # เมื่อดูหน้าใบงาน 2 ต้องเห็นข้อความล็อกและปุ่มกลับไปทำใบงาน 1
+        r_view2 = cs.get(reverse('core:student_activities') + f'?activity_id={self.act2.id}')
+        self.assertEqual(r_view2.status_code, 200)
+        self.assertContains(r_view2, 'ยังทำกิจกรรมนี้ไม่ได้')
+
+        # ส่งใบงานที่ 1
+        ActivitySubmission.objects.create(
+            activity=self.act1, student=st, academic_year=self.yr, work_title='ส่งใบงาน 1 แล้ว'
+        )
+
+        # ตอนนี้ใบงานที่ 2 ต้องปลดล็อกแล้ว
+        access2 = get_student_activity_access(self.act2, st)
+        self.assertFalse(access2['is_locked'])
+        self.assertFalse(access2['is_prereq_locked'])
+
+        r_state2 = cs.get(reverse('core:api_activity_ws_state', args=[self.act2.id]))
+        self.assertEqual(r_state2.status_code, 200)
+        data2 = r_state2.json()
+        self.assertTrue(data2['ok'])
+        self.assertFalse(data2['is_prereq_locked'])
+
+    def test_variant_rotation_for_consecutive_students(self):
+        from .clang_worksheets import get_student_variant_index
+        variants = [get_student_variant_index(st, self.act1) for st in self.students]
+        self.assertEqual(set(variants), {0, 1, 2})
+
+        variants_act2 = [get_student_variant_index(st, self.act2) for st in self.students]
+        self.assertEqual(set(variants_act2), {0, 1, 2})
+        self.assertNotEqual(variants[0], variants_act2[0])
+
+    def test_sanitize_challenge_strips_underscore_keys(self):
+        from .clang_worksheets import sanitize_challenge_for_client
+        raw = {
+            'type': 'clang_multi',
+            'title': 'test',
+            'parts': [{
+                'id': 'p1',
+                'type': 'fill_blank',
+                'blanks': [{'id': 'b1', '_answer': 'printf', '_accept': ['printf']}],
+                '_solution': 'secret',
+            }],
+            '_internal': 123,
+        }
+        cleaned = sanitize_challenge_for_client(raw)
+        serialized = json.dumps(cleaned)
+        self.assertNotIn('_answer', serialized)
+        self.assertNotIn('_accept', serialized)
+        self.assertNotIn('_solution', serialized)
+        self.assertNotIn('_internal', serialized)
+        # Ensure original dict was not mutated
+        self.assertIn('_internal', raw)
+
+    def test_validate_clang_challenge_all_9_part_types(self):
+        from .clang_worksheets import validate_clang_challenge
+        challenge = {
+            'type': 'clang_multi',
+            'ws_code': 'clang_test',
+            'variant_index': 0,
+            'variant_label': 'ชุด A',
+            'parts': [
+                {
+                    'id': 'p1', 'type': 'video_quiz', 'title': 'Video Quiz',
+                    'questions': [{'id': 'q1', 'question': 'Q?', 'choices': [{'id': 'a', 'text': 'A'}, {'id': 'b', 'text': 'B'}], '_answer': 'b'}],
+                },
+                {
+                    'id': 'p2', 'type': 'typing_drill', 'title': 'Typing Drill',
+                    'target_lines': ['#include <stdio.h>'], 'repeat_count': 2,
+                },
+                {
+                    'id': 'p3', 'type': 'classify', 'title': 'Classify',
+                    'categories': [{'id': 'ok', 'label': 'OK'}, {'id': 'no', 'label': 'NO'}],
+                    'items': [{'id': 'i1', 'text': 'age', '_cat': 'ok'}, {'id': 'i2', 'text': '1age', '_cat': 'no'}],
+                },
+                {
+                    'id': 'p4', 'type': 'order_steps', 'title': 'Order Steps',
+                    'items': [{'id': 's2', 'text': 'B'}, {'id': 's1', 'text': 'A'}],
+                    '_correct_order': ['s1', 's2'],
+                },
+                {
+                    'id': 'p5', 'type': 'fill_blank', 'title': 'Fill Blank',
+                    'code_lines': ['{{b1}}("%d", &n);'],
+                    'blanks': [{'id': 'b1', '_answer': 'scanf'}],
+                    'normalize': 'code',
+                },
+                {
+                    'id': 'p6', 'type': 'fix_bug', 'title': 'Fix Bug',
+                    'lines': [{'no': 1, 'code': 'int x = 5', 'editable': True, '_answer': 'int x = 5;'}],
+                },
+                {
+                    'id': 'p7', 'type': 'var_trace', 'title': 'Var Trace',
+                    'variables': ['x', 'y'],
+                    'steps': [{'id': 'st1', 'line_label': 'Line 1', '_values': {'x': 10, 'y': 3.5}}],
+                },
+                {
+                    'id': 'p8', 'type': 'trace_output', 'title': 'Trace Output',
+                    'questions': [
+                        {'id': 't1', 'label': 'out', 'input_type': 'number', '_answer': 42},
+                        {'id': 't2', 'label': 'branch', 'input_type': 'select', '_answer': 'if'},
+                    ],
+                },
+                {
+                    'id': 'p9', 'type': 'grid_output', 'title': 'Grid Output',
+                    'rows': 2, 'cols': 2, 'symbol': '*',
+                    '_expected_grid': [[1, 0], [1, 1]],
+                },
+            ],
+        }
+
+        good_answers = {
+            'p1': {'q1': 'b'},
+            'p2': {'lines': ['#include <stdio.h>', '#include <stdio.h>']},
+            'p3': {'i1': 'ok', 'i2': 'no'},
+            'p4': ['s1', 's2'],
+            'p5': {'b1': 'scanf'},
+            'p6': {'1': 'int x=5;'},
+            'p7': {'st1': {'x': '10', 'y': '3.50'}},
+            'p8': {'t1': '42', 't2': 'if'},
+            'p9': [[1, 0], [1, 1]],
+        }
+        res_ok = validate_clang_challenge(challenge, {'answers': good_answers})
+        self.assertTrue(res_ok['complete'])
+        self.assertTrue(res_ok['passed'])
+
+        # Missing one part -> incomplete
+        inc_answers = dict(good_answers)
+        del inc_answers['p9']
+        res_inc = validate_clang_challenge(challenge, {'answers': inc_answers})
+        self.assertFalse(res_inc['complete'])
+        self.assertFalse(res_inc['passed'])
+
+        # One wrong value -> complete but failed
+        bad_answers = json.loads(json.dumps(good_answers))
+        bad_answers['p9'] = [[1, 1], [1, 1]]
+        res_bad = validate_clang_challenge(challenge, {'answers': bad_answers})
+        self.assertTrue(res_bad['complete'])
+        self.assertFalse(res_bad['passed'])
+        self.assertIn('Grid Output', res_bad['error_message'])
+
+
+
 
 
 

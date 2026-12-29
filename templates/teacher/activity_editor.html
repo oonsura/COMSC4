@@ -254,6 +254,30 @@
         </div>
       </div>
 
+      <div class="row g-3 mb-3 align-items-end">
+        <div class="col-md-7">
+          <label class="form-label small fw-bold">บทเรียนที่เชื่อมโยง (แสดงปุ่มไปทำใบงานในหน้าบทเรียน)</label>
+          <select name="lesson_id" class="form-select form-select-sm fw-semibold">
+            <option value="">-- ไม่เชื่อมโยงบทเรียน --</option>
+            {% for ls in semester_lessons %}
+            <option value="{{ ls.id }}" {% if activity and activity.lesson_id == ls.id %}selected{% endif %}>
+              หน่วยที่ {{ ls.unit_number }}: {{ ls.title }}
+            </option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-5">
+          <input type="hidden" name="require_prev_activity_present" value="1">
+          <div class="form-check form-switch border rounded p-2 bg-warning-subtle border-warning-subtle">
+            <input class="form-check-input ms-0 me-2" type="checkbox" name="require_prev_activity" value="1" id="editorReqPrevChk"
+                   {% if activity and activity.require_prev_activity %}checked{% endif %}>
+            <label class="form-check-label small fw-bold text-dark" for="editorReqPrevChk">
+              <i class="bi bi-lock-fill text-warning me-1"></i>ต้องส่งกิจกรรมก่อนหน้าก่อนจึงทำได้
+            </label>
+          </div>
+        </div>
+      </div>
+
       <!-- ปีการศึกษา นามสกุลไฟล์ที่อนุญาต และแหล่งเก็บไฟล์ (Local / Google Drive Folder พร้อมตรวจสอบก่อนอนุมัติ) -->
       <div class="row g-3 mb-3 p-3 border rounded-3 bg-light" id="fileStorageConfigBox">
         <div class="col-md-2">

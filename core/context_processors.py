@@ -182,7 +182,7 @@ def _get_shared_activities(cur_yr, cur_sem):
     if acts is None:
         acts = list(
             LearningActivity.objects.filter(academic_year=cur_yr, semester=cur_sem)
-            .select_related('score_period')
+            .select_related('score_period', 'lesson')
             .order_by('score_period__order_no', 'order_no', 'id')
         )
         cache.set(cache_key, acts, CONTEXT_CACHE_TTL)
@@ -385,8 +385,19 @@ def site_context(request):
             ).values_list('activity_id', flat=True)
         )
         period_buckets = {}
-        for act in nav_activities:
+        for idx, act in enumerate(nav_activities):
             act.is_submitted_by_me = (act.id in submitted_ids)
+            if (
+                act.require_prev_activity
+                and not act.is_submitted_by_me
+                and idx > 0
+                and nav_activities[idx - 1].id not in submitted_ids
+            ):
+                act.is_prereq_locked = True
+                act.prereq_prev_activity = nav_activities[idx - 1]
+            else:
+                act.is_prereq_locked = False
+                act.prereq_prev_activity = None
             sp = act.score_period
             pkey = sp.id if sp else 0
             if pkey not in period_buckets:

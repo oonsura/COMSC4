@@ -30,6 +30,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 
+from .clang_worksheets import get_student_variant_index, sanitize_challenge_for_client
 from .eduprint_client import (
     get_eduprint_client,
     get_eduprint_config_summary,
@@ -893,6 +894,40 @@ def student_lessons_view(request):
     for lesson in lessons:
         lesson.my_access = my_access.get(lesson.id)
 
+    user_room = (request.user.room_code or '').strip() if request.user.is_student_role else ''
+    ordered_acts = [
+        act for act in LearningActivity.objects.filter(
+            academic_year=cur_yr, semester=cur_sem
+        ).select_related('score_period', 'lesson').order_by('score_period__order_no', 'order_no', 'id')
+        if (not request.user.is_student_role) or act.applies_to_room(user_room)
+    ]
+    submitted_act_ids = set(
+        ActivitySubmission.objects.filter(
+            student=request.user,
+            activity__academic_year=cur_yr,
+            activity__semester=cur_sem,
+        ).values_list('activity_id', flat=True)
+    ) if request.user.is_student_role else set()
+    acts_by_lesson = {}
+    for idx_a, act in enumerate(ordered_acts):
+        act.is_submitted_by_me = (act.id in submitted_act_ids)
+        if (
+            request.user.is_student_role
+            and act.require_prev_activity
+            and not act.is_submitted_by_me
+            and idx_a > 0
+            and ordered_acts[idx_a - 1].id not in submitted_act_ids
+        ):
+            act.is_prereq_locked = True
+            act.prereq_prev_activity = ordered_acts[idx_a - 1]
+        else:
+            act.is_prereq_locked = False
+            act.prereq_prev_activity = None
+        if act.lesson_id:
+            acts_by_lesson.setdefault(act.lesson_id, []).append(act)
+    for lesson in lessons:
+        lesson.linked_activities = acts_by_lesson.get(lesson.id, [])
+
     return render(request, 'student/lessons.html', {
         'lessons': lessons,
         'current_lesson': current_lesson,
@@ -1056,10 +1091,19 @@ def student_activities_view(request):
             messages.success(request, f'ส่งคำร้องขอส่งงานล่าช้าสำหรับ "{act.title}" เรียบร้อยแล้ว กรุณารอครูผู้สอนอนุมัติ')
             return redirect('core:student_activities')
 
-        access = get_student_activity_access(act, request.user)
+        submitted_ids_set = set(
+            ActivitySubmission.objects.filter(
+                student=request.user,
+                activity__academic_year=cur_yr,
+                activity__semester=cur_sem,
+            ).values_list('activity_id', flat=True)
+        )
+        access = get_student_activity_access(
+            act, request.user, ordered_activities=activities, submitted_ids=submitted_ids_set
+        )
         if access['is_locked']:
             messages.error(request, f'ไม่สามารถส่งหรือแก้ไขงาน "{act.title}" ได้: {access["lock_reason"]}')
-            return redirect('core:student_activities')
+            return redirect(f'/student/activities/?activity_id={act.id}')
 
         work_title = (request.POST.get('work_title') or '').strip()
         work_text = (request.POST.get('work_text') or '').strip()
@@ -1206,6 +1250,7 @@ def student_activities_view(request):
     student_room_total = room_students_qs.count()
 
     my_subs = {s.activity_id: s for s in ActivitySubmission.objects.filter(student=request.user)}
+    submitted_ids_set = set(my_subs.keys())
     pending_activities = []
 
     for act in activities:
@@ -1214,7 +1259,9 @@ def student_activities_view(request):
             sub_q = sub_q.filter(student__room_code=user_room)
         act.room_submitted_count = sub_q.count()
         act.room_total_students = student_room_total
-        act.access = get_student_activity_access(act, request.user)
+        act.access = get_student_activity_access(
+            act, request.user, ordered_activities=activities, submitted_ids=submitted_ids_set
+        )
         act.revealed_answers = list(act.answer_key_items.filter(is_revealed=True).order_by('order_no', 'id'))
         act.my_sub = my_subs.get(act.id)
         act.qa_questions = act.get_qa_questions_list()
@@ -1340,13 +1387,25 @@ def _get_or_init_interactive_ws_state(act, student):
         challenge = json.loads(state.challenge_json or '{}')
     except Exception:
         challenge = {}
-    needs_upgrade = (
-        not isinstance(challenge, dict)
-        or challenge.get('type') != act.interactive_worksheet
-        or (act.interactive_worksheet == LearningActivity.WS_BINARY_SEARCH and challenge.get('round_mode') != 'ceil' and not state.is_passed)
-    )
+    is_clang = str(act.interactive_worksheet or '').startswith('clang_')
+    if is_clang:
+        expected_variant = get_student_variant_index(student, act)
+        needs_upgrade = (
+            not isinstance(challenge, dict)
+            or challenge.get('type') != 'clang_multi'
+            or challenge.get('ws_code') != act.interactive_worksheet
+            or (not state.is_passed and challenge.get('variant_index') != expected_variant)
+        )
+    else:
+        needs_upgrade = (
+            not isinstance(challenge, dict)
+            or challenge.get('type') != act.interactive_worksheet
+            or (act.interactive_worksheet == LearningActivity.WS_BINARY_SEARCH and challenge.get('round_mode') != 'ceil' and not state.is_passed)
+        )
     if needs_upgrade:
-        challenge = generate_interactive_worksheet_challenge(act.interactive_worksheet)
+        challenge = generate_interactive_worksheet_challenge(
+            act.interactive_worksheet, student=student, activity=act
+        )
         state.challenge_json = json.dumps(challenge, ensure_ascii=False)
         state.is_passed = False
         state.passed_at = None
@@ -1364,14 +1423,15 @@ def api_activity_ws_state(request, activity_id):
     if request.user.is_student_role and not act.applies_to_room(user_room):
         return JsonResponse({'ok': False, 'error': 'ใบงานนี้ไม่ได้กำหนดสำหรับห้องเรียนของคุณ'}, status=403)
 
+    access = get_student_activity_access(act, request.user)
+    prereq_prev = access.get('prereq_prev_activity')
     state, challenge = _get_or_init_interactive_ws_state(act, request.user)
     sub = ActivitySubmission.objects.filter(activity=act, student=request.user).first()
-    access = get_student_activity_access(act, request.user)
     return JsonResponse({
         'ok': True,
         'activity_id': act.id,
         'ws_type': act.interactive_worksheet,
-        'challenge': challenge,
+        'challenge': sanitize_challenge_for_client(challenge),
         'attempt_count': state.attempt_count,
         'wrong_count': state.wrong_count,
         'is_passed': state.is_passed,
@@ -1380,6 +1440,9 @@ def api_activity_ws_state(request, activity_id):
         'submitted_at': timezone.localtime(sub.submitted_at).strftime('%d/%m/%Y %H:%M') if sub else '',
         'is_locked': bool(access['is_locked']),
         'lock_reason': access.get('lock_reason', ''),
+        'is_prereq_locked': bool(access.get('is_prereq_locked')),
+        'prereq_prev_activity_id': prereq_prev.id if prereq_prev else None,
+        'prereq_prev_activity_title': prereq_prev.title if prereq_prev else '',
     })
 
 
@@ -1420,7 +1483,9 @@ def api_activity_ws_submit(request, activity_id):
             state.wrong_count += 1
             state.is_passed = False
             state.passed_at = None
-            new_challenge = generate_interactive_worksheet_challenge(act.interactive_worksheet)
+            new_challenge = generate_interactive_worksheet_challenge(
+                act.interactive_worksheet, student=request.user, activity=act, prev_challenge=challenge
+            )
             state.challenge_json = json.dumps(new_challenge, ensure_ascii=False)
             state.save()
             return JsonResponse({
@@ -1430,7 +1495,7 @@ def api_activity_ws_submit(request, activity_id):
                 'message': result.get('error_message') or 'คำตอบยังไม่ถูกต้อง ระบบสุ่มโจทย์ใหม่ให้แล้ว',
                 'attempt_count': state.attempt_count,
                 'wrong_count': state.wrong_count,
-                'challenge': new_challenge,
+                'challenge': sanitize_challenge_for_client(new_challenge),
             })
 
         state.is_passed = True
@@ -3835,6 +3900,14 @@ def teacher_activity_editor_view(request, activity_id=None):
             activity.qa_questions_json = json.dumps(built_qs, ensure_ascii=False)
         activity.activity_type = atype
         activity.interactive_worksheet = ws_type
+        if 'lesson_id' in request.POST:
+            raw_lesson_id = (request.POST.get('lesson_id') or '').strip()
+            if raw_lesson_id.isdigit():
+                activity.lesson = LessonContent.objects.filter(pk=int(raw_lesson_id)).first()
+            else:
+                activity.lesson = None
+        if 'require_prev_activity_present' in request.POST or 'require_prev_activity' in request.POST:
+            activity.require_prev_activity = (request.POST.get('require_prev_activity') == '1')
         activity.academic_year = academic_year or get_current_academic_year()
         if new_period and new_period.semester:
             activity.semester = new_period.semester
@@ -4022,6 +4095,7 @@ def teacher_activity_editor_view(request, activity_id=None):
         'all_periods': ScorePeriod.objects.filter(academic_year=act_year, semester=act_sem).order_by('order_no', 'id'),
         'activity_types': LearningActivity.TYPE_CHOICES,
         'interactive_worksheet_choices': LearningActivity.INTERACTIVE_WORKSHEET_CHOICES,
+        'semester_lessons': LessonContent.objects.filter(academic_year=act_year, semester=act_sem).order_by('unit_number', 'id'),
         'storage_choices': LearningActivity.STORAGE_CHOICES,
         'default_academic_year': get_current_academic_year(),
         'default_gdrive_url': SystemSetting.get().gdrive_default_folder_url,

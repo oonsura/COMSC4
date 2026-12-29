@@ -27,7 +27,26 @@
         <span class="badge bg-info text-dark"><i class="bi bi-cpu me-1"></i>{{ lesson.get_interactive_module_display }}</span>
       {% endif %}
     </div>
-    <span class="small text-muted">{{ lesson.created_at|date:"d/m/Y" }}</span>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      {% if lesson.linked_activities %}
+        {% with la=lesson.linked_activities.0 %}
+          {% if la.is_submitted_by_me %}
+            <a href="{% url 'core:student_activities' %}?activity_id={{ la.id }}" class="btn btn-sm btn-outline-success fw-bold">
+              <i class="bi bi-check-circle-fill me-1"></i>ดูใบงานที่ส่งแล้ว
+            </a>
+          {% elif la.is_prereq_locked and la.prereq_prev_activity %}
+            <a href="{% url 'core:student_activities' %}?activity_id={{ la.prereq_prev_activity.id }}" class="btn btn-sm btn-warning fw-bold text-dark">
+              <i class="bi bi-lock-fill me-1"></i>ไปทำใบงานก่อนหน้า
+            </a>
+          {% else %}
+            <a href="{% url 'core:student_activities' %}?activity_id={{ la.id }}" class="btn btn-sm btn-success fw-bold">
+              <i class="bi bi-easel2-fill me-1"></i>ไปทำใบงาน / กิจกรรม
+            </a>
+          {% endif %}
+        {% endwith %}
+      {% endif %}
+      <span class="small text-muted">{{ lesson.created_at|date:"d/m/Y" }}</span>
+    </div>
   </div>
   <div class="card-body">
     {% if lesson.summary %}
@@ -86,6 +105,54 @@
     {% if lesson.interactive_module %}
       {% url 'core:api_lesson_track' lesson.id as lesson_track_url %}
       {% include 'components/_algo_interactive_lab.html' with algo_type=lesson.interactive_module track_url=lesson_track_url %}
+    {% endif %}
+
+    {% if lesson.linked_activities %}
+    <div class="card border border-2 border-success-subtle bg-success-subtle bg-opacity-10 mt-3 mb-3">
+      <div class="card-body py-3">
+        <h6 class="fw-bold text-success mb-2">
+          <i class="bi bi-easel2-fill me-1"></i>ใบงาน / กิจกรรมประจำบทเรียนนี้ ({{ lesson.linked_activities|length }})
+        </h6>
+        <div class="d-flex flex-column gap-2">
+          {% for la in lesson.linked_activities %}
+          <div class="bg-white border rounded-3 p-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div>
+              <div class="fw-bold text-dark">{{ la.title }}</div>
+              <div class="small text-muted">
+                คะแนนเต็ม {{ la.max_score|floatformat:0 }} คะแนน
+                {% if la.is_submitted_by_me %}
+                  · <span class="badge bg-success"><i class="bi bi-check-circle-fill me-1"></i>ส่งแล้ว</span>
+                {% elif la.is_prereq_locked and la.prereq_prev_activity %}
+                  · <span class="badge bg-warning text-dark"><i class="bi bi-lock-fill me-1"></i>ต้องส่งกิจกรรมก่อนหน้าก่อน</span>
+                  <div class="text-danger mt-1">ต้องส่ง "{{ la.prereq_prev_activity.title }}" ให้เสร็จก่อน จึงจะทำใบงานนี้ได้</div>
+                {% else %}
+                  · <span class="badge bg-primary-subtle text-primary border border-primary-subtle">พร้อมทำ</span>
+                {% endif %}
+              </div>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+              {% if la.is_submitted_by_me %}
+                <a href="{% url 'core:student_activities' %}?activity_id={{ la.id }}" class="btn btn-sm btn-outline-success fw-bold">
+                  <i class="bi bi-check-circle-fill me-1"></i>ดูใบงานที่ส่งแล้ว
+                </a>
+              {% elif la.is_prereq_locked and la.prereq_prev_activity %}
+                <a href="{% url 'core:student_activities' %}?activity_id={{ la.prereq_prev_activity.id }}" class="btn btn-sm btn-primary fw-bold">
+                  <i class="bi bi-arrow-right-circle me-1"></i>ไปทำกิจกรรมก่อนหน้า
+                </a>
+                <a href="{% url 'core:student_activities' %}?activity_id={{ la.id }}" class="btn btn-sm btn-outline-secondary">
+                  <i class="bi bi-lock-fill me-1"></i>ดูรายละเอียด
+                </a>
+              {% else %}
+                <a href="{% url 'core:student_activities' %}?activity_id={{ la.id }}" class="btn btn-sm btn-success fw-bold px-3">
+                  <i class="bi bi-pencil-square me-1"></i>ไปทำใบงาน / กิจกรรม: {{ la.title|truncatechars:36 }}
+                </a>
+              {% endif %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
     {% endif %}
 
     {% if lesson.active_quizzes %}
@@ -150,6 +217,17 @@
         <div class="d-flex flex-wrap gap-1">
           {% if lesson.youtube_embed_url %}<span class="badge bg-danger"><i class="bi bi-youtube me-1"></i>วิดีโอ YouTube</span>{% endif %}
           {% if lesson.interactive_module %}<span class="badge bg-info-subtle text-info-emphasis border"><i class="bi bi-cpu me-1"></i>มีชุดจำลอง</span>{% endif %}
+          {% if lesson.linked_activities %}
+            {% with la=lesson.linked_activities.0 %}
+              {% if user.role == 'student' and la.is_submitted_by_me %}
+                <span class="badge bg-success"><i class="bi bi-check-circle-fill me-1"></i>ส่งใบงานแล้ว</span>
+              {% elif user.role == 'student' and la.is_prereq_locked %}
+                <span class="badge bg-secondary"><i class="bi bi-lock-fill me-1"></i>มีใบงาน (รอลำดับก่อนหน้า)</span>
+              {% else %}
+                <span class="badge bg-warning text-dark"><i class="bi bi-easel2-fill me-1"></i>มีใบงาน/กิจกรรม</span>
+              {% endif %}
+            {% endwith %}
+          {% endif %}
           {% if lesson.active_quizzes %}<span class="badge bg-success-subtle text-success-emphasis border"><i class="bi bi-ui-checks-grid me-1"></i>แบบทดสอบ {{ lesson.active_quizzes|length }} ชุด</span>{% endif %}
           {% if user.role == 'student' %}
             {% if lesson.my_access and lesson.my_access.view_count %}

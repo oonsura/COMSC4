@@ -2622,8 +2622,50 @@ def recalculate_period_students_scores(period):
 # =============================================================================
 # 9. สิทธิ์ส่งงาน / คำร้องขยายเวลา (ปิดภายใน 2 วัน) / ให้คะแนนลดสัดส่วน
 # =============================================================================
-def get_student_activity_access(activity, student):
-    """ตรวจสอบว่านักเรียนคนนี้ยังส่งหรือแก้ไขใบงานนี้ได้หรือไม่ (คำร้องอนุมัติจะเปิดสิทธิ์เฉพาะรายคน)"""
+def get_student_activity_prereq_status(activity, student, ordered_activities=None, submitted_ids=None):
+    """ตรวจสอบว่ากิจกรรมนี้ติดเงื่อนไขต้องส่งกิจกรรมก่อนหน้าหรือไม่"""
+    if (
+        not student
+        or not getattr(student, 'is_student_role', False)
+        or not getattr(activity, 'require_prev_activity', False)
+    ):
+        return {'is_prereq_locked': False, 'prev_activity': None, 'lock_reason': ''}
+
+    if submitted_ids is None:
+        submitted_ids = set(
+            ActivitySubmission.objects.filter(
+                student=student,
+                activity__academic_year=activity.academic_year,
+                activity__semester=activity.semester,
+            ).values_list('activity_id', flat=True)
+        )
+    if activity.id in submitted_ids:
+        return {'is_prereq_locked': False, 'prev_activity': None, 'lock_reason': ''}
+
+    if ordered_activities is None:
+        user_rc = (getattr(student, 'room_code', '') or '').strip()
+        ordered_activities = [
+            a for a in LearningActivity.objects.filter(
+                academic_year=activity.academic_year,
+                semester=activity.semester,
+            ).select_related('score_period').order_by('score_period__order_no', 'order_no', 'id')
+            if a.applies_to_room(user_rc)
+        ]
+
+    pos = next((i for i, a in enumerate(ordered_activities) if a.id == activity.id), None)
+    if pos is not None and pos > 0:
+        prev_act = ordered_activities[pos - 1]
+        if prev_act.id not in submitted_ids:
+            return {
+                'is_prereq_locked': True,
+                'prev_activity': prev_act,
+                'lock_reason': f'กรุณาทำและส่งกิจกรรมก่อนหน้า "{prev_act.title}" ให้เสร็จก่อน จึงจะสามารถทำกิจกรรมนี้ได้',
+            }
+    return {'is_prereq_locked': False, 'prev_activity': None, 'lock_reason': ''}
+
+
+def get_student_activity_access(activity, student, ordered_activities=None, submitted_ids=None):
+    """ตรวจสอบว่านักเรียนคนนี้ยังส่งหรือแก้ไขใบงานนี้ได้หรือไม่ (รวมตรวจลำดับก่อนหน้า)"""
     now = timezone.now()
     active_ext = (
         ActivityExtensionRequest.objects.filter(
@@ -2640,9 +2682,26 @@ def get_student_activity_access(activity, student):
         .order_by('-created_at', '-id')
         .first()
     )
+
+    prereq = get_student_activity_prereq_status(
+        activity, student, ordered_activities=ordered_activities, submitted_ids=submitted_ids
+    )
+    if prereq['is_prereq_locked']:
+        return {
+            'is_locked': True,
+            'is_prereq_locked': True,
+            'prereq_prev_activity': prereq['prev_activity'],
+            'lock_reason': prereq['lock_reason'],
+            'active_ext': None,
+            'latest_ext': latest_ext,
+            'is_extended': False,
+        }
+
     if active_ext:
         return {
             'is_locked': False,
+            'is_prereq_locked': False,
+            'prereq_prev_activity': None,
             'lock_reason': '',
             'active_ext': active_ext,
             'latest_ext': latest_ext,
@@ -2652,6 +2711,8 @@ def get_student_activity_access(activity, student):
     if activity.has_revealed_answers:
         return {
             'is_locked': True,
+            'is_prereq_locked': False,
+            'prereq_prev_activity': None,
             'lock_reason': 'ครูเปิดเฉลยใบงานแล้ว ไม่สามารถส่งหรือแก้ไขงานได้',
             'active_ext': None,
             'latest_ext': latest_ext,
@@ -2660,6 +2721,8 @@ def get_student_activity_access(activity, student):
     if not activity.is_active:
         return {
             'is_locked': True,
+            'is_prereq_locked': False,
+            'prereq_prev_activity': None,
             'lock_reason': 'ใบงานนี้ปิดรับการส่งงานแล้ว',
             'active_ext': None,
             'latest_ext': latest_ext,
@@ -2668,6 +2731,8 @@ def get_student_activity_access(activity, student):
     if activity.due_date and now > activity.due_date:
         return {
             'is_locked': True,
+            'is_prereq_locked': False,
+            'prereq_prev_activity': None,
             'lock_reason': 'เลยกำหนดส่งงานแล้ว',
             'active_ext': None,
             'latest_ext': latest_ext,
@@ -2675,6 +2740,8 @@ def get_student_activity_access(activity, student):
         }
     return {
         'is_locked': False,
+        'is_prereq_locked': False,
+        'prereq_prev_activity': None,
         'lock_reason': '',
         'active_ext': None,
         'latest_ext': latest_ext,
@@ -5840,6 +5907,8 @@ def ensure_video_worksheets_from_lessons(academic_year=None, semester=None, crea
         act = LearningActivity.objects.create(
             title=act_title[:200],
             order_no=lesson.unit_number,
+            lesson=lesson,
+            require_prev_activity=(sem == '1'),
             description=desc_text,
             content_html=content_html,
             qa_questions_json=json.dumps(qa_items_json, ensure_ascii=False),
@@ -6095,8 +6164,13 @@ def _gen_unsorted_unique_8(exclude_tuple=None):
     return nums
 
 
-def generate_interactive_worksheet_challenge(ws_type):
-    """สร้างชุดโจทย์สุ่มใหม่สำหรับใบงานอัตโนมัติ (ไม่ใส่เฉลยลงใน challenge)"""
+def generate_interactive_worksheet_challenge(ws_type, student=None, activity=None, prev_challenge=None):
+    """สร้างชุดโจทย์สุ่มใหม่สำหรับใบงานอัตโนมัติ (ไม่ใส่เฉลยลงใน challenge สำหรับภาค 2; ภาค 1 sanitize ก่อนส่ง client)"""
+    if str(ws_type or '').startswith('clang_'):
+        from .clang_worksheets import generate_clang_challenge
+        return generate_clang_challenge(
+            ws_type, student=student, activity=activity, prev_challenge=prev_challenge
+        )
     if ws_type in (
         LearningActivity.WS_SORTING_BUBBLE,
         LearningActivity.WS_SORTING_SELECTION,
@@ -6217,6 +6291,9 @@ def generate_interactive_worksheet_challenge(ws_type):
 def validate_interactive_worksheet_submission(challenge, payload):
     """ตรวจสอบคำตอบจากนักเรียนบนเซิร์ฟเวอร์ (ต้องกรอกครบและถูกต้อง 100%)"""
     ws_type = (challenge or {}).get('type') or ''
+    if ws_type == 'clang_multi':
+        from .clang_worksheets import validate_clang_challenge
+        return validate_clang_challenge(challenge, payload)
     payload = payload if isinstance(payload, dict) else {}
 
     if ws_type in (
