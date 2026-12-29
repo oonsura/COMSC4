@@ -4251,6 +4251,11 @@ def copy_lessons_and_activities_to_academic_year(
             if clean_lids else LessonContent.objects.none()
         )
 
+    lesson_map = {
+        existing_l.copied_from_id: existing_l
+        for existing_l in LessonContent.objects.filter(academic_year=tgt_yr, copied_from__isnull=False)
+    }
+
     for orig in lessons_qs:
         if not allow_duplicate and LessonContent.objects.filter(academic_year=tgt_yr, copied_from=orig).exists():
             lessons_skipped += 1
@@ -4276,6 +4281,7 @@ def copy_lessons_and_activities_to_academic_year(
         if pdf_name and pdf_cf:
             new_lesson.document_pdf.save(pdf_name, pdf_cf, save=False)
         new_lesson.save()
+        lesson_map[orig.id] = new_lesson
         lessons_copied += 1
         created_lesson_ids.append(new_lesson.id)
 
@@ -4284,13 +4290,18 @@ def copy_lessons_and_activities_to_academic_year(
             renumber_lessons_units(tgt_yr, semester=sem_val)
 
     cur_sem = get_current_semester()
-    target_periods = list(ScorePeriod.objects.filter(academic_year=tgt_yr, semester=cur_sem).order_by('order_no', 'id'))
-    period_by_order = {p.order_no: p for p in target_periods}
-    period_by_name = {p.name: p for p in target_periods}
+    all_tgt_periods = list(ScorePeriod.objects.filter(academic_year=tgt_yr).order_by('semester', 'order_no', 'id'))
+    periods_by_sem_order = {}
+    periods_by_sem_name = {}
+    first_period_by_sem = {}
+    for p in all_tgt_periods:
+        p_sem = (p.semester or '').strip() or cur_sem
+        periods_by_sem_order.setdefault((p_sem, p.order_no), p)
+        periods_by_sem_name.setdefault((p_sem, p.name), p)
+        first_period_by_sem.setdefault(p_sem, p)
     explicit_period = None
     if target_period_id and str(target_period_id).isdigit():
         explicit_period = ScorePeriod.objects.filter(pk=int(target_period_id), academic_year=tgt_yr).first()
-    fallback_period = explicit_period or (target_periods[0] if target_periods else get_active_score_period(tgt_yr, semester=cur_sem))
 
     if activity_ids is None:
         acts_qs = LearningActivity.objects.filter(academic_year=src_yr).select_related('score_period').order_by('order_no', 'id')
@@ -4307,30 +4318,37 @@ def copy_lessons_and_activities_to_academic_year(
         if not allow_duplicate and LearningActivity.objects.filter(academic_year=tgt_yr, copied_from=orig_act).exists():
             activities_skipped += 1
             continue
+        orig_sem = (getattr(orig_act, 'semester', '') or '').strip() or (
+            getattr(orig_act.score_period, 'semester', '') if orig_act.score_period else cur_sem
+        ) or cur_sem
         if explicit_period:
             mapped_period = explicit_period
             next_ord = (
                 LearningActivity.objects.filter(academic_year=tgt_yr, score_period=mapped_period).aggregate(m=Max('order_no'))['m'] or 0
             ) + 1
         else:
-            mapped_period = fallback_period
+            mapped_period = None
             if orig_act.score_period:
                 mapped_period = (
-                    period_by_order.get(orig_act.score_period.order_no)
-                    or period_by_name.get(orig_act.score_period.name)
-                    or fallback_period
+                    periods_by_sem_order.get((orig_sem, orig_act.score_period.order_no))
+                    or periods_by_sem_name.get((orig_sem, orig_act.score_period.name))
                 )
+            if mapped_period is None:
+                mapped_period = first_period_by_sem.get(orig_sem) or get_active_score_period(tgt_yr, semester=orig_sem)
             next_ord = orig_act.order_no
+        mapped_lesson = lesson_map.get(orig_act.lesson_id) if orig_act.lesson_id else None
         new_act = LearningActivity(
             title=orig_act.title,
             order_no=next_ord,
+            lesson=mapped_lesson,
+            require_prev_activity=bool(getattr(orig_act, 'require_prev_activity', False)),
             description=orig_act.description,
             content_html=orig_act.content_html,
             pdf_display_mode=orig_act.pdf_display_mode,
             activity_type=orig_act.activity_type,
             interactive_worksheet=orig_act.interactive_worksheet,
             academic_year=tgt_yr,
-            semester=getattr(mapped_period, 'semester', '') or getattr(orig_act, 'semester', '') or cur_sem,
+            semester=getattr(mapped_period, 'semester', '') or orig_sem,
             allowed_file_extensions=orig_act.allowed_file_extensions,
             storage_destination=orig_act.storage_destination,
             gdrive_folder_url=orig_act.gdrive_folder_url,
@@ -6166,8 +6184,8 @@ def _gen_unsorted_unique_8(exclude_tuple=None):
 
 def generate_interactive_worksheet_challenge(ws_type, student=None, activity=None, prev_challenge=None):
     """สร้างชุดโจทย์สุ่มใหม่สำหรับใบงานอัตโนมัติ (ไม่ใส่เฉลยลงใน challenge สำหรับภาค 2; ภาค 1 sanitize ก่อนส่ง client)"""
-    if str(ws_type or '').startswith('clang_'):
-        from .clang_worksheets import generate_clang_challenge
+    from .clang_worksheets import is_multipart_worksheet, generate_clang_challenge
+    if is_multipart_worksheet(ws_type):
         return generate_clang_challenge(
             ws_type, student=student, activity=activity, prev_challenge=prev_challenge
         )
@@ -6575,9 +6593,15 @@ def ensure_period2_interactive_worksheets(academic_year=None, created_by=None):
     max_ord = (
         LearningActivity.objects.filter(academic_year=yr, semester='2', score_period=p2).aggregate(m=Max('order_no'))['m'] or 0
     )
+    _UPGRADED_EQUIV = {
+        LearningActivity.WS_LEAP_YEAR: LearningActivity.WS_SEM2_LEAP_YEAR,
+        LearningActivity.WS_LINEAR_SEARCH: LearningActivity.WS_SEM2_LINEAR_SEARCH,
+        LearningActivity.WS_BINARY_SEARCH: LearningActivity.WS_SEM2_BINARY_SEARCH,
+    }
     created = []
     for meta in PERIOD2_INTERACTIVE_WORKSHEETS_META:
-        if meta['ws_type'] in existing_ws:
+        ws_code = meta['ws_type']
+        if ws_code in existing_ws or _UPGRADED_EQUIV.get(ws_code) in existing_ws:
             continue
         max_ord += 1
         act = LearningActivity.objects.create(

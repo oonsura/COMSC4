@@ -106,7 +106,7 @@
     </div>
     {% if learning_path_next %}
     <a href="{% url 'core:student_activities' %}?activity_id={{ learning_path_next.activity_id }}" class="btn btn-sm btn-success fw-bold">
-      <i class="bi bi-play-circle-fill me-1"></i>ไปด่านปัจจุบัน: ด่านที่ {{ learning_path_next.order_no }}
+      <i class="bi bi-play-circle-fill me-1"></i>ไปด่านปัจจุบัน: ด่านที่ {{ learning_path_next.step_no|default:learning_path_next.order_no }}
     </a>
     {% else %}
     <span class="badge bg-success fs-6"><i class="bi bi-trophy-fill me-1"></i>พิชิตครบทุกด่านแล้ว!</span>
@@ -120,16 +120,18 @@
       {% for node in learning_path %}
       <div class="col-6 col-sm-4 col-md-3 col-xl-2">
         <a href="{% if node.status == 'locked' and node.lesson_id %}{% url 'core:student_lessons' %}?lesson_id={{ node.lesson_id }}{% else %}{% url 'core:student_activities' %}?activity_id={{ node.activity_id }}{% endif %}"
-           class="d-block text-decoration-none border rounded-3 p-2 h-100 text-center {% if node.status == 'done' %}bg-success-subtle border-success text-success-emphasis{% elif node.status == 'current' %}bg-primary-subtle border-primary border-2 text-primary-emphasis shadow-sm{% else %}bg-light border-secondary-subtle text-muted{% endif %}">
+           class="d-block text-decoration-none border rounded-3 p-2 h-100 text-center {% if node.status == 'done' %}bg-success-subtle border-success text-success-emphasis{% elif node.status == 'current' %}bg-primary-subtle border-primary border-2 text-primary-emphasis shadow-sm{% elif node.status == 'open' %}bg-white border-info text-dark{% else %}bg-light border-secondary-subtle text-muted{% endif %}">
           <div class="fw-bold small">
             {% if node.status == 'done' %}
               <i class="bi bi-check-circle-fill text-success me-1"></i>
             {% elif node.status == 'current' %}
               <i class="bi bi-play-circle-fill text-primary me-1"></i>
+            {% elif node.status == 'open' %}
+              <i class="bi bi-circle text-info me-1"></i>
             {% else %}
               <i class="bi bi-lock-fill text-secondary me-1"></i>
             {% endif %}
-            ด่าน {{ node.order_no }}
+            ด่าน {{ node.step_no|default:node.order_no }}
           </div>
           <div class="text-truncate" style="font-size:0.7rem;" title="{{ node.title }}">{{ node.title }}</div>
         </a>

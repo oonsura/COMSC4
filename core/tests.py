@@ -12215,8 +12215,8 @@ class SetABModernLearningTests(TestCase):
         r_dash = cs.get(reverse('core:student_dashboard'))
         self.assertEqual(r_dash.status_code, 200)
         self.assertContains(r_dash, 'แผนที่การเรียนรู้')
-        self.assertContains(r_dash, 'ด่าน 4')
-        self.assertContains(r_dash, 'ด่าน 5')
+        self.assertContains(r_dash, 'ด่าน 1')
+        self.assertContains(r_dash, 'ด่าน 2')
 
         ct = Client()
         ct.force_login(self.teacher)
@@ -12259,6 +12259,381 @@ class SetABModernLearningTests(TestCase):
         self.assertEqual(r5.status_code, 200)
         self.assertContains(r5, 'data-clang-playground')
         self.assertContains(r5, 'clang_mini_playground.js')
+
+
+class Semester2UpgradedActivitiesTests(TestCase):
+    """Test upgraded Semester 2 non-sorting multi-part activities (3 topics x 3 variants) and sorting preservation."""
+
+    @classmethod
+    def setUpTestData(cls):
+        from core.models import Classroom, LearningActivity, LessonContent, ScorePeriod, SystemSetting, User
+
+        cls.room = Classroom.objects.create(code='01', name='ม.4/1')
+        s = SystemSetting.get()
+        s.current_academic_year = '2569'
+        s.current_semester = '2'
+        s.set_semester_rooms('2', ['01'])
+        s.save()
+
+        cls.teacher = User.objects.create_user(
+            username='sem2_teacher',
+            password='pw',
+            role=User.ROLE_TEACHER,
+            first_name='ครู',
+            last_name='ทดสอบ',
+        )
+        cls.students = [
+            User.objects.create_user(
+                username=f'sem2_s{i}',
+                password='pw',
+                role=User.ROLE_STUDENT,
+                room_code='01',
+                class_number=i,
+                first_name=f'นักเรียน{i}',
+                last_name='ทดสอบ',
+            )
+            for i in (1, 2, 3)
+        ]
+
+        cls.period2 = ScorePeriod.objects.create(
+            academic_year='2569',
+            semester='2',
+            order_no=2,
+            name='ช่วงคะแนนที่ 2 (หลังกลางภาค)',
+            max_score=30.0,
+        )
+
+        cls.lessons = {
+            'linear_search': LessonContent.objects.create(
+                unit_number=1, title='การค้นหาข้อมูลแบบเรียงลำดับ',
+                interactive_module='linear_search', academic_year='2569', semester='2', is_published=True,
+            ),
+            'binary_search': LessonContent.objects.create(
+                unit_number=2, title='การค้นหาข้อมูลแบบเรียงทวิภาค',
+                interactive_module='binary_search', academic_year='2569', semester='2', is_published=True,
+            ),
+            'leap_year': LessonContent.objects.create(
+                unit_number=3, title='ปีอธิกสุรทิน',
+                interactive_module='leap_year', academic_year='2569', semester='2', is_published=True,
+            ),
+            'bubble_sort': LessonContent.objects.create(
+                unit_number=4, title='การเรียงลำดับแบบฟอง',
+                interactive_module='bubble_sort', academic_year='2569', semester='2', is_published=True,
+            ),
+            'selection_sort': LessonContent.objects.create(
+                unit_number=5, title='การเรียงลำดับแบบเลือก',
+                interactive_module='selection_sort', academic_year='2569', semester='2', is_published=True,
+            ),
+            'insertion_sort': LessonContent.objects.create(
+                unit_number=6, title='การเรียงลำดับแบบแทรก',
+                interactive_module='insertion_sort', academic_year='2569', semester='2', is_published=True,
+            ),
+        }
+
+        cls.acts_sorting = [
+            LearningActivity.objects.create(
+                title='ใบงานที่ 1: Bubble Sort', order_no=1, lesson=cls.lessons['bubble_sort'],
+                activity_type=LearningActivity.TYPE_QA, interactive_worksheet=LearningActivity.WS_SORTING_BUBBLE,
+                academic_year='2569', semester='2', score_period=cls.period2, max_score=5.0,
+            ),
+            LearningActivity.objects.create(
+                title='ใบงานที่ 2: Selection Sort', order_no=2, lesson=cls.lessons['selection_sort'],
+                activity_type=LearningActivity.TYPE_QA, interactive_worksheet=LearningActivity.WS_SORTING_SELECTION,
+                academic_year='2569', semester='2', score_period=cls.period2, max_score=5.0,
+            ),
+            LearningActivity.objects.create(
+                title='ใบงานที่ 3: Insertion Sort', order_no=3, lesson=cls.lessons['insertion_sort'],
+                activity_type=LearningActivity.TYPE_QA, interactive_worksheet=LearningActivity.WS_SORTING_INSERTION,
+                academic_year='2569', semester='2', score_period=cls.period2, max_score=5.0,
+            ),
+        ]
+
+        cls.acts_upgraded = [
+            LearningActivity.objects.create(
+                title='ใบงานที่ 4: ปีอธิกสุรทิน (พ.ศ. และ ค.ศ.)', order_no=4, lesson=cls.lessons['leap_year'],
+                activity_type=LearningActivity.TYPE_QA, interactive_worksheet=LearningActivity.WS_SEM2_LEAP_YEAR,
+                academic_year='2569', semester='2', score_period=cls.period2, max_score=5.0,
+            ),
+            LearningActivity.objects.create(
+                title='ใบงานที่ 5: Linear Search', order_no=5, lesson=cls.lessons['linear_search'],
+                activity_type=LearningActivity.TYPE_QA, interactive_worksheet=LearningActivity.WS_SEM2_LINEAR_SEARCH,
+                academic_year='2569', semester='2', score_period=cls.period2, max_score=5.0,
+            ),
+            LearningActivity.objects.create(
+                title='ใบงานที่ 6: Binary Search', order_no=6, lesson=cls.lessons['binary_search'],
+                activity_type=LearningActivity.TYPE_QA, interactive_worksheet=LearningActivity.WS_SEM2_BINARY_SEARCH,
+                academic_year='2569', semester='2', score_period=cls.period2, max_score=5.0,
+            ),
+        ]
+
+    def _assert_no_private_keys(self, obj):
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                self.assertFalse(str(k).startswith('_'), f'Leaked private key: {k}')
+                self._assert_no_private_keys(v)
+        elif isinstance(obj, list):
+            for item in obj:
+                self._assert_no_private_keys(item)
+
+    def test_all_nine_sem2_upgraded_variants_end_to_end(self):
+        import copy
+        from core.models import ActivityInteractiveState, ActivitySubmission
+
+        for act in self.acts_upgraded:
+            seen_variants = set()
+            for st in self.students:
+                cs = Client()
+                cs.force_login(st)
+
+                # Fetch state -> neighbor-safe variant & no leaked answer keys
+                r_state = cs.get(reverse('core:api_activity_ws_state', args=[act.id]))
+                self.assertEqual(r_state.status_code, 200)
+                data = r_state.json()
+                self.assertTrue(data['ok'])
+                self.assertFalse(data['video_gate_required'])
+                ch_client = data['challenge']
+                self.assertEqual(ch_client['type'], 'clang_multi')
+                self.assertEqual(ch_client['ws_code'], act.interactive_worksheet)
+                self._assert_no_private_keys(ch_client)
+                seen_variants.add(ch_client['variant_index'])
+
+                # Wrong answer -> reset=True & no submission created
+                state_obj = ActivityInteractiveState.objects.get(activity=act, student=st)
+                srv_ch = json.loads(state_obj.challenge_json)
+                good_ans = _build_correct_answers_from_challenge(srv_ch)
+                bad_ans = copy.deepcopy(good_ans)
+                # Flip first concept quiz answer
+                p1_id = srv_ch['parts'][0]['id']
+                first_q = srv_ch['parts'][0]['questions'][0]
+                wrong_choice = next(c['id'] for c in first_q['choices'] if c['id'] != first_q['_answer'])
+                bad_ans[p1_id][first_q['id']] = wrong_choice
+
+                r_bad = cs.post(
+                    reverse('core:api_activity_ws_submit', args=[act.id]),
+                    data=json.dumps({'answers': bad_ans}),
+                    content_type='application/json',
+                )
+                self.assertEqual(r_bad.status_code, 200)
+                bad_json = r_bad.json()
+                self.assertFalse(bad_json['passed'])
+                self.assertTrue(bad_json['reset'])
+                self._assert_no_private_keys(bad_json['challenge'])
+                self.assertFalse(ActivitySubmission.objects.filter(activity=act, student=st).exists())
+
+                # Correct answer on regenerated challenge -> passed=True & prelim_score=5.0
+                state_obj.refresh_from_db()
+                srv_ch2 = json.loads(state_obj.challenge_json)
+                good_ans2 = _build_correct_answers_from_challenge(srv_ch2)
+                r_ok = cs.post(
+                    reverse('core:api_activity_ws_submit', args=[act.id]),
+                    data=json.dumps({'answers': good_ans2}),
+                    content_type='application/json',
+                )
+                self.assertEqual(r_ok.status_code, 200)
+                ok_json = r_ok.json()
+                self.assertTrue(ok_json['passed'], f'{act.interactive_worksheet} v{ch_client["variant_index"]}: {ok_json}')
+                sub = ActivitySubmission.objects.get(activity=act, student=st)
+                self.assertEqual(sub.prelim_score, 5.0)
+                self.assertIn('ตอบคำถามความเข้าใจบทเรียน', sub.work_text)
+
+            # Consecutive class numbers 1,2,3 MUST receive all 3 distinct variants {0,1,2}
+            self.assertEqual(seen_variants, {0, 1, 2}, f'{act.interactive_worksheet} did not rotate all 3 variants')
+
+    def test_sem2_lessons_link_and_quick_reference_separation(self):
+        cs = Client()
+        cs.force_login(self.students[0])
+
+        # Sorting activities keep their original sorting_* worksheet codes and have lessons linked
+        for a in self.acts_sorting:
+            self.assertTrue(a.interactive_worksheet.startswith('sorting_'))
+            self.assertIsNotNone(a.lesson_id)
+
+        # Upgraded Semester 2 activity shows Algorithm Quick Reference (NOT C Quick Reference)
+        r_act = cs.get(reverse('core:student_activities') + f'?activity_id={self.acts_upgraded[1].id}')
+        self.assertEqual(r_act.status_code, 200)
+        self.assertContains(r_act, 'ดูสรุปหลักการอัลกอริทึม')
+        self.assertNotContains(r_act, 'ดูสรุปคำสั่งย่อภาษาซี')
+        self.assertContains(r_act, 'clang_worksheets.js')
+
+        # All Semester 2 lessons render HTTP 200 and link to their corresponding activity
+        for mod_key, lesson in self.lessons.items():
+            r_les = cs.get(reverse('core:student_lessons') + f'?lesson_id={lesson.id}')
+            self.assertEqual(r_les.status_code, 200)
+            linked_act = lesson.activities.first()
+            self.assertIsNotNone(linked_act, f'Lesson {mod_key} missing linked activity')
+            self.assertContains(r_les, f'activity_id={linked_act.id}')
+
+
+class AuditFixesRegressionTests(TestCase):
+    """Regression tests covering all 5 audit fixes."""
+
+    @classmethod
+    def setUpTestData(cls):
+        from core.models import AcademicYear, Classroom, LearningActivity, LessonContent, ScorePeriod, SystemSetting, User
+
+        cls.room = Classroom.objects.create(code='01', name='ม.4/1')
+        AcademicYear.objects.get_or_create(year='2569', defaults={'is_current': True})
+        s = SystemSetting.get()
+        s.current_academic_year = '2569'
+        s.current_semester = '2'
+        s.set_semester_rooms('1', ['01'])
+        s.set_semester_rooms('2', ['01'])
+        s.save()
+
+        cls.teacher = User.objects.create_user(username='aud_t', password='pw', role=User.ROLE_TEACHER)
+        cls.student = User.objects.create_user(
+            username='aud_s1', password='pw', role=User.ROLE_STUDENT,
+            room_code='01', class_number=1, academic_year='2569',
+            first_name='ทด', last_name='สอบ',
+        )
+
+        # Sem 1 periods & activities (require_prev_activity=True)
+        cls.s1_p1 = ScorePeriod.objects.create(academic_year='2569', semester='1', order_no=1, name='S1P1', max_score=20.0)
+        cls.s1_l1 = LessonContent.objects.create(unit_number=1, title='C1', academic_year='2569', semester='1', is_published=True)
+        cls.s1_l2 = LessonContent.objects.create(unit_number=2, title='C2', academic_year='2569', semester='1', is_published=True)
+        cls.s1_a1 = LearningActivity.objects.create(
+            title='C Act 1', order_no=1, lesson=cls.s1_l1, require_prev_activity=True,
+            activity_type=LearningActivity.TYPE_QA, interactive_worksheet=LearningActivity.WS_CLANG_01,
+            academic_year='2569', semester='1', score_period=cls.s1_p1, max_score=5.0,
+        )
+        cls.s1_a2 = LearningActivity.objects.create(
+            title='C Act 2', order_no=2, lesson=cls.s1_l2, require_prev_activity=True,
+            activity_type=LearningActivity.TYPE_QA, interactive_worksheet=LearningActivity.WS_CLANG_02,
+            academic_year='2569', semester='1', score_period=cls.s1_p1, max_score=5.0,
+        )
+
+        # Sem 2 periods & activities (require_prev_activity=False, duplicate order_no across periods)
+        cls.s2_p1 = ScorePeriod.objects.create(academic_year='2569', semester='2', order_no=1, name='S2P1', max_score=20.0)
+        cls.s2_p2 = ScorePeriod.objects.create(academic_year='2569', semester='2', order_no=2, name='S2P2', max_score=20.0)
+        cls.s2_l1 = LessonContent.objects.create(unit_number=1, title='Search', interactive_module='linear_search', academic_year='2569', semester='2', is_published=True)
+        cls.s2_a1 = LearningActivity.objects.create(
+            title='P1 Act 1', order_no=1, require_prev_activity=False,
+            activity_type=LearningActivity.TYPE_QA, academic_year='2569', semester='2', score_period=cls.s2_p1, max_score=5.0,
+        )
+        cls.s2_sort = [
+            LearningActivity.objects.create(
+                title='Sort Bubble', order_no=1, require_prev_activity=False,
+                activity_type=LearningActivity.TYPE_QA, interactive_worksheet=LearningActivity.WS_SORTING_BUBBLE,
+                academic_year='2569', semester='2', score_period=cls.s2_p2, max_score=5.0,
+            ),
+            LearningActivity.objects.create(
+                title='Sort Selection', order_no=2, require_prev_activity=False,
+                activity_type=LearningActivity.TYPE_QA, interactive_worksheet=LearningActivity.WS_SORTING_SELECTION,
+                academic_year='2569', semester='2', score_period=cls.s2_p2, max_score=5.0,
+            ),
+            LearningActivity.objects.create(
+                title='Sort Insertion', order_no=3, require_prev_activity=False,
+                activity_type=LearningActivity.TYPE_QA, interactive_worksheet=LearningActivity.WS_SORTING_INSERTION,
+                academic_year='2569', semester='2', score_period=cls.s2_p2, max_score=5.0,
+            ),
+        ]
+        cls.s2_leap = LearningActivity.objects.create(
+            title='Leap Upgraded', order_no=4, require_prev_activity=False,
+            activity_type=LearningActivity.TYPE_QA, interactive_worksheet=LearningActivity.WS_SEM2_LEAP_YEAR,
+            academic_year='2569', semester='2', score_period=cls.s2_p2, max_score=5.0,
+        )
+        cls.s2_ls = LearningActivity.objects.create(
+            title='Linear Upgraded', order_no=5, lesson=cls.s2_l1, require_prev_activity=False,
+            activity_type=LearningActivity.TYPE_QA, interactive_worksheet=LearningActivity.WS_SEM2_LINEAR_SEARCH,
+            academic_year='2569', semester='2', score_period=cls.s2_p2, max_score=5.0,
+        )
+        cls.s2_bs = LearningActivity.objects.create(
+            title='Binary Upgraded', order_no=6, require_prev_activity=False,
+            activity_type=LearningActivity.TYPE_QA, interactive_worksheet=LearningActivity.WS_SEM2_BINARY_SEARCH,
+            academic_year='2569', semester='2', score_period=cls.s2_p2, max_score=5.0,
+        )
+
+    def test_dashboard_learning_path_respects_prereq_and_unique_step_no(self):
+        from core.models import SystemSetting
+
+        cs = Client()
+        cs.force_login(self.student)
+
+        # Semester 2 (require_prev_activity=False): NO locked nodes, step_no = 1..7 unique
+        s = SystemSetting.get()
+        s.current_semester = '2'
+        s.save()
+        r2 = cs.get(reverse('core:student_dashboard'))
+        self.assertEqual(r2.status_code, 200)
+        lp2 = r2.context['learning_path']
+        self.assertEqual([n['step_no'] for n in lp2], list(range(1, len(lp2) + 1)))
+        self.assertEqual(lp2[0]['status'], 'current')
+        self.assertTrue(all(n['status'] == 'open' for n in lp2[1:]))
+        self.assertNotContains(r2, 'bi-lock-fill')
+
+        # Semester 1 (require_prev_activity=True): second activity IS locked
+        s.current_semester = '1'
+        s.save()
+        r1 = cs.get(reverse('core:student_dashboard'))
+        self.assertEqual(r1.status_code, 200)
+        lp1 = r1.context['learning_path']
+        self.assertEqual([n['status'] for n in lp1], ['current', 'locked'])
+        self.assertContains(r1, 'bi-lock-fill')
+
+    def test_double_submit_after_pass_does_not_reset_state(self):
+        from core.models import ActivityInteractiveState, ActivitySubmission
+
+        cs = Client()
+        cs.force_login(self.student)
+        st_url = reverse('core:api_activity_ws_state', args=[self.s2_ls.id])
+        sub_url = reverse('core:api_activity_ws_submit', args=[self.s2_ls.id])
+
+        cs.get(st_url)
+        st_obj = ActivityInteractiveState.objects.get(activity=self.s2_ls, student=self.student)
+        srv = json.loads(st_obj.challenge_json)
+        good_ans = _build_correct_answers_from_challenge(srv)
+
+        r_ok = cs.post(sub_url, data=json.dumps({'answers': good_ans}), content_type='application/json')
+        self.assertEqual(r_ok.status_code, 200)
+        self.assertTrue(r_ok.json()['passed'])
+        self.assertTrue(ActivitySubmission.objects.filter(activity=self.s2_ls, student=self.student).exists())
+
+        # Second stale tab submits completely bogus payload -> MUST NOT reset is_passed!
+        r_dup = cs.post(sub_url, data=json.dumps({'answers': {}}), content_type='application/json')
+        self.assertEqual(r_dup.status_code, 200)
+        dj = r_dup.json()
+        self.assertTrue(dj['passed'])
+        self.assertTrue(dj.get('already_passed'))
+        self.assertFalse(dj['reset'])
+        st_obj.refresh_from_db()
+        self.assertTrue(st_obj.is_passed)
+
+    def test_ensure_period2_skips_legacy_when_sem2_upgraded_exists(self):
+        from core.models import LearningActivity
+        from core.services import ensure_period2_interactive_worksheets
+
+        before_cnt = LearningActivity.objects.filter(academic_year='2569', semester='2', score_period=self.s2_p2).count()
+        created = ensure_period2_interactive_worksheets(academic_year='2569', created_by=self.teacher)
+        after_cnt = LearningActivity.objects.filter(academic_year='2569', semester='2', score_period=self.s2_p2).count()
+        self.assertEqual(created, [])
+        self.assertEqual(before_cnt, after_cnt)
+
+    def test_copy_lessons_and_activities_preserves_links_prereq_and_semester(self):
+        from core.models import AcademicYear, LearningActivity, LessonContent, ScorePeriod
+        from core.services import copy_lessons_and_activities_to_academic_year
+
+        AcademicYear.objects.create(year='2570', is_current=False)
+        p70_s1 = ScorePeriod.objects.create(academic_year='2570', semester='1', order_no=1, name='S1P1', max_score=20.0)
+        p70_s2_p2 = ScorePeriod.objects.create(academic_year='2570', semester='2', order_no=2, name='S2P2', max_score=20.0)
+
+        copy_lessons_and_activities_to_academic_year('2569', '2570', created_by=self.teacher)
+
+        new_s1_a1 = LearningActivity.objects.get(academic_year='2570', copied_from=self.s1_a1)
+        new_s1_l1 = LessonContent.objects.get(academic_year='2570', copied_from=self.s1_l1)
+        self.assertEqual(new_s1_a1.semester, '1')
+        self.assertEqual(new_s1_a1.score_period_id, p70_s1.id)
+        self.assertTrue(new_s1_a1.require_prev_activity)
+        self.assertEqual(new_s1_a1.lesson_id, new_s1_l1.id)
+
+        new_s2_ls = LearningActivity.objects.get(academic_year='2570', copied_from=self.s2_ls)
+        new_s2_l1 = LessonContent.objects.get(academic_year='2570', copied_from=self.s2_l1)
+        self.assertEqual(new_s2_ls.semester, '2')
+        self.assertEqual(new_s2_ls.score_period_id, p70_s2_p2.id)
+        self.assertFalse(new_s2_ls.require_prev_activity)
+        self.assertEqual(new_s2_ls.lesson_id, new_s2_l1.id)
+        self.assertEqual(new_s2_ls.interactive_worksheet, LearningActivity.WS_SEM2_LINEAR_SEARCH)
+
+
 
 
 

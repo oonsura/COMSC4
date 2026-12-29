@@ -470,6 +470,21 @@
           </div>
         </div>
       </div>
+      {% elif 'sem2_' in act.interactive_worksheet %}
+      <div class="mb-2">
+        <button class="btn btn-sm btn-outline-info fw-bold" type="button" data-bs-toggle="collapse" data-bs-target="#algoCheatSheet_{{ act.id }}">
+          <i class="bi bi-journal-bookmark-fill me-1"></i>ดูสรุปหลักการอัลกอริทึม (Quick Reference)
+        </button>
+        <div class="collapse mt-2" id="algoCheatSheet_{{ act.id }}">
+          <div class="card card-body py-2 px-3 bg-light border-info-subtle small">
+            <div class="row g-2">
+              <div class="col-md-4"><b>Linear Search:</b> เริ่ม <code>index 1</code> ทีละตัวจากซ้ายไปขวา · ไม่ต้องเรียงข้อมูลก่อน · ไม่พบ = เทียบครบ <code>N</code> ครั้ง</div>
+              <div class="col-md-4"><b>Binary Search:</b> ต้องเรียงน้อย→มากก่อน · <code>L=1, R=N</code> · <code>mid = ⌈(L+R)/2⌉</code> (ลงท้าย <code>.5</code> ปัดขึ้น) · <code>&gt;</code> ปรับ <code>L=mid+1</code> · <code>&lt;</code> ปรับ <code>R=mid-1</code></div>
+              <div class="col-md-4"><b>ปีอธิกสุรทิน:</b> พ.ศ. <code>− 543</code> = ค.ศ. · หาร <code>400</code> ลงตัว → 29 วัน · หาร <code>100</code> ลงตัว → 28 วัน · หาร <code>4</code> ลงตัว → 29 วัน</div>
+            </div>
+          </div>
+        </div>
+      </div>
       {% endif %}
       <div class="interactive-ws-root"
            data-activity-id="{{ act.id }}"
@@ -776,6 +791,6 @@ function handleStudentActivitySubmit(ev, actId) {
   return false;
 }
 </script>
-<script src="/static/js/clang_worksheets.js?v=20261229d"></script>
-<script src="/static/js/interactive_worksheets.js?v=20261229d"></script>
+<script src="/static/js/clang_worksheets.js?v=20261229f"></script>
+<script src="/static/js/interactive_worksheets.js?v=20261229f"></script>
 {% endblock %}

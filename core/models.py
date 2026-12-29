@@ -1092,6 +1092,9 @@ class LearningActivity(models.Model):
     WS_CLANG_16 = 'clang_16'
     WS_CLANG_17 = 'clang_17'
     WS_CLANG_18 = 'clang_18'
+    WS_SEM2_LEAP_YEAR = 'sem2_leap_year'
+    WS_SEM2_LINEAR_SEARCH = 'sem2_linear_search'
+    WS_SEM2_BINARY_SEARCH = 'sem2_binary_search'
     INTERACTIVE_WORKSHEET_CHOICES = [
         (WS_NONE, 'ใบงานทั่วไป (พิมพ์คำตอบ / แนบไฟล์)'),
         (WS_SORTING_BUBBLE, 'ใบงานสุ่มโจทย์: การเรียงลำดับแบบฟอง (8 ตัว · 8 รอบ · 2 ข้อ)'),
@@ -1118,6 +1121,9 @@ class LearningActivity(models.Model):
         (WS_CLANG_16, 'CLANG บทที่ 16: 521 break continue (3 ชุดสุ่ม)'),
         (WS_CLANG_17, 'CLANG บทที่ 17: 530 for statement (3 ชุดสุ่ม)'),
         (WS_CLANG_18, 'CLANG บทที่ 18: 531 nested statement (3 ชุดสุ่ม)'),
+        (WS_SEM2_LEAP_YEAR, 'ภาค 2 อัปเกรด: ปีอธิกสุรทิน พ.ศ./ค.ศ. (3 ชุดสุ่มหลากรูปแบบ)'),
+        (WS_SEM2_LINEAR_SEARCH, 'ภาค 2 อัปเกรด: การค้นหาแบบเรียงลำดับ Linear Search (3 ชุดสุ่มหลากรูปแบบ)'),
+        (WS_SEM2_BINARY_SEARCH, 'ภาค 2 อัปเกรด: การค้นหาแบบทวิภาค Binary Search (3 ชุดสุ่มหลากรูปแบบ)'),
     ]
 
     title = models.CharField('ชื่อใบงาน/กิจกรรม', max_length=200)

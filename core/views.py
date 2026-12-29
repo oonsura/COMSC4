@@ -33,6 +33,7 @@ from django.views.decorators.http import require_POST
 from .clang_worksheets import (
     challenge_has_video_typing_gate,
     get_student_variant_index,
+    is_multipart_worksheet,
     sanitize_challenge_for_client,
     validate_clang_video_gate,
 )
@@ -149,6 +150,7 @@ from .services import (
     get_room_group_activity_and_members_map,
     get_sorting_room_filter_label,
     get_student_activity_access,
+    get_student_activity_prereq_status,
     get_user_ui_preferences,
     get_valid_student_bingo_picks,
     is_student_allowed_in_current_semester,
@@ -727,15 +729,21 @@ def student_dashboard_view(request):
     learning_path = []
     learning_path_next = None
     first_unsubmitted_found = False
-    for a in lp_activities:
+    for idx, a in enumerate(lp_activities, start=1):
+        prereq = get_student_activity_prereq_status(
+            a, student, ordered_activities=lp_activities, submitted_ids=lp_submitted
+        )
         if a.id in lp_submitted:
             st_code = 'done'
+        elif prereq['is_prereq_locked']:
+            st_code = 'locked'
         elif not first_unsubmitted_found:
             st_code = 'current'
             first_unsubmitted_found = True
         else:
-            st_code = 'locked'
+            st_code = 'open'
         node = {
+            'step_no': idx,
             'order_no': a.order_no,
             'title': a.title,
             'activity_id': a.id,
@@ -1449,8 +1457,8 @@ def _get_or_init_interactive_ws_state(act, student):
         challenge = json.loads(state.challenge_json or '{}')
     except Exception:
         challenge = {}
-    is_clang = str(act.interactive_worksheet or '').startswith('clang_')
-    if is_clang:
+    is_multi = is_multipart_worksheet(act.interactive_worksheet)
+    if is_multi:
         expected_variant = get_student_variant_index(student, act)
         needs_upgrade = (
             not isinstance(challenge, dict)
@@ -1567,6 +1575,23 @@ def api_activity_ws_submit(request, activity_id):
     with transaction.atomic():
         state, challenge = _get_or_init_interactive_ws_state(act, request.user)
         state = ActivityInteractiveState.objects.select_for_update().get(pk=state.pk)
+
+        existing_sub = ActivitySubmission.objects.filter(activity=act, student=request.user).first()
+        if state.is_passed and existing_sub:
+            resp_done = {
+                'ok': True,
+                'passed': True,
+                'reset': False,
+                'already_passed': True,
+                'message': f'คุณได้ส่งงาน "{act.title}" ผ่านครบ 100% เรียบร้อยแล้ว',
+                'attempt_count': state.attempt_count,
+                'wrong_count': state.wrong_count,
+                'submitted': True,
+                'submission_summary': existing_sub.work_text or existing_sub.work_title,
+                'submitted_at': timezone.localtime(existing_sub.submitted_at).strftime('%d/%m/%Y %H:%M'),
+            }
+            resp_done.update(_get_next_activity_and_lesson_links(act, request.user))
+            return JsonResponse(resp_done)
 
         if stage == 'video_gate':
             gate_res = validate_clang_video_gate(challenge, payload)

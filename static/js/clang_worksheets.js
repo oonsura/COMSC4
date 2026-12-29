@@ -22,7 +22,12 @@
   };
 
   function renderHeader(part, idx) {
-    const meta = PART_BADGE_MAP[part.type] || { label: 'กิจกรรม', cls: 'bg-secondary', icon: 'bi-puzzle-fill' };
+    const base = PART_BADGE_MAP[part.type] || { label: 'กิจกรรม', cls: 'bg-secondary', icon: 'bi-puzzle-fill' };
+    const meta = {
+      label: part.badge_label || base.label,
+      cls: part.badge_cls || base.cls,
+      icon: part.badge_icon || base.icon,
+    };
     return `
       <div class="cws-part-header">
         <div class="fw-bold text-dark">
@@ -39,9 +44,43 @@
     return `<div class="small text-secondary mb-2">${esc(part.prompt)}</div>`;
   }
 
+  function renderArrayStrip(part) {
+    const av = part.array_visual;
+    if (!av || !Array.isArray(av.numbers) || !av.numbers.length) return '';
+    const hiIdx = Number(av.highlight_idx || 0);
+    const hasTarget = av.target !== undefined && av.target !== null && av.target !== '';
+    return `
+      <div class="border rounded-3 bg-light p-2 mb-3">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+          <span class="small fw-bold text-primary"><i class="bi bi-table me-1"></i>${esc(av.label || 'ชุดข้อมูล (index เริ่มที่ 1)')}</span>
+          ${hasTarget ? `<span class="badge bg-danger fs-6 px-3"><i class="bi bi-bullseye me-1"></i>เป้าหมาย: ${esc(av.target)}</span>` : ''}
+        </div>
+        <div class="table-responsive">
+          <table class="table table-sm table-bordered text-center align-middle mb-0 bg-white">
+            <thead class="table-primary small">
+              <tr>
+                <th class="text-nowrap px-2" style="width:86px;">ลำดับที่</th>
+                ${av.numbers.map((_, i) => `<th class="${(i + 1) === hiIdx ? 'bg-warning text-dark fw-bold' : ''}">${i + 1}</th>`).join('')}
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th class="small bg-light text-secondary text-nowrap px-2">ค่าข้อมูล</th>
+                ${av.numbers.map((v, i) => `<td class="fw-bold font-monospace ${(i + 1) === hiIdx ? 'bg-warning-subtle text-dark border-warning border-2' : ''}">${esc(v)}</td>`).join('')}
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        ${av.note ? `<div class="small text-muted mt-1"><i class="bi bi-info-circle me-1"></i>${esc(av.note)}</div>` : ''}
+      </div>
+    `;
+  }
+
   function renderVideoQuiz(part, actId) {
     const qs = part.questions || [];
-    const tip = `<div class="alert alert-warning py-1 px-2 small mb-2"><i class="bi bi-play-circle-fill me-1"></i><b>คำแนะนำ:</b> ตรวจสอบคำตอบจากเนื้อหาวิดีโอให้มั่นใจก่อนกดส่ง (หากตอบผิดแม้แต่ข้อเดียว ระบบจะสุ่มโจทย์ใหม่ทั้งหมด)</div>`;
+    const tip = part.tip_text
+      ? `<div class="alert alert-info py-1 px-2 small mb-2"><i class="bi bi-info-circle-fill me-1"></i><b>คำแนะนำ:</b> ${esc(part.tip_text)}</div>`
+      : `<div class="alert alert-warning py-1 px-2 small mb-2"><i class="bi bi-play-circle-fill me-1"></i><b>คำแนะนำ:</b> ตรวจสอบคำตอบจากเนื้อหาวิดีโอให้มั่นใจก่อนกดส่ง (หากตอบผิดแม้แต่ข้อเดียว ระบบจะสุ่มโจทย์ใหม่ทั้งหมด)</div>`;
     return tip + qs.map((q, qIdx) => `
       <div class="border rounded-3 p-2 mb-2 bg-light-subtle cws-vq-item" data-pid="${esc(part.id)}" data-qid="${esc(q.id)}">
         <div class="small fw-bold mb-2">${qIdx + 1}. ${esc(q.question)}</div>
@@ -222,63 +261,86 @@
   function renderVarTrace(part) {
     const vars = part.variables || [];
     const steps = part.steps || [];
+    const hasCode = Array.isArray(part.code_lines) && part.code_lines.length > 0;
+    const tableHtml = `
+      <div class="table-responsive cws-var-box">
+        <table class="table table-sm table-bordered align-middle text-center mb-0">
+          <thead class="table-light small">
+            <tr>
+              <th style="min-width:130px;">ขั้นตอน / รายการ</th>
+              ${vars.map(v => `<th class="font-monospace text-primary">${esc(v)}</th>`).join('')}
+            </tr>
+          </thead>
+          <tbody>
+            ${steps.map(st => `
+              <tr>
+                <td class="small fw-semibold text-start bg-light">${esc(st.line_label)}</td>
+                ${vars.map(v => `
+                  <td class="p-1">
+                    <input type="text" class="form-control form-control-sm text-center fw-bold font-monospace cws-var-input"
+                           data-pid="${esc(part.id)}" data-sid="${esc(st.id)}" data-var="${esc(v)}"
+                           placeholder="?" autocomplete="off">
+                  </td>
+                `).join('')}
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+    if (!hasCode) return tableHtml;
     return `
       <div class="row g-3 align-items-start">
         <div class="col-lg-6">${renderCodeSnippet(part.code_lines)}</div>
-        <div class="col-lg-6">
-          <div class="table-responsive cws-var-box">
-            <table class="table table-sm table-bordered align-middle text-center mb-0">
-              <thead class="table-light small">
-                <tr>
-                  <th style="width:140px;">ขั้นตอน / บรรทัด</th>
-                  ${vars.map(v => `<th class="font-monospace text-primary">${esc(v)}</th>`).join('')}
-                </tr>
-              </thead>
-              <tbody>
-                ${steps.map(st => `
-                  <tr>
-                    <td class="small fw-semibold text-start bg-light">${esc(st.line_label)}</td>
-                    ${vars.map(v => `
-                      <td class="p-1">
-                        <input type="text" class="form-control form-control-sm text-center fw-bold font-monospace cws-var-input"
-                               data-pid="${esc(part.id)}" data-sid="${esc(st.id)}" data-var="${esc(v)}"
-                               placeholder="?" autocomplete="off">
-                      </td>
-                    `).join('')}
-                  </tr>
-                `).join('')}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <div class="col-lg-6">${tableHtml}</div>
       </div>
     `;
   }
 
   function renderTraceOutput(part) {
     const qs = part.questions || [];
+    const hasCode = Array.isArray(part.code_lines) && part.code_lines.length > 0;
+    const renderQuestionCtrl = (q, qIdx) => {
+      const itype = q.input_type || 'text';
+      let ctrl = '';
+      if (itype === 'select') {
+        ctrl = `<select class="form-select form-select-sm fw-semibold cws-to-input" data-pid="${esc(part.id)}" data-qid="${esc(q.id)}">
+          <option value="">-- เลือกคำตอบ --</option>
+          ${(q.options || []).map(opt => `<option value="${esc(opt.value)}">${esc(opt.label)}</option>`).join('')}
+        </select>`;
+      } else if (itype === 'number') {
+        ctrl = `<input type="number" step="any" class="form-control form-control-sm fw-bold font-monospace cws-to-input"
+                       data-pid="${esc(part.id)}" data-qid="${esc(q.id)}" placeholder="?">`;
+      } else {
+        ctrl = `<input type="text" class="form-control form-control-sm fw-bold font-monospace cws-to-input"
+                       data-pid="${esc(part.id)}" data-qid="${esc(q.id)}" placeholder="พิมพ์คำตอบสั้นๆ..." autocomplete="off">`;
+      }
+      return { ctrl, label: `${qIdx + 1}. ${esc(q.label)}` };
+    };
+    if (!hasCode) {
+      return `
+        <div class="row g-2">
+          ${qs.map((q, qIdx) => {
+            const item = renderQuestionCtrl(q, qIdx);
+            return `<div class="col-md-6">
+              <div class="border rounded-3 bg-light-subtle p-2 h-100">
+                <label class="form-label small fw-bold mb-1">${item.label}</label>
+                ${item.ctrl}
+              </div>
+            </div>`;
+          }).join('')}
+        </div>
+      `;
+    }
     return `
       <div class="row g-3 align-items-start">
         <div class="col-lg-6">${renderCodeSnippet(part.code_lines)}</div>
         <div class="col-lg-6">
           ${qs.map((q, qIdx) => {
-            const itype = q.input_type || 'text';
-            let ctrl = '';
-            if (itype === 'select') {
-              ctrl = `<select class="form-select form-select-sm fw-semibold cws-to-input" data-pid="${esc(part.id)}" data-qid="${esc(q.id)}">
-                <option value="">-- เลือกคำตอบ --</option>
-                ${(q.options || []).map(opt => `<option value="${esc(opt.value)}">${esc(opt.label)}</option>`).join('')}
-              </select>`;
-            } else if (itype === 'number') {
-              ctrl = `<input type="number" step="any" class="form-control form-control-sm fw-bold font-monospace cws-to-input"
-                             data-pid="${esc(part.id)}" data-qid="${esc(q.id)}" placeholder="?">`;
-            } else {
-              ctrl = `<input type="text" class="form-control form-control-sm fw-bold font-monospace cws-to-input"
-                             data-pid="${esc(part.id)}" data-qid="${esc(q.id)}" placeholder="พิมพ์คำตอบสั้นๆ..." autocomplete="off">`;
-            }
+            const item = renderQuestionCtrl(q, qIdx);
             return `<div class="mb-2">
-              <label class="form-label small fw-bold mb-1">${qIdx + 1}. ${esc(q.label)}</label>
-              ${ctrl}
+              <label class="form-label small fw-bold mb-1">${item.label}</label>
+              ${item.ctrl}
             </div>`;
           }).join('')}
         </div>
@@ -392,6 +454,7 @@
           ${renderHeader(part, idx)}
           <div class="p-3">
             ${renderPrompt(part)}
+            ${renderArrayStrip(part)}
             ${body}
           </div>
         </div>

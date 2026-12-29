@@ -25,6 +25,10 @@ VARIANT_LABELS = ('ชุด A', 'ชุด B', 'ชุด C')
 CLANG_WORKSHEET_BUILDERS = {}
 
 
+def is_multipart_worksheet(ws_code):
+    return str(ws_code or '').startswith(('clang_', 'sem2_'))
+
+
 def register_clang_worksheet(ws_code):
     """Decorator to register a builder function for a CLANG worksheet code (e.g. 'clang_01')."""
     def _decorator(fn):
@@ -184,7 +188,8 @@ def _validate_part(part, ans):
                 return False, False, ''
             if val != str(q.get('_answer')):
                 ok_all = False
-        return True, ok_all, f"ตอบคำถามวิดีโอถูก {len(questions)}/{len(questions)} ข้อ" if ok_all else ''
+        lbl = part.get('_summary_label') or 'ตอบคำถามวิดีโอ'
+        return True, ok_all, f"{lbl}ถูก {len(questions)}/{len(questions)} ข้อ" if ok_all else ''
 
     if ptype == 'typing_drill':
         target_lines = list(part.get('target_lines') or [])
@@ -423,7 +428,7 @@ def validate_clang_challenge(challenge, payload):
             }
         if not is_correct:
             wrong_titles.append(ptitle)
-            tip = PART_FAIL_TIPS.get(ptype)
+            tip = part.get('_fail_tip') or PART_FAIL_TIPS.get(ptype)
             if tip and tip not in fail_tips:
                 fail_tips.append(tip)
         else:
@@ -450,3 +455,5 @@ def validate_clang_challenge(challenge, payload):
 from . import clang_worksheets_p1  # noqa: E402,F401
 from . import clang_worksheets_p2  # noqa: E402,F401
 from . import clang_worksheets_p3  # noqa: E402,F401
+# Register upgraded Semester 2 multi-part worksheet builders (non-sorting topics).
+from . import sem2_worksheets  # noqa: E402,F401
