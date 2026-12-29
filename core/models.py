@@ -949,7 +949,7 @@ class LessonContent(models.Model):
             raw,
         )
         if m:
-            return f'https://www.youtube.com/embed/{m.group(1)}?rel=0'
+            return f'https://www.youtube.com/embed/{m.group(1)}?rel=0&enablejsapi=1'
         return ''
 
 
@@ -963,6 +963,8 @@ class LessonAccessLog(models.Model):
     lab_anim_count = models.PositiveIntegerField('จำนวนครั้งที่ทดลอง Animation', default=0)
     lab_practice_count = models.PositiveIntegerField('จำนวนขั้นที่ฝึกตอบถูก', default=0)
     lab_practice_done_count = models.PositiveIntegerField('จำนวนครั้งที่ฝึกครบทุกขั้น', default=0)
+    video_watch_seconds = models.PositiveIntegerField('เวลาดูวิดีโอสะสม (วินาที)', default=0)
+    video_max_pct = models.PositiveSmallIntegerField('ความคืบหน้าวิดีโอสูงสุด (%)', default=0)
     first_lab_at = models.DateTimeField('ทดลองครั้งแรก', null=True, blank=True)
     last_lab_at = models.DateTimeField('ทดลองล่าสุด', null=True, blank=True)
 

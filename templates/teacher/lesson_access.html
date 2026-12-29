@@ -39,6 +39,41 @@
   </div>
 </div>
 
+{% if top_hard_activities or struggling_students %}
+<div class="card shadow-sm border-warning-subtle mb-3">
+  <div class="card-header bg-warning-subtle text-dark fw-bold py-2">
+    <i class="bi bi-graph-up-arrow text-danger me-2"></i>วิเคราะห์จุดอ่อนประจำห้อง (Misconception Analytics)
+  </div>
+  <div class="card-body py-2">
+    <div class="row g-3">
+      <div class="col-md-5">
+        <div class="small fw-bold text-secondary mb-1"><i class="bi bi-exclamation-diamond-fill text-danger me-1"></i>3 กิจกรรมที่ตอบผิดบ่อยที่สุด</div>
+        {% for h in top_hard_activities %}
+        <div class="d-flex justify-content-between align-items-center border rounded px-2 py-1 mb-1 bg-white small">
+          <span class="text-truncate me-2 fw-semibold">{{ h.activity.order_no }}: {{ h.activity.title }}</span>
+          <span class="badge bg-danger text-nowrap">ผิดรวม {{ h.total_wrong }} ครั้ง (เฉลี่ย {{ h.avg_wrong }})</span>
+        </div>
+        {% empty %}
+        <div class="small text-muted">ยังไม่มีประวัติการตอบผิดในห้องนี้</div>
+        {% endfor %}
+      </div>
+      <div class="col-md-7">
+        <div class="small fw-bold text-secondary mb-1"><i class="bi bi-person-exclamation text-warning me-1"></i>นักเรียนที่ลองผิด ≥ 3 ครั้ง (ควรช่วยแนะนำรายบุคคล)</div>
+        <div class="d-flex flex-wrap gap-1">
+          {% for s in struggling_students %}
+          <span class="badge {% if s.is_passed %}bg-warning text-dark{% else %}bg-danger{% endif %} px-2 py-1">
+            #{{ s.student.class_number }} {{ s.student.first_name }} · บท {{ s.activity.order_no }}{% if s.variant_label %} ({{ s.variant_label }}){% endif %}: ผิด {{ s.wrong_count }} ครั้ง{% if s.is_passed %} (ผ่านแล้ว){% endif %}
+          </span>
+          {% empty %}
+          <span class="small text-muted">ยังไม่มีนักเรียนที่ลองผิดเกิน 3 ครั้ง</span>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
+
 <div class="row g-2 mb-3">
   {% for s in lesson_stats %}
   <div class="col-md-6 col-xl-4">
@@ -60,6 +95,7 @@
 <div class="card shadow-sm">
   <div class="card-header bg-light d-flex flex-wrap gap-3 small">
     <span><span class="badge bg-primary"><i class="bi bi-eye-fill"></i></span> เปิดบทเรียนแล้ว</span>
+    <span><span class="badge bg-danger"><i class="bi bi-play-fill"></i>%</span> ดูวิดีโอ ≥ 50%</span>
     <span><span class="badge bg-success"><i class="bi bi-cpu-fill"></i></span> ทดลองชุดจำลองแล้ว</span>
     <span><span class="badge bg-warning text-dark"><i class="bi bi-trophy-fill"></i></span> ฝึกตอบครบทุกขั้น</span>
     <span><span class="badge bg-light text-muted border">–</span> ยังไม่เข้าใช้งาน</span>
@@ -89,9 +125,10 @@
           <td>{{ r.student.get_full_name }}</td>
           {% for c in r.cells %}
           <td class="text-center"
-              {% if c.log %}title="เปิดบทเรียน {{ c.log.view_count }} ครั้ง{% if c.log.last_viewed_at %} (ล่าสุด {{ c.log.last_viewed_at|date:'d/m/Y H:i' }}){% endif %}&#10;ทดลอง Animation {{ c.log.lab_anim_count }} ครั้ง · ฝึกตอบถูก {{ c.log.lab_practice_count }} ขั้น · ฝึกครบ {{ c.log.lab_practice_done_count }} รอบ{% if c.log.last_lab_at %}&#10;ทดลองล่าสุด {{ c.log.last_lab_at|date:'d/m/Y H:i' }}{% endif %}"{% endif %}>
+              {% if c.log %}title="เปิดบทเรียน {{ c.log.view_count }} ครั้ง{% if c.log.last_viewed_at %} (ล่าสุด {{ c.log.last_viewed_at|date:'d/m/Y H:i' }}){% endif %}&#10;ดูวิดีโอ {{ c.log.video_max_pct }}% ({{ c.log.video_watch_seconds }} วินาที)&#10;ทดลอง Animation {{ c.log.lab_anim_count }} ครั้ง · ฝึกตอบถูก {{ c.log.lab_practice_count }} ขั้น · ฝึกครบ {{ c.log.lab_practice_done_count }} รอบ{% if c.log.last_lab_at %}&#10;ทดลองล่าสุด {{ c.log.last_lab_at|date:'d/m/Y H:i' }}{% endif %}"{% endif %}>
             {% if c.viewed or c.lab %}
               {% if c.viewed %}<span class="badge bg-primary"><i class="bi bi-eye-fill"></i></span>{% endif %}
+              {% if c.log.video_max_pct >= 50 %}<span class="badge bg-danger"><i class="bi bi-play-fill"></i>{{ c.log.video_max_pct }}%</span>{% endif %}
               {% if c.lab %}<span class="badge bg-success"><i class="bi bi-cpu-fill"></i></span>{% endif %}
               {% if c.log.lab_practice_done_count %}<span class="badge bg-warning text-dark"><i class="bi bi-trophy-fill"></i></span>{% endif %}
             {% else %}

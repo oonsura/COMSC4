@@ -12035,6 +12035,234 @@ class Phase3And4ClangLessons10To18Tests(TestCase):
             self.assertContains(resp, 'clang_interactive_lab_flow.js')
 
 
+class SetABModernLearningTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        setting = SystemSetting.get()
+        setting.current_semester = '1'
+        setting.current_academic_year = '2569'
+        setting.save()
+        cls.yr = '2569'
+        cls.teacher = User.objects.create_user(
+            't_setab', 'pass1234', first_name='ครู', last_name='ทดสอบ',
+            role=User.ROLE_TEACHER, email='t_setab@debsirin.ac.th',
+        )
+        cls.classroom = Classroom.objects.create(code='01', name='ม.4/1', grade_level='4')
+        cls.students = [
+            User.objects.create_user(
+                f's_setab_{i}', None,
+                student_id=f'9300{i}',
+                first_name=f'เด็ก{i}',
+                last_name='ทดสอบ',
+                role=User.ROLE_STUDENT,
+                classroom=cls.classroom,
+                room_code='01',
+                class_number=i,
+                academic_year=cls.yr,
+            )
+            for i in (1, 2, 3)
+        ]
+        cls.period = ScorePeriod.objects.create(
+            name='ช่วงคะแนนที่ 1', academic_year=cls.yr, semester='1', order_no=1, max_score=45.0
+        )
+        cls.lesson4 = LessonContent.objects.create(
+            title='111 ส่วนประกอบภาษาซี', academic_year=cls.yr, semester='1', unit_number=4, is_published=True
+        )
+        cls.lesson5 = LessonContent.objects.create(
+            title='200 printf', academic_year=cls.yr, semester='1', unit_number=5, is_published=True
+        )
+        cls.act4 = LearningActivity.objects.create(
+            title='ใบงานที่ 4: 111 ส่วนประกอบภาษาซี', order_no=4, lesson=cls.lesson4,
+            require_prev_activity=False, interactive_worksheet=LearningActivity.WS_CLANG_04,
+            academic_year=cls.yr, semester='1', score_period=cls.period, max_score=5.0, is_active=True,
+        )
+        cls.act5 = LearningActivity.objects.create(
+            title='ใบงานที่ 5: 200 printf', order_no=5, lesson=cls.lesson5,
+            require_prev_activity=True, interactive_worksheet=LearningActivity.WS_CLANG_05,
+            academic_year=cls.yr, semester='1', score_period=cls.period, max_score=5.0, is_active=True,
+        )
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        setting = SystemSetting.get()
+        setting.current_semester = '1'
+        setting.save()
+
+    def test_fair_typing_drill_distribution_across_lessons_4_5_9(self):
+        from .clang_worksheets import get_student_variant_index
+        for st in self.students:
+            drill_hits = 0
+            for ord_no in (4, 5, 9):
+                fake_act = type('A', (), {'order_no': ord_no})()
+                if get_student_variant_index(st, fake_act) == 0:
+                    drill_hits += 1
+            self.assertEqual(drill_hits, 1, f'class_number={st.class_number} ควรได้ฝึกพิมพ์ 20 ครั้งพอดี 1 บท')
+
+    def test_two_stage_video_gate_and_auto_prelim_score_and_next_links(self):
+        from .models import ActivityInteractiveState
+        # student #2 has class_number=2 -> (2 + 4) % 3 == 0 -> variant 0 on act4 (video_quiz + typing_drill 20x!)
+        st = self.students[1]
+        cs = Client()
+        cs.force_login(st)
+
+        r_st = cs.get(reverse('core:api_activity_ws_state', args=[self.act4.id]))
+        self.assertEqual(r_st.status_code, 200)
+        d_st = r_st.json()
+        self.assertTrue(d_st['video_gate_required'])
+        self.assertFalse(d_st['video_gate_passed'])
+
+        state_obj = ActivityInteractiveState.objects.get(activity=self.act4, student=st)
+        srv = json.loads(state_obj.challenge_json)
+        vq = next(p for p in srv['parts'] if p['type'] == 'video_quiz')
+        bad_vq = {q['id']: next(c['id'] for c in q['choices'] if c['id'] != q['_answer']) for q in vq['questions']}
+
+        # Wrong Stage 1 -> resets & increments wrong_count
+        r_gw = cs.post(
+            reverse('core:api_activity_ws_submit', args=[self.act4.id]),
+            data=json.dumps({'stage': 'video_gate', 'answers': {vq['id']: bad_vq}}),
+            content_type='application/json',
+        )
+        self.assertEqual(r_gw.status_code, 200)
+        self.assertFalse(r_gw.json()['stage_passed'])
+        self.assertTrue(r_gw.json()['reset'])
+
+        # Correct Stage 1 -> unlocks Stage 2 typing drill
+        state_obj.refresh_from_db()
+        srv = json.loads(state_obj.challenge_json)
+        vq = next(p for p in srv['parts'] if p['type'] == 'video_quiz')
+        good_vq = {q['id']: q['_answer'] for q in vq['questions']}
+        r_gok = cs.post(
+            reverse('core:api_activity_ws_submit', args=[self.act4.id]),
+            data=json.dumps({'stage': 'video_gate', 'answers': {vq['id']: good_vq}}),
+            content_type='application/json',
+        )
+        self.assertEqual(r_gok.status_code, 200)
+        self.assertTrue(r_gok.json()['stage_passed'])
+        self.assertTrue(r_gok.json()['video_gate_passed'])
+
+        # Final submit with ONLY typing_drill (video_quiz already passed!) -> passes, sets prelim_score=5.0, returns next links
+        td = next(p for p in srv['parts'] if p['type'] == 'typing_drill')
+        tlines = td['target_lines']
+        td_ans = {'lines': [tlines[i % len(tlines)] for i in range(td['repeat_count'])]}
+        r_fin = cs.post(
+            reverse('core:api_activity_ws_submit', args=[self.act4.id]),
+            data=json.dumps({'answers': {td['id']: td_ans}}),
+            content_type='application/json',
+        )
+        self.assertEqual(r_fin.status_code, 200)
+        fin = r_fin.json()
+        self.assertTrue(fin['passed'])
+        self.assertIn(f'activity_id={self.act5.id}', fin['next_activity_url'])
+        self.assertIn(f'lesson_id={self.lesson5.id}', fin['next_lesson_url'])
+
+        sub = ActivitySubmission.objects.get(activity=self.act4, student=st)
+        self.assertEqual(sub.prelim_score, 5.0)
+
+        # Teacher sees variant/wrong badges and can confirm all prelim scores in 1 click
+        ct = Client()
+        ct.force_login(self.teacher)
+        r_sub = ct.get(reverse('core:teacher_submissions') + f'?room=01&activity_id={self.act4.id}')
+        self.assertEqual(r_sub.status_code, 200)
+        self.assertContains(r_sub, 'ชุด A')
+        self.assertContains(r_sub, 'ลองผิด 1 ครั้ง')
+
+        ct.post(reverse('core:teacher_submissions'), {
+            'action': 'confirm_all_prelim_scores',
+            'room': '01',
+            'activity_id': self.act4.id,
+        })
+        sub.refresh_from_db()
+        self.assertEqual(sub.score_awarded, 5.0)
+
+    def test_equivalent_c_accept_answers(self):
+        from .clang_worksheets import CLANG_WORKSHEET_BUILDERS, validate_clang_challenge
+        # Lesson 13 V2 fix_bug accepts 50 <= x && x <= 79
+        b13 = CLANG_WORKSHEET_BUILDERS['clang_13'](2)
+        ch13 = {'type': 'clang_multi', 'ws_code': 'clang_13', 'variant_index': 2, 'variant_label': 'ชุด C', 'parts': b13['parts']}
+        ans13 = _build_correct_answers_from_challenge(ch13)
+        ans13['p_bug']['1'] = 'if (50 <= x && x <= 79)'
+        self.assertTrue(validate_clang_challenge(ch13, {'answers': ans13})['passed'])
+
+        # Lesson 14 V2 fix_bug accepts i += 1;
+        b14 = CLANG_WORKSHEET_BUILDERS['clang_14'](2)
+        ch14 = {'type': 'clang_multi', 'ws_code': 'clang_14', 'variant_index': 2, 'variant_label': 'ชุด C', 'parts': b14['parts']}
+        ans14 = _build_correct_answers_from_challenge(ch14)
+        ans14['p_bug']['4'] = 'i += 1;'
+        self.assertTrue(validate_clang_challenge(ch14, {'answers': ans14})['passed'])
+
+        # Lesson 17 V2 fix_bug accepts ++i
+        b17 = CLANG_WORKSHEET_BUILDERS['clang_17'](2)
+        ch17 = {'type': 'clang_multi', 'ws_code': 'clang_17', 'variant_index': 2, 'variant_label': 'ชุด C', 'parts': b17['parts']}
+        ans17 = _build_correct_answers_from_challenge(ch17)
+        ans17['p_bug']['1'] = 'for (int i = 1; i <= 5; ++i) {'
+        self.assertTrue(validate_clang_challenge(ch17, {'answers': ans17})['passed'])
+
+    def test_dashboard_learning_path_and_teacher_analytics(self):
+        from .models import ActivityInteractiveState
+        st = self.students[0]
+        ActivitySubmission.objects.create(
+            activity=self.act4, student=st, academic_year=self.yr, work_title='ส่ง 4 แล้ว'
+        )
+        ActivityInteractiveState.objects.create(
+            activity=self.act5, student=st,
+            challenge_json=json.dumps({'variant_label': 'ชุด C'}),
+            attempt_count=4, wrong_count=4, is_passed=False,
+        )
+
+        cs = Client()
+        cs.force_login(st)
+        r_dash = cs.get(reverse('core:student_dashboard'))
+        self.assertEqual(r_dash.status_code, 200)
+        self.assertContains(r_dash, 'แผนที่การเรียนรู้')
+        self.assertContains(r_dash, 'ด่าน 4')
+        self.assertContains(r_dash, 'ด่าน 5')
+
+        ct = Client()
+        ct.force_login(self.teacher)
+        r_acc = ct.get(reverse('core:teacher_lesson_access') + '?room=01')
+        self.assertEqual(r_acc.status_code, 200)
+        self.assertContains(r_acc, 'วิเคราะห์จุดอ่อนประจำห้อง')
+        self.assertContains(r_acc, 'ผิดรวม 4 ครั้ง')
+        self.assertContains(r_acc, st.first_name)
+
+    def test_video_progress_tracking_and_teacher_display(self):
+        from .models import LessonAccessLog
+        st = self.students[0]
+        cs = Client()
+        cs.force_login(st)
+        r_trk = cs.post(reverse('core:api_lesson_track', args=[self.lesson4.id]), {
+            'action': 'video_progress',
+            'add_seconds': '45',
+            'pct': '75',
+        })
+        self.assertEqual(r_trk.status_code, 200)
+        self.assertTrue(r_trk.json()['ok'])
+        log = LessonAccessLog.objects.get(student=st, lesson=self.lesson4)
+        self.assertEqual(log.video_watch_seconds, 45)
+        self.assertEqual(log.video_max_pct, 75)
+
+        ct = Client()
+        ct.force_login(self.teacher)
+        r_acc = ct.get(reverse('core:teacher_lesson_access') + '?room=01')
+        self.assertEqual(r_acc.status_code, 200)
+        self.assertContains(r_acc, '75%')
+
+    def test_mini_c_playground_renders_on_clang_lessons_5_to_18(self):
+        cs = Client()
+        cs.force_login(self.students[0])
+        r4 = cs.get(reverse('core:student_lessons') + f'?lesson_id={self.lesson4.id}')
+        self.assertEqual(r4.status_code, 200)
+        self.assertNotContains(r4, 'data-clang-playground')
+
+        r5 = cs.get(reverse('core:student_lessons') + f'?lesson_id={self.lesson5.id}')
+        self.assertEqual(r5.status_code, 200)
+        self.assertContains(r5, 'data-clang-playground')
+        self.assertContains(r5, 'clang_mini_playground.js')
+
+
+
+
 
 
 

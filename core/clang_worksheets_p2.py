@@ -97,7 +97,7 @@ def build_clang_10(variant_index, prev_challenge=None):
             'prompt': 'แก้ไขบรรทัดสีแดงให้ถูกต้องตามหลักภาษาซี',
             'lines': [
                 {'no': 1, 'code': 'int x = 10, score = 60;', 'editable': False},
-                {'no': 2, 'code': 'if (x = 10)', 'editable': True, 'hint': 'ใช้ == เพื่อเปรียบเทียบความเท่ากัน', '_answer': 'if (x == 10)'},
+                {'no': 2, 'code': 'if (x = 10)', 'editable': True, 'hint': 'ใช้ == เพื่อเปรียบเทียบความเท่ากัน', '_answer': 'if (x == 10)', '_accept': ['if (10 == x)']},
                 {'no': 3, 'code': 'if (score >= 50);', 'editable': True, 'hint': 'ลบเครื่องหมาย ; ท้าย if', '_answer': 'if (score >= 50)'},
                 {'no': 4, 'code': 'if score > 0', 'editable': True, 'hint': 'ต้องครอบเงื่อนไขด้วยวงเล็บ ( )', '_answer': 'if (score > 0)'},
                 {'no': 5, 'code': 'printf("PASS")', 'editable': True, 'hint': 'ลืมเซมิโคลอน ; ปิดท้ายคำสั่ง', '_answer': 'printf("PASS");'},
@@ -409,9 +409,9 @@ def build_clang_13(variant_index, prev_challenge=None):
             'title': 'ล่าบั๊กเงื่อนไขตัวเชื่อม (3 จุด)',
             'prompt': 'แก้ไขบรรทัดสีแดงให้เป็นเงื่อนไขภาษาซีที่ถูกต้อง',
             'lines': [
-                {'no': 1, 'code': 'if (50 <= x <= 79)', 'editable': True, 'hint': 'แยกเป็น 2 เงื่อนไขเชื่อมด้วย &&', '_answer': 'if (x >= 50 && x <= 79)'},
-                {'no': 2, 'code': 'if (a > 0 & b > 0)', 'editable': True, 'hint': 'ตัวเชื่อม AND ต้องใช้ && สองตัว', '_answer': 'if (a > 0 && b > 0)'},
-                {'no': 3, 'code': 'if (x == 1 | x == 2)', 'editable': True, 'hint': 'ตัวเชื่อม OR ต้องใช้ || สองตัว', '_answer': 'if (x == 1 || x == 2)'},
+                {'no': 1, 'code': 'if (50 <= x <= 79)', 'editable': True, 'hint': 'แยกเป็น 2 เงื่อนไขเชื่อมด้วย &&', '_answer': 'if (x >= 50 && x <= 79)', '_accept': ['if (50 <= x && x <= 79)', 'if (x <= 79 && x >= 50)', 'if (x <= 79 && 50 <= x)']},
+                {'no': 2, 'code': 'if (a > 0 & b > 0)', 'editable': True, 'hint': 'ตัวเชื่อม AND ต้องใช้ && สองตัว', '_answer': 'if (a > 0 && b > 0)', '_accept': ['if (b > 0 && a > 0)']},
+                {'no': 3, 'code': 'if (x == 1 | x == 2)', 'editable': True, 'hint': 'ตัวเชื่อม OR ต้องใช้ || สองตัว', '_answer': 'if (x == 1 || x == 2)', '_accept': ['if (x == 2 || x == 1)']},
             ],
         })
     return {'title': 'กิจกรรมที่ 13: 411 ตัวเชื่อมประโยค', 'parts': parts}

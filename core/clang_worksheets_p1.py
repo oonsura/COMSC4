@@ -841,7 +841,7 @@ def build_clang_07(variant_index, prev_challenge=None):
             'prompt': 'แก้ไขบรรทัดสีแดงให้คำนวณค่าเฉลี่ยทศนิยมได้อย่างถูกต้อง',
             'lines': [
                 {'no': 1, 'code': 'float a = 80, b = 90;', 'editable': False},
-                {'no': 2, 'code': 'float avg = a + b / 2.0;', 'editable': True, 'hint': 'ต้องใส่วงเล็บครอบ (a + b) เพื่อบวกก่อนหาร', '_answer': 'float avg = (a + b) / 2.0;'},
+                {'no': 2, 'code': 'float avg = a + b / 2.0;', 'editable': True, 'hint': 'ต้องใส่วงเล็บครอบ (a + b) เพื่อบวกก่อนหาร', '_answer': 'float avg = (a + b) / 2.0;', '_accept': ['float avg = (b + a) / 2.0;', 'float avg = (a + b) / 2.0f;']},
                 {'no': 3, 'code': 'printf("%.2f", avg)', 'editable': True, 'hint': 'ลืมเซมิโคลอน ; ปิดท้ายคำสั่ง', '_answer': 'printf("%.2f", avg);'},
             ],
         })

@@ -470,6 +470,109 @@
     ],
   };
 
+  function extractPredictCheckpoints(built) {
+    const steps = (built && built.steps) || [];
+    const lines = (built && built.lines) || [];
+    const cps = [];
+    for (let i = 1; i < steps.length; i++) {
+      const prev = steps[i - 1];
+      const cur = steps[i];
+      const lineTxt = (cur.lineIdx >= 0 && cur.lineIdx < lines.length) ? lines[cur.lineIdx].trim() : '';
+
+      // 1) Variable value changed
+      const changedKeys = Object.keys(cur.changedVars || {});
+      if (changedKeys.length > 0 && cur.vars && cur.vars[changedKeys[0]]) {
+        const vName = changedKeys[0];
+        const expected = cur.vars[vName].value;
+        if (Number.isFinite(Number(expected))) {
+          cps.push({
+            stepIdx: i,
+            prevIdx: i - 1,
+            kind: 'number',
+            prompt: `เมื่อรัน "${lineTxt || cur.evalText}" แล้ว ค่าในกล่องตัวแปร ${vName} จะเป็นเท่าไร?`,
+            answer: Number(expected),
+          });
+          continue;
+        }
+      }
+
+      // 2) Newly declared computed variable (contains operator or assignment to another var)
+      if (i >= 2 && cur.newVars && cur.newVars.length === 1) {
+        const vName = cur.newVars[0];
+        const expected = cur.vars && cur.vars[vName] ? cur.vars[vName].value : null;
+        if (expected !== null && Number.isFinite(Number(expected)) && /[\+\-\*\/%]|=/.test(lineTxt)) {
+          cps.push({
+            stepIdx: i,
+            prevIdx: i - 1,
+            kind: 'number',
+            prompt: `เมื่อรัน "${lineTxt}" แล้ว ค่าใหม่ที่เก็บลงกล่อง ${vName} จะเป็นเท่าไร?`,
+            answer: Number(expected),
+          });
+          continue;
+        }
+      }
+
+      // 3) Conditional True/False outcome
+      const f = cur.flow || {};
+      const pf = prev.flow || {};
+      if ((f.nCond === 'true' || f.nCond === 'false') && pf.nCond !== f.nCond) {
+        cps.push({
+          stepIdx: i,
+          prevIdx: i - 1,
+          kind: 'bool',
+          prompt: `เงื่อนไข "${f.condLabel || lineTxt}" จะเป็น จริง หรือ เท็จ?`,
+          answer: f.nCond === 'true',
+        });
+        continue;
+      }
+      if (typeof f.res === 'boolean' && typeof pf.res !== 'boolean') {
+        cps.push({
+          stepIdx: i,
+          prevIdx: i - 1,
+          kind: 'bool',
+          prompt: `ผลลัพธ์รวมของเงื่อนไขตรรกะ "${lineTxt}" จะเป็น จริง หรือ เท็จ?`,
+          answer: f.res,
+        });
+        continue;
+      }
+      if (Array.isArray(f.rules) && Array.isArray(pf.rules)) {
+        const newlyEval = f.rules.findIndex((r, idx) => (r.st === 'true' || r.st === 'false') && pf.rules[idx] && pf.rules[idx].st === '');
+        if (newlyEval >= 0) {
+          cps.push({
+            stepIdx: i,
+            prevIdx: i - 1,
+            kind: 'bool',
+            prompt: `เงื่อนไข "${f.rules[newlyEval].label}" จะเป็น จริง หรือ เท็จ?`,
+            answer: f.rules[newlyEval].st === 'true',
+          });
+          continue;
+        }
+      }
+      if (f.phase && (f.phase === 'cond_true' || f.phase === 'cond_false') && pf.phase !== f.phase) {
+        cps.push({
+          stepIdx: i,
+          prevIdx: i - 1,
+          kind: 'bool',
+          prompt: `เมื่อถึงจุดตรวจเงื่อนไข "${lineTxt || cur.evalText}" ผลจะเป็น จริง (วนต่อ) หรือ เท็จ (ออกจากลูป)?`,
+          answer: f.phase === 'cond_true',
+        });
+        continue;
+      }
+
+      // 4) Nested loop star count checkpoint
+      if (typeof f.count === 'number' && typeof pf.count === 'number' && f.count > pf.count && (f.count % 2 === 0 || i === steps.length - 1)) {
+        cps.push({
+          stepIdx: i,
+          prevIdx: i - 1,
+          kind: 'number',
+          prompt: `เมื่อพิมพ์ดาวรอบถัดไปนี้แล้ว จำนวน * ที่พิมพ์ทั้งหมดจะเป็นกี่ดวง?`,
+          answer: f.count,
+        });
+      }
+    }
+    return cps.slice(0, 6);
+  }
+
   function setupClangLab(root) {
     const algoType = (root.dataset.algoType || '').trim();
     const mod = CLANG_LAB_MODULES[algoType];
@@ -486,14 +589,22 @@
       speedMs: 950,
       inputVals: {},
       built: { lines: [], steps: [] },
+      mode: 'animate',
+      checkpoints: [],
+      cpIdx: 0,
+      cpFeedback: '',
+      cpDone: false,
     };
 
-    function trackAnimOnce() {
-      if (!trackUrl || animTracked) return;
-      animTracked = true;
+    function trackAction(action) {
+      if (!trackUrl) return;
+      if (action === 'anim') {
+        if (animTracked) return;
+        animTracked = true;
+      }
       try {
         const fd = new FormData();
-        fd.append('action', 'anim');
+        fd.append('action', action);
         fetch(trackUrl, {
           method: 'POST',
           headers: { 'X-CSRFToken': getCsrf() },
@@ -501,6 +612,8 @@
         }).catch(() => {});
       } catch (e) {}
     }
+
+    function trackAnimOnce() { trackAction('anim'); }
 
     function stopAuto() {
       if (timer) {
@@ -524,9 +637,125 @@
       const sc = mod.scenarios[state.scenarioIdx];
       state.built = sc.build(state.inputVals);
       state.stepIdx = 0;
+      state.checkpoints = extractPredictCheckpoints(state.built);
+      state.cpIdx = 0;
+      state.cpFeedback = '';
+      state.cpDone = false;
+    }
+
+    function renderPredictFrame() {
+      const sc = mod.scenarios[state.scenarioIdx];
+      const built = state.built;
+      const stageSlot = root.querySelector('[data-role="clab-stage"]');
+      const stepBadge = root.querySelector('[data-role="clab-step-badge"]');
+      if (!stageSlot) return;
+
+      if (!state.checkpoints.length) {
+        stageSlot.innerHTML = '<div class="alert alert-info small mb-0">สถานการณ์นี้ไม่มีจุดให้ทาย กดสลับกลับไปโหมดดูแอนิเมชันได้เลยครับ</div>';
+        return;
+      }
+
+      if (state.cpDone) {
+        const lastStep = built.steps[built.steps.length - 1];
+        const visualHtml = mod.renderVisual ? mod.renderVisual(lastStep, sc, built) : renderRamAndConsole(lastStep);
+        if (stepBadge) stepBadge.textContent = `ทายถูกครบ ${state.checkpoints.length}/${state.checkpoints.length}!`;
+        stageSlot.innerHTML = `
+          <div class="alert alert-success fw-bold mb-3">
+            <i class="bi bi-trophy-fill text-warning me-1"></i>ยอดเยี่ยม! คุณทายผลการทำงานถูกครบทั้ง ${state.checkpoints.length} ขั้นตอนแล้ว!
+            <button type="button" class="btn btn-sm btn-outline-success ms-2 fw-bold" data-role="clab-predict-restart">ฝึกทายอีกรอบ</button>
+          </div>
+          ${visualHtml}
+        `;
+        stageSlot.querySelector('[data-role="clab-predict-restart"]')?.addEventListener('click', () => {
+          state.cpIdx = 0;
+          state.cpDone = false;
+          state.cpFeedback = '';
+          renderFrame();
+        });
+        return;
+      }
+
+      const cp = state.checkpoints[state.cpIdx];
+      const prevStep = built.steps[cp.prevIdx] || built.steps[0];
+      const targetStep = built.steps[cp.stepIdx] || prevStep;
+      const codeHtml = built.lines.map((ln, idx) => `
+        <div class="clab-code-line ${targetStep.lineIdx === idx ? 'is-active' : ''}">
+          <span class="clab-line-no">${idx + 1}</span><span>${esc(ln)}</span>
+        </div>
+      `).join('');
+      const visualHtml = mod.renderVisual ? mod.renderVisual(prevStep, sc, built) : renderRamAndConsole(prevStep);
+
+      if (stepBadge) stepBadge.textContent = `ข้อทาย ${state.cpIdx + 1} / ${state.checkpoints.length}`;
+
+      const inputCtrl = cp.kind === 'bool'
+        ? `<div class="d-flex flex-wrap gap-2 mt-2">
+             <button type="button" class="btn btn-sm btn-success fw-bold px-3" data-predict-bool="true"><i class="bi bi-check-lg me-1"></i>จริง (True)</button>
+             <button type="button" class="btn btn-sm btn-danger fw-bold px-3" data-predict-bool="false"><i class="bi bi-x-lg me-1"></i>เท็จ (False)</button>
+           </div>`
+        : `<div class="input-group input-group-sm mt-2" style="max-width:260px;">
+             <input type="number" step="any" class="form-control fw-bold text-center" data-role="clab-predict-num" placeholder="พิมพ์คำตอบที่ทาย...">
+             <button type="button" class="btn btn-primary fw-bold" data-role="clab-predict-submit">ตรวจคำตอบ</button>
+           </div>`;
+
+      stageSlot.innerHTML = `
+        <div class="alert alert-warning border-2 border-warning mb-3">
+          <div class="fw-bold text-dark"><i class="bi bi-lightbulb-fill text-warning me-1"></i>ฝึกทายข้อที่ ${state.cpIdx + 1}/${state.checkpoints.length}: ${esc(cp.prompt)}</div>
+          ${inputCtrl}
+          ${state.cpFeedback ? `<div class="mt-2 small fw-bold">${state.cpFeedback}</div>` : ''}
+        </div>
+        <div class="row g-3 align-items-start">
+          <div class="col-lg-6">
+            <div class="small fw-bold text-dark mb-1"><i class="bi bi-code-slash me-1"></i>บรรทัดที่กำลังจะทำงาน (สีเหลือง)</div>
+            <div class="clab-code-panel mb-2">${codeHtml}</div>
+          </div>
+          <div class="col-lg-6">
+            <div class="small fw-bold text-secondary mb-1">สถานะก่อนรันบรรทัดนี้</div>
+            ${visualHtml}
+          </div>
+        </div>
+      `;
+
+      function handleCheck(userAns) {
+        const ok = (cp.kind === 'bool')
+          ? (userAns === cp.answer)
+          : (Number.isFinite(Number(userAns)) && String(userAns).trim() !== '' && Math.abs(Number(userAns) - Number(cp.answer)) <= 1e-6);
+        if (ok) {
+          trackAction('practice_step');
+          state.cpFeedback = '<span class="text-success"><i class="bi bi-check-circle-fill me-1"></i>ถูกต้อง!</span>';
+          if (state.cpIdx + 1 >= state.checkpoints.length) {
+            state.cpDone = true;
+            trackAction('practice_done');
+          } else {
+            state.cpIdx += 1;
+            state.cpFeedback = '<span class="text-success"><i class="bi bi-check-circle-fill me-1"></i>ข้อก่อนหน้าถูกต้อง! ลองทายขั้นต่อไปได้เลย</span>';
+          }
+          renderFrame();
+        } else {
+          state.cpFeedback = '<span class="text-danger"><i class="bi bi-x-circle-fill me-1"></i>ยังไม่ตรงครับ ลองดูค่าตัวแปรล่าสุดด้านขวาแล้วคำนวณใหม่อีกครั้ง</span>';
+          renderFrame();
+        }
+      }
+
+      stageSlot.querySelectorAll('[data-predict-bool]').forEach(btn => {
+        btn.addEventListener('click', () => handleCheck(btn.dataset.predictBool === 'true'));
+      });
+      stageSlot.querySelector('[data-role="clab-predict-submit"]')?.addEventListener('click', () => {
+        const inp = stageSlot.querySelector('[data-role="clab-predict-num"]');
+        handleCheck(inp ? inp.value : '');
+      });
+      stageSlot.querySelector('[data-role="clab-predict-num"]')?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          handleCheck(e.target.value);
+        }
+      });
     }
 
     function renderFrame() {
+      if (state.mode === 'predict') {
+        renderPredictFrame();
+        return;
+      }
       const sc = mod.scenarios[state.scenarioIdx];
       const built = state.built;
       const step = built.steps[state.stepIdx] || built.steps[0];
@@ -592,7 +821,16 @@
           </div>
           <div class="p-3">
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-              <div class="d-flex flex-wrap gap-1">${tabsHtml}</div>
+              <div class="d-flex flex-wrap align-items-center gap-1">
+                ${tabsHtml}
+                <span class="vr mx-1"></span>
+                <button type="button" class="btn btn-sm ${state.mode === 'animate' ? 'btn-dark fw-bold' : 'btn-outline-dark'}" data-clab-mode="animate">
+                  <i class="bi bi-play-circle me-1"></i>ดูแอนิเมชัน
+                </button>
+                <button type="button" class="btn btn-sm ${state.mode === 'predict' ? 'btn-warning fw-bold text-dark' : 'btn-outline-warning text-dark'}" data-clab-mode="predict">
+                  <i class="bi bi-lightbulb-fill me-1"></i>ฝึกทายทีละขั้น (${state.checkpoints.length})
+                </button>
+              </div>
               ${inputsHtml ? `
                 <div class="d-flex flex-wrap align-items-center gap-2 bg-white border rounded px-2 py-1">
                   ${inputsHtml}
@@ -636,6 +874,16 @@
           stopAuto();
           state.scenarioIdx = parseInt(btn.dataset.clabSc, 10) || 0;
           initScenarioDefaults();
+          renderShell();
+        });
+      });
+      root.querySelectorAll('[data-clab-mode]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          stopAuto();
+          state.mode = btn.dataset.clabMode === 'predict' ? 'predict' : 'animate';
+          state.cpIdx = 0;
+          state.cpDone = false;
+          state.cpFeedback = '';
           renderShell();
         });
       });

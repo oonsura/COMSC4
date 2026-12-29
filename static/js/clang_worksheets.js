@@ -326,6 +326,11 @@
     `;
   }
 
+  function hasVideoTypingGate(ch) {
+    const types = new Set((ch && ch.parts ? ch.parts : []).map(p => p.type));
+    return types.has('video_quiz') && types.has('typing_drill');
+  }
+
   function render(ch, activityId) {
     const parts = ch.parts || [];
     if (ch.unimplemented || !parts.length) {
@@ -333,10 +338,45 @@
         <i class="bi bi-tools me-1"></i>กิจกรรมสำหรับชุดนี้ (${esc(ch.variant_label || '')}) กำลังอยู่ระหว่างจัดเตรียมเนื้อหา กรุณาติดตามในระยะถัดไป
       </div>`;
     }
+    const useGate = hasVideoTypingGate(ch);
+    const gatePassed = Boolean(ch.video_gate_passed);
+
     return parts.map((part, idx) => {
+      if (useGate && part.type === 'video_quiz' && gatePassed) {
+        return `
+          <div class="cws-part-card border-success" data-pid="${esc(part.id)}" data-ptype="${esc(part.type)}">
+            ${renderHeader(part, idx)}
+            <div class="p-3 py-2 bg-success-subtle text-success-emphasis small fw-bold">
+              <i class="bi bi-check-circle-fill me-1"></i>ผ่านด่านคำถามจากวิดีโอแล้ว! สามารถฝึกพิมพ์ 20 ครั้งด้านล่างได้โดยไม่เสียรอบจากคำถามวิดีโอ
+            </div>
+          </div>
+        `;
+      }
+      if (useGate && part.type === 'typing_drill' && !gatePassed) {
+        return `
+          <div class="cws-part-card border-warning" data-pid="${esc(part.id)}" data-ptype="${esc(part.type)}">
+            ${renderHeader(part, idx)}
+            <div class="p-3 bg-light text-secondary small">
+              <i class="bi bi-lock-fill text-warning me-1"></i><b>ด่านที่ 2 (ล็อกอยู่ชั่วคราว):</b> ตอบคำถามจากวิดีโอด้านบนและกด <b>"ตรวจคำถามวิดีโอเพื่อปลดล็อกด่านฝึกพิมพ์"</b> ให้ผ่านก่อน จึงจะเริ่มฝึกพิมพ์ ${esc(part.repeat_count || 20)} ครั้งได้ (ป้องกันการเสียรอบพิมพ์หากตอบวิดีโอผิด!)
+            </div>
+          </div>
+        `;
+      }
+
       let body = '';
       switch (part.type) {
-        case 'video_quiz': body = renderVideoQuiz(part, activityId); break;
+        case 'video_quiz':
+          body = renderVideoQuiz(part, activityId);
+          if (useGate && !gatePassed) {
+            body += `
+              <div class="d-flex justify-content-end mt-2 pt-2 border-top">
+                <button type="button" class="btn btn-sm btn-primary fw-bold px-3" data-role="cws-check-video-gate">
+                  <i class="bi bi-unlock-fill me-1"></i>ตรวจคำถามวิดีโอเพื่อปลดล็อกด่านฝึกพิมพ์
+                </button>
+              </div>
+            `;
+          }
+          break;
         case 'typing_drill': body = renderTypingDrill(part); break;
         case 'classify': body = renderClassify(part); break;
         case 'order_steps': body = renderOrderSteps(part); break;
@@ -649,20 +689,27 @@
       return { complete: false, label: 'กำลังจัดเตรียมกิจกรรม', answers: {} };
     }
 
+    const useGate = hasVideoTypingGate(ch);
+    const gatePassed = Boolean(ch.video_gate_passed);
+
     parts.forEach(part => {
       const pid = part.id;
       let partDone = false;
 
       if (part.type === 'video_quiz') {
-        const qs = part.questions || [];
-        const obj = {};
-        let filled = 0;
-        qs.forEach(q => {
-          const el = root.querySelector(`.cws-vq-radio[data-pid="${pid}"][data-qid="${q.id}"]:checked`);
-          if (el) { obj[q.id] = el.value; filled++; }
-        });
-        answers[pid] = obj;
-        partDone = (qs.length > 0 && filled === qs.length);
+        if (useGate && gatePassed) {
+          partDone = true;
+        } else {
+          const qs = part.questions || [];
+          const obj = {};
+          let filled = 0;
+          qs.forEach(q => {
+            const el = root.querySelector(`.cws-vq-radio[data-pid="${pid}"][data-qid="${q.id}"]:checked`);
+            if (el) { obj[q.id] = el.value; filled++; }
+          });
+          answers[pid] = obj;
+          partDone = (qs.length > 0 && filled === qs.length);
+        }
       } else if (part.type === 'typing_drill') {
         const total = Number(part.repeat_count || 0);
         const lines = (state.typing && state.typing[pid]) ? state.typing[pid].slice() : [];
@@ -765,5 +812,24 @@
     };
   }
 
-  window.ClangWorksheetEngine = { render, bind, collect };
+  function collectVideoGate(root, ch) {
+    const answers = {};
+    let totalQ = 0;
+    let filledQ = 0;
+    (ch.parts || []).forEach(part => {
+      if (part.type !== 'video_quiz') return;
+      const pid = part.id;
+      const qs = part.questions || [];
+      const obj = {};
+      qs.forEach(q => {
+        totalQ++;
+        const el = root.querySelector(`.cws-vq-radio[data-pid="${pid}"][data-qid="${q.id}"]:checked`);
+        if (el) { obj[q.id] = el.value; filledQ++; }
+      });
+      answers[pid] = obj;
+    });
+    return { complete: totalQ > 0 && filledQ === totalQ, answers };
+  }
+
+  window.ClangWorksheetEngine = { render, bind, collect, collectVideoGate, hasVideoTypingGate };
 })();

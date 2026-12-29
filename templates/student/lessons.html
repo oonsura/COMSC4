@@ -71,15 +71,22 @@
     {% endif %}
 
     {% if lesson.youtube_embed_url %}
+    {% url 'core:api_lesson_track' lesson.id as yt_track_url %}
     <div class="card border-danger-subtle mb-3 overflow-hidden">
-      <div class="card-header bg-danger-subtle text-danger-emphasis py-2 d-flex justify-content-between align-items-center">
-        <span class="fw-bold small"><i class="bi bi-youtube me-1"></i>วิดีโอการสอนประจำบทเรียน</span>
+      <div class="card-header bg-danger-subtle text-danger-emphasis py-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div class="d-flex align-items-center gap-2">
+          <span class="fw-bold small"><i class="bi bi-youtube me-1"></i>วิดีโอการสอนประจำบทเรียน</span>
+          <span class="badge {% if lesson.my_access and lesson.my_access.video_max_pct >= 50 %}bg-success{% else %}bg-secondary{% endif %} {% if not lesson.my_access or not lesson.my_access.video_max_pct %}d-none{% endif %}" id="ytWatchBadge">
+            ดูแล้ว <span id="ytWatchPct">{{ lesson.my_access.video_max_pct|default:0 }}</span>%
+          </span>
+        </div>
         <a href="{{ lesson.video_url }}" target="_blank" class="btn btn-xs btn-outline-danger py-0 px-2 fw-bold">
           <i class="bi bi-box-arrow-up-right me-1"></i>เปิดใน YouTube
         </a>
       </div>
       <div class="ratio ratio-16x9 bg-dark">
-        <iframe src="{{ lesson.youtube_embed_url }}" title="{{ lesson.title }}"
+        <iframe id="lessonYoutubeIframe" src="{{ lesson.youtube_embed_url }}" title="{{ lesson.title }}"
+                data-track-url="{{ yt_track_url }}"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                 referrerpolicy="strict-origin-when-cross-origin"
                 allowfullscreen></iframe>
@@ -105,6 +112,11 @@
     {% if lesson.interactive_module %}
       {% url 'core:api_lesson_track' lesson.id as lesson_track_url %}
       {% include 'components/_algo_interactive_lab.html' with algo_type=lesson.interactive_module track_url=lesson_track_url %}
+    {% endif %}
+
+    {% if lesson.semester == '1' and lesson.unit_number >= 5 %}
+      {% url 'core:api_lesson_track' lesson.id as pg_track_url %}
+      <div class="my-3" data-clang-playground data-unit="{{ lesson.unit_number }}" data-track-url="{{ pg_track_url }}"></div>
     {% endif %}
 
     {% if lesson.linked_activities %}
@@ -271,6 +283,88 @@
 
 {% block extra_js %}
 <script src="/static/js/algo_interactive_lab.js?v=20261229b"></script>
-<script src="/static/js/clang_interactive_lab.js?v=20261229b"></script>
-<script src="/static/js/clang_interactive_lab_flow.js?v=20261229c"></script>
+<script src="/static/js/clang_interactive_lab.js?v=20261229d"></script>
+<script src="/static/js/clang_interactive_lab_flow.js?v=20261229d"></script>
+<script src="/static/js/clang_mini_playground.js?v=20261229e"></script>
+<script>
+(function () {
+  const iframe = document.getElementById('lessonYoutubeIframe');
+  if (!iframe) return;
+  const trackUrl = iframe.dataset.trackUrl || '';
+  if (!trackUrl) return;
+  function getCsrf() {
+    if (typeof window.getCsrfTokenValue === 'function') return window.getCsrfTokenValue();
+    const m = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+    return m ? decodeURIComponent(m[1]) : '';
+  }
+  let maxPct = parseInt((document.getElementById('ytWatchPct') || {}).textContent || '0', 10) || 0;
+  let lastTickTs = 0;
+  let pollTimer = null;
+  let player = null;
+
+  function sendProgress(addSec, pct) {
+    if (addSec <= 0 && pct <= maxPct) return;
+    if (pct > maxPct) {
+      maxPct = pct;
+      const badge = document.getElementById('ytWatchBadge');
+      const pctEl = document.getElementById('ytWatchPct');
+      if (pctEl) pctEl.textContent = String(maxPct);
+      if (badge) {
+        badge.classList.remove('d-none');
+        if (maxPct >= 50) { badge.classList.remove('bg-secondary'); badge.classList.add('bg-success'); }
+      }
+    }
+    const fd = new FormData();
+    fd.append('action', 'video_progress');
+    fd.append('add_seconds', String(Math.round(addSec)));
+    fd.append('pct', String(Math.round(pct)));
+    fetch(trackUrl, { method: 'POST', headers: { 'X-CSRFToken': getCsrf() }, body: fd }).catch(() => {});
+  }
+
+  function flushTick() {
+    if (!player || typeof player.getDuration !== 'function') return;
+    const dur = player.getDuration() || 0;
+    const cur = player.getCurrentTime() || 0;
+    const pct = dur > 0 ? Math.min(100, Math.round((cur / dur) * 100)) : 0;
+    const now = Date.now();
+    const addSec = lastTickTs ? Math.min(30, Math.max(0, (now - lastTickTs) / 1000)) : 0;
+    lastTickTs = now;
+    sendProgress(addSec, pct);
+  }
+
+  function attachPlayer() {
+    try {
+      player = new window.YT.Player('lessonYoutubeIframe', {
+        events: {
+          onStateChange(ev) {
+            if (!window.YT || !window.YT.PlayerState) return;
+            if (ev.data === window.YT.PlayerState.PLAYING) {
+              lastTickTs = Date.now();
+              if (!pollTimer) pollTimer = setInterval(flushTick, 15000);
+            } else {
+              if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+              if (lastTickTs) { flushTick(); lastTickTs = 0; }
+              if (ev.data === window.YT.PlayerState.ENDED) sendProgress(0, 100);
+            }
+          },
+        },
+      });
+    } catch (e) {}
+  }
+
+  const prevReady = window.onYouTubeIframeAPIReady;
+  window.onYouTubeIframeAPIReady = function () {
+    if (typeof prevReady === 'function') prevReady();
+    attachPlayer();
+  };
+  if (window.YT && window.YT.Player) {
+    attachPlayer();
+  } else {
+    const s = document.createElement('script');
+    s.src = 'https://www.youtube.com/iframe_api';
+    s.async = true;
+    document.head.appendChild(s);
+  }
+})();
+</script>
 {% endblock %}

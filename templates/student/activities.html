@@ -455,6 +455,22 @@
         {% endif %}
       {% else %}
       {% if act.interactive_worksheet %}
+      {% if 'clang_' in act.interactive_worksheet %}
+      <div class="mb-2">
+        <button class="btn btn-sm btn-outline-info fw-bold" type="button" data-bs-toggle="collapse" data-bs-target="#clangCheatSheet_{{ act.id }}">
+          <i class="bi bi-journal-bookmark-fill me-1"></i>ดูสรุปคำสั่งย่อภาษาซี (Quick Reference)
+        </button>
+        <div class="collapse mt-2" id="clangCheatSheet_{{ act.id }}">
+          <div class="card card-body py-2 px-3 bg-light border-info-subtle small">
+            <div class="row g-2">
+              <div class="col-md-4"><b>โครงสร้างหลัก:</b> <code>#include &lt;stdio.h&gt;</code> · <code>int main() { ... return 0; }</code> · ปิดคำสั่งด้วย <code>;</code></div>
+              <div class="col-md-4"><b>Format Specifier:</b> <code>%d</code> (int) · <code>%f</code>/<code>%.2f</code> (float) · <code>%c</code> (char) · <code>\n</code> ขึ้นบรรทัด · <code>\t</code> แท็บ · <code>scanf</code> ต้องใส่ <code>&amp;</code></div>
+              <div class="col-md-4"><b>เงื่อนไข &amp; ตรรกะ:</b> <code>== != &gt; &lt; &gt;= &lt;=</code> · <code>&amp;&amp;</code> (และ) · <code>||</code> (หรือ) · <code>!</code> (ไม่) · <code>while</code> / <code>do...while;</code> / <code>for(init;cond;upd)</code></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      {% endif %}
       <div class="interactive-ws-root"
            data-activity-id="{{ act.id }}"
            data-ws-type="{{ act.interactive_worksheet }}"
@@ -760,6 +776,6 @@ function handleStudentActivitySubmit(ev, actId) {
   return false;
 }
 </script>
-<script src="/static/js/clang_worksheets.js?v=20261229a"></script>
-<script src="/static/js/interactive_worksheets.js?v=20261229a"></script>
+<script src="/static/js/clang_worksheets.js?v=20261229d"></script>
+<script src="/static/js/interactive_worksheets.js?v=20261229d"></script>
 {% endblock %}

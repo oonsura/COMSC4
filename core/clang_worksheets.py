@@ -331,10 +331,55 @@ def _validate_part(part, ans):
     return False, False, ''
 
 
+PART_FAIL_TIPS = {
+    'video_quiz': 'ทบทวนเนื้อหาจากวิดีโอบทเรียนอีกครั้ง',
+    'typing_drill': 'ตรวจสอบตัวพิมพ์เล็ก-ใหญ่ ช่องว่าง และเครื่องหมาย ; " \' &',
+    'classify': 'ทบทวนเกณฑ์การแยกหมวดหมู่ของแต่ละกลุ่ม',
+    'order_steps': 'ไล่ลำดับการทำงานทีละขั้นจากบนลงล่าง',
+    'fill_blank': 'ตรวจสอบชนิดข้อมูล รูปแบบคำสั่ง และตัวดำเนินการที่เลือก',
+    'fix_bug': 'เช็ก ; ปิดท้าย, วงเล็บ ( ), เครื่องหมาย == และ &',
+    'var_trace': 'คำนวณค่าตัวแปรใหม่ทีละบรรทัด โดยใช้ค่าล่าสุดที่ทับไว้แล้ว',
+    'trace_output': 'ลองไล่ค่าและเงื่อนไขทีละบรรทัดตามกฎภาษาซี',
+    'grid_output': 'เช็กลูปนอก (แถว i) และลูปใน (คอลัมน์ j) ให้ตรงจำนวนช่อง',
+}
+
+
+def challenge_has_video_typing_gate(challenge):
+    """Return True when a CLANG challenge combines video_quiz and typing_drill."""
+    if not isinstance(challenge, dict):
+        return False
+    types = {p.get('type') for p in (challenge.get('parts') or [])}
+    return ('video_quiz' in types) and ('typing_drill' in types)
+
+
+def validate_clang_video_gate(challenge, payload):
+    """Validate ONLY the video_quiz part(s) so students pass Stage 1 before typing 20 times."""
+    if not isinstance(challenge, dict) or challenge.get('unimplemented'):
+        return {'complete': False, 'passed': False, 'error_message': 'กิจกรรมชุดนี้กำลังอยู่ระหว่างจัดเตรียมเนื้อหา'}
+    parts = [p for p in (challenge.get('parts') or []) if p.get('type') == 'video_quiz']
+    if not parts:
+        return {'complete': True, 'passed': True, 'error_message': ''}
+    payload = payload if isinstance(payload, dict) else {}
+    ans_map = payload.get('answers') if isinstance(payload.get('answers'), dict) else payload
+    for idx, part in enumerate(parts, start=1):
+        pid = str(part.get('id') or f'p{idx}')
+        is_complete, is_correct, _ = _validate_part(part, ans_map.get(pid))
+        if not is_complete:
+            return {'complete': False, 'passed': False, 'error_message': 'กรุณาตอบคำถามจากวิดีโอให้ครบทุกข้อก่อนตรวจสอบ'}
+        if not is_correct:
+            return {
+                'complete': True,
+                'passed': False,
+                'error_message': 'คำตอบจากวิดีโอยังไม่ถูกต้องครบทุกข้อ — กรุณาทบทวนวิดีโอแล้วลองชุดใหม่ (ยังไม่เสียรอบฝึกพิมพ์!)',
+            }
+    return {'complete': True, 'passed': True, 'error_message': ''}
+
+
 def validate_clang_challenge(challenge, payload):
     """
     Validate a submitted multi-part CLANG interactive worksheet.
     All parts must be complete and 100% accurate to pass.
+    If video_gate_passed is True, video_quiz part(s) are treated as already passed.
     """
     if not isinstance(challenge, dict) or challenge.get('unimplemented'):
         return {
@@ -355,13 +400,19 @@ def validate_clang_challenge(challenge, payload):
 
     payload = payload if isinstance(payload, dict) else {}
     ans_map = payload.get('answers') if isinstance(payload.get('answers'), dict) else payload
+    gate_already_passed = bool(challenge.get('video_gate_passed'))
 
     wrong_titles = []
+    fail_tips = []
     summary_lines = [f"{challenge.get('variant_label', '')} | ผ่านครบทุกส่วน {len(parts)}/{len(parts)} ส่วน".strip(' |')]
 
     for idx, part in enumerate(parts, start=1):
         pid = str(part.get('id') or f'p{idx}')
+        ptype = part.get('type') or ''
         ptitle = part.get('title') or f'ส่วนที่ {idx}'
+        if gate_already_passed and ptype == 'video_quiz':
+            summary_lines.append(f'- {ptitle}: ผ่านด่านคำถามวิดีโอแล้ว')
+            continue
         is_complete, is_correct, part_summary = _validate_part(part, ans_map.get(pid))
         if not is_complete:
             return {
@@ -372,14 +423,18 @@ def validate_clang_challenge(challenge, payload):
             }
         if not is_correct:
             wrong_titles.append(ptitle)
+            tip = PART_FAIL_TIPS.get(ptype)
+            if tip and tip not in fail_tips:
+                fail_tips.append(tip)
         else:
             summary_lines.append(f'- {ptitle}: {part_summary}')
 
     if wrong_titles:
+        tip_suffix = f' | คำใบ้หลักการ: {"; ".join(fail_tips)}' if fail_tips else ''
         return {
             'complete': True,
             'passed': False,
-            'error_message': f'คำตอบยังไม่ถูกต้องใน: {", ".join(wrong_titles)} — ระบบสุ่มโจทย์ใหม่ให้แล้ว กรุณาลองใหม่อีกครั้ง',
+            'error_message': f'คำตอบยังไม่ถูกต้องใน: {", ".join(wrong_titles)} — ระบบสุ่มโจทย์ใหม่ให้แล้ว{tip_suffix}',
             'summary_text': '',
         }
 

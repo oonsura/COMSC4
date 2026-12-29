@@ -334,6 +334,12 @@
                   {% if item.submission.gdrive_file_url %}<a href="{{ item.submission.gdrive_file_url }}" target="_blank" class="badge bg-success-subtle text-success border border-success-subtle text-decoration-none me-1"><i class="bi bi-cloud-check"></i> Drive</a>{% endif %}
                   {{ item.submission.work_text|default:item.submission.work_title }}
                 </div>
+                {% if item.ws_variant_label or item.ws_attempt_count %}
+                  <div class="d-flex flex-wrap gap-1 mt-1">
+                    {% if item.ws_variant_label %}<span class="badge bg-info-subtle text-dark border">{{ item.ws_variant_label }}</span>{% endif %}
+                    <span class="badge {% if item.ws_wrong_count >= 3 %}bg-danger{% elif item.ws_wrong_count > 0 %}bg-warning text-dark{% else %}bg-success-subtle text-success border{% endif %}">ลองผิด {{ item.ws_wrong_count }} ครั้ง</span>
+                  </div>
+                {% endif %}
                 {% if item.prelim_score != None and item.submission.score_awarded == None %}
                   <div class="badge bg-primary mt-1">ตรวจเบื้องต้น: {{ item.prelim_score|floatformat:1 }}/{{ item.activity.max_score|floatformat:0 }}</div>
                 {% endif %}

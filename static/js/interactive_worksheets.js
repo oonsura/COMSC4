@@ -29,6 +29,13 @@
     };
 
     function showSubmittedView(d) {
+      const nextBtns = [];
+      if (d.next_lesson_url) {
+        nextBtns.push(`<a href="${esc(d.next_lesson_url)}" class="btn btn-sm btn-outline-primary fw-bold"><i class="bi bi-journal-code me-1"></i>ไปเรียนบทถัดไป${d.next_lesson_title ? ': ' + esc(d.next_lesson_title) : ''}</a>`);
+      }
+      if (d.next_activity_url) {
+        nextBtns.push(`<a href="${esc(d.next_activity_url)}" class="btn btn-sm btn-success fw-bold px-3"><i class="bi bi-arrow-right-circle-fill me-1"></i>ทำกิจกรรมถัดไป (ปลดล็อกแล้ว!)</a>`);
+      }
       root.innerHTML = `
         <div class="alert alert-success border-success-subtle mb-0">
           <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
@@ -41,6 +48,7 @@
           </div>
           ${ctx.alertHtml ? `<div class="mb-2">${ctx.alertHtml}</div>` : ''}
           <div class="bg-white border rounded p-2 small" style="white-space:pre-line;">${esc(d.submission_summary || '')}</div>
+          ${nextBtns.length ? `<div class="d-flex flex-wrap gap-2 mt-3 pt-2 border-top border-success-subtle">${nextBtns.join('')}</div>` : ''}
         </div>
       `;
     }
@@ -413,6 +421,46 @@
 
       if (t === 'clang_multi' && window.ClangWorksheetEngine) {
         window.ClangWorksheetEngine.bind(root, ch, updateProgressAndButton);
+        const gateBtn = root.querySelector('[data-role="cws-check-video-gate"]');
+        if (gateBtn) {
+          gateBtn.addEventListener('click', () => {
+            const gInfo = window.ClangWorksheetEngine.collectVideoGate(root, ch);
+            if (!gInfo.complete) {
+              ctx.alertHtml = '<div class="alert alert-warning py-2 px-3 small fw-bold mb-2">กรุณาตอบคำถามจากวิดีโอให้ครบทุกข้อก่อนกดปลดล็อกด่านฝึกพิมพ์</div>';
+              renderActive();
+              return;
+            }
+            gateBtn.disabled = true;
+            gateBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>กำลังตรวจ...';
+            fetch(submitUrl, {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCsrf() },
+              body: JSON.stringify({ stage: 'video_gate', answers: gInfo.answers }),
+            })
+              .then(r => r.json())
+              .then(res => {
+                if (res.stage_passed) {
+                  ctx.alertHtml = `<div class="alert alert-success py-2 px-3 small fw-bold mb-2"><i class="bi bi-unlock-fill me-1"></i>${esc(res.message || 'ผ่านด่านคำถามวิดีโอแล้ว!')}</div>`;
+                  if (res.challenge) ctx.data.challenge = res.challenge;
+                  ctx.data.attempt_count = res.attempt_count;
+                  renderActive();
+                  return;
+                }
+                ctx.alertHtml = `<div class="alert alert-danger py-2 px-3 small fw-bold mb-2"><i class="bi bi-exclamation-triangle-fill me-1"></i>${esc(res.message || 'คำตอบยังไม่ถูกต้อง')}</div>`;
+                if (res.reset && res.challenge) {
+                  ctx.data.challenge = res.challenge;
+                  ctx.data.attempt_count = res.attempt_count;
+                  ctx.data.wrong_count = res.wrong_count;
+                }
+                renderActive();
+              })
+              .catch(() => {
+                ctx.alertHtml = '<div class="alert alert-danger py-2 px-3 small mb-2">ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้</div>';
+                renderActive();
+              });
+          });
+        }
         root.querySelector('[data-role="ws-submit-btn"]')?.addEventListener('click', submitCurrent);
         updateProgressAndButton();
         return;
@@ -615,6 +663,10 @@
             ctx.data.wrong_count = res.wrong_count;
             ctx.data.submission_summary = res.submission_summary;
             ctx.data.submitted_at = res.submitted_at;
+            ctx.data.next_activity_url = res.next_activity_url || '';
+            ctx.data.next_activity_title = res.next_activity_title || '';
+            ctx.data.next_lesson_url = res.next_lesson_url || '';
+            ctx.data.next_lesson_title = res.next_lesson_title || '';
             showSubmittedView(ctx.data);
             return;
           }

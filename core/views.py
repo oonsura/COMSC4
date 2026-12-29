@@ -30,7 +30,12 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 
-from .clang_worksheets import get_student_variant_index, sanitize_challenge_for_client
+from .clang_worksheets import (
+    challenge_has_video_typing_gate,
+    get_student_variant_index,
+    sanitize_challenge_for_client,
+    validate_clang_video_gate,
+)
 from .eduprint_client import (
     get_eduprint_client,
     get_eduprint_config_summary,
@@ -707,6 +712,43 @@ def student_dashboard_view(request):
     )
     period_tabs = build_room_period_stats_tabs(student, student.room_code or '01', periods=periods, tiers=tiers)
 
+    # Learning Path (18-stage visual progress map for student dashboard)
+    lp_activities = [
+        a for a in LearningActivity.objects.filter(
+            academic_year=cur_yr, semester=cur_sem
+        ).select_related('score_period', 'lesson').order_by('score_period__order_no', 'order_no', 'id')
+        if a.applies_to_room(student.room_code)
+    ]
+    lp_submitted = set(
+        ActivitySubmission.objects.filter(
+            student=student, activity__in=lp_activities
+        ).values_list('activity_id', flat=True)
+    )
+    learning_path = []
+    learning_path_next = None
+    first_unsubmitted_found = False
+    for a in lp_activities:
+        if a.id in lp_submitted:
+            st_code = 'done'
+        elif not first_unsubmitted_found:
+            st_code = 'current'
+            first_unsubmitted_found = True
+        else:
+            st_code = 'locked'
+        node = {
+            'order_no': a.order_no,
+            'title': a.title,
+            'activity_id': a.id,
+            'lesson_id': a.lesson_id,
+            'status': st_code,
+        }
+        learning_path.append(node)
+        if st_code == 'current':
+            learning_path_next = node
+    lp_total = len(learning_path)
+    lp_done = len(lp_submitted)
+    lp_pct = round(lp_done * 100 / lp_total) if lp_total else 0
+
     return render(request, 'student/dashboard.html', {
         'recent_scores': recent_scores,
         'active_sorting': active_sorting,
@@ -720,6 +762,11 @@ def student_dashboard_view(request):
         'rank_overview': rank_overview,
         'period_tabs': period_tabs,
         'active_period_id': active_period_id,
+        'learning_path': learning_path,
+        'learning_path_done': lp_done,
+        'learning_path_total': lp_total,
+        'learning_path_pct': lp_pct,
+        'learning_path_next': learning_path_next,
     })
 
 
@@ -938,14 +985,25 @@ def student_lessons_view(request):
     })
 
 
-def _record_lesson_access(student, lesson, action):
-    """บันทึกการเปิดบทเรียน / การทดลองชุดจำลองของนักเรียน"""
+def _record_lesson_access(student, lesson, action, extra=None):
+    """บันทึกการเปิดบทเรียน / การทดลองชุดจำลอง / ความคืบหน้าวิดีโอของนักเรียน"""
     now = timezone.now()
+    extra = extra or {}
     with transaction.atomic():
         log, _ = LessonAccessLog.objects.select_for_update().get_or_create(student=student, lesson=lesson)
         if action == 'view':
             log.view_count += 1
             log.first_viewed_at = log.first_viewed_at or now
+            log.last_viewed_at = now
+        elif action == 'video_progress':
+            add_sec = max(0, min(120, _safe_int(extra.get('add_seconds'), 0)))
+            pct = max(0, min(100, _safe_int(extra.get('pct'), 0)))
+            log.video_watch_seconds += add_sec
+            if pct > log.video_max_pct:
+                log.video_max_pct = pct
+            if not log.first_viewed_at:
+                log.first_viewed_at = now
+                log.view_count = max(1, log.view_count)
             log.last_viewed_at = now
         else:
             if action == 'anim':
@@ -970,14 +1028,18 @@ def _record_lesson_access(student, lesson, action):
 @login_required
 @require_POST
 def api_lesson_track(request, lesson_id):
-    """รับสัญญาณการทดลองชุดจำลองในบทเรียน (anim / practice_step / practice_done)"""
+    """รับสัญญาณการทดลองชุดจำลองและความคืบหน้าการรับชมวิดีโอในบทเรียน"""
     if not request.user.is_student_role or request.session.get('_impersonate_teacher_id'):
         return JsonResponse({'ok': True, 'skipped': True})
     lesson = get_object_or_404(LessonContent, pk=lesson_id, is_published=True)
     action = (request.POST.get('action') or '').strip()
-    if action not in ('anim', 'practice_step', 'practice_done'):
+    if action not in ('anim', 'practice_step', 'practice_done', 'video_progress'):
         return JsonResponse({'ok': False, 'error': 'invalid action'}, status=400)
-    _record_lesson_access(request.user, lesson, action)
+    extra = {
+        'add_seconds': request.POST.get('add_seconds'),
+        'pct': request.POST.get('pct'),
+    }
+    _record_lesson_access(request.user, lesson, action, extra=extra)
     return JsonResponse({'ok': True})
 
 
@@ -1413,6 +1475,36 @@ def _get_or_init_interactive_ws_state(act, student):
     return state, challenge
 
 
+def _get_next_activity_and_lesson_links(act, student):
+    """หา URL ของกิจกรรมถัดไปและบทเรียนถัดไปหลังจากนักเรียนส่งผ่าน"""
+    user_rc = (getattr(student, 'room_code', '') or '').strip() if getattr(student, 'is_student_role', False) else ''
+    ordered = [
+        a for a in LearningActivity.objects.filter(
+            academic_year=act.academic_year,
+            semester=act.semester,
+        ).select_related('score_period', 'lesson').order_by('score_period__order_no', 'order_no', 'id')
+        if (not user_rc) or a.applies_to_room(user_rc)
+    ]
+    pos = next((i for i, a in enumerate(ordered) if a.id == act.id), None)
+    next_act = ordered[pos + 1] if (pos is not None and pos + 1 < len(ordered)) else None
+    next_lesson = None
+    if next_act and next_act.lesson_id:
+        next_lesson = next_act.lesson
+    elif act.lesson_id and act.lesson:
+        next_lesson = LessonContent.objects.filter(
+            academic_year=act.academic_year,
+            semester=act.semester,
+            is_published=True,
+            unit_number__gt=act.lesson.unit_number,
+        ).order_by('unit_number', 'id').first()
+    return {
+        'next_activity_url': f'{reverse("core:student_activities")}?activity_id={next_act.id}' if next_act else '',
+        'next_activity_title': next_act.title if next_act else '',
+        'next_lesson_url': f'{reverse("core:student_lessons")}?lesson_id={next_lesson.id}' if next_lesson else '',
+        'next_lesson_title': next_lesson.title if next_lesson else '',
+    }
+
+
 @login_required
 def api_activity_ws_state(request, activity_id):
     """คืนสถานะและชุดโจทย์สุ่มปัจจุบันของใบงานอัตโนมัติ"""
@@ -1427,11 +1519,13 @@ def api_activity_ws_state(request, activity_id):
     prereq_prev = access.get('prereq_prev_activity')
     state, challenge = _get_or_init_interactive_ws_state(act, request.user)
     sub = ActivitySubmission.objects.filter(activity=act, student=request.user).first()
-    return JsonResponse({
+    resp_data = {
         'ok': True,
         'activity_id': act.id,
         'ws_type': act.interactive_worksheet,
         'challenge': sanitize_challenge_for_client(challenge),
+        'video_gate_required': challenge_has_video_typing_gate(challenge),
+        'video_gate_passed': bool(challenge.get('video_gate_passed')),
         'attempt_count': state.attempt_count,
         'wrong_count': state.wrong_count,
         'is_passed': state.is_passed,
@@ -1443,13 +1537,16 @@ def api_activity_ws_state(request, activity_id):
         'is_prereq_locked': bool(access.get('is_prereq_locked')),
         'prereq_prev_activity_id': prereq_prev.id if prereq_prev else None,
         'prereq_prev_activity_title': prereq_prev.title if prereq_prev else '',
-    })
+    }
+    if sub:
+        resp_data.update(_get_next_activity_and_lesson_links(act, request.user))
+    return JsonResponse(resp_data)
 
 
 @login_required
 @require_POST
 def api_activity_ws_submit(request, activity_id):
-    """ตรวจคำตอบใบงานอัตโนมัติ: ผิด -> แจ้งและสุ่มโจทย์ใหม่; ถูกครบ -> บันทึกส่งงานเข้าระบบ"""
+    """ตรวจคำตอบใบงานอัตโนมัติ: รองรับด่านวิดีโอแยกก่อนฝึกพิมพ์ 20 ครั้ง + ผิดสุ่มใหม่ + ถูกตั้ง prelim_score"""
     act = get_object_or_404(LearningActivity, pk=activity_id)
     if not act.interactive_worksheet:
         return JsonResponse({'ok': False, 'error': 'กิจกรรมนี้ไม่ใช่ใบงานแบบสุ่มโจทย์อัตโนมัติ'}, status=400)
@@ -1465,9 +1562,53 @@ def api_activity_ws_submit(request, activity_id):
     except Exception:
         return JsonResponse({'ok': False, 'incomplete': True, 'message': 'รูปแบบข้อมูลคำตอบไม่ถูกต้อง'}, status=400)
 
+    stage = str(payload.get('stage') or '').strip()
+
     with transaction.atomic():
         state, challenge = _get_or_init_interactive_ws_state(act, request.user)
         state = ActivityInteractiveState.objects.select_for_update().get(pk=state.pk)
+
+        if stage == 'video_gate':
+            gate_res = validate_clang_video_gate(challenge, payload)
+            if not gate_res.get('complete'):
+                return JsonResponse({
+                    'ok': False,
+                    'incomplete': True,
+                    'stage_passed': False,
+                    'reset': False,
+                    'message': gate_res.get('error_message') or 'กรุณาตอบคำถามจากวิดีโอให้ครบก่อน',
+                }, status=400)
+            state.attempt_count += 1
+            if not gate_res.get('passed'):
+                state.wrong_count += 1
+                new_challenge = generate_interactive_worksheet_challenge(
+                    act.interactive_worksheet, student=request.user, activity=act, prev_challenge=challenge
+                )
+                state.challenge_json = json.dumps(new_challenge, ensure_ascii=False)
+                state.save()
+                return JsonResponse({
+                    'ok': False,
+                    'stage_passed': False,
+                    'reset': True,
+                    'message': gate_res.get('error_message') or 'คำตอบจากวิดีโอยังไม่ถูกต้อง กรุณาลองชุดใหม่',
+                    'attempt_count': state.attempt_count,
+                    'wrong_count': state.wrong_count,
+                    'challenge': sanitize_challenge_for_client(new_challenge),
+                })
+            challenge['video_gate_passed'] = True
+            state.challenge_json = json.dumps(challenge, ensure_ascii=False)
+            state.save(update_fields=['attempt_count', 'challenge_json', 'updated_at'])
+            return JsonResponse({
+                'ok': True,
+                'stage_passed': True,
+                'video_gate_passed': True,
+                'reset': False,
+                'message': 'ผ่านด่านคำถามจากวิดีโอแล้ว! เริ่มฝึกพิมพ์ 20 ครั้งได้เลย',
+                'attempt_count': state.attempt_count,
+                'wrong_count': state.wrong_count,
+                'challenge': sanitize_challenge_for_client(challenge),
+            })
+
         result = validate_interactive_worksheet_submission(challenge, payload)
         if not result.get('complete'):
             return JsonResponse({
@@ -1498,8 +1639,9 @@ def api_activity_ws_submit(request, activity_id):
                 'challenge': sanitize_challenge_for_client(new_challenge),
             })
 
+        now_ts = timezone.now()
         state.is_passed = True
-        state.passed_at = timezone.now()
+        state.passed_at = now_ts
         state.save()
 
         sub_year = act.academic_year or get_current_academic_year()
@@ -1508,13 +1650,15 @@ def api_activity_ws_submit(request, activity_id):
         sub.academic_year = sub_year
         sub.work_title = f'{act.title[:160]} (ตรวจอัตโนมัติผ่าน 100%)'[:200]
         sub.work_text = summary_text
+        sub.prelim_score = float(act.max_score or 5.0)
+        sub.prelim_checked_at = now_ts
         sub.ai_review_status = 'ok'
         sub.ai_review_feedback = 'ตรวจคำตอบอัตโนมัติผ่านถูกต้องครบทุกข้อ 100%'
         sub.similarity_warning = ''
         sub.similarity_score = 0.0
         sub.save()
 
-    return JsonResponse({
+    resp = {
         'ok': True,
         'passed': True,
         'reset': False,
@@ -1524,7 +1668,9 @@ def api_activity_ws_submit(request, activity_id):
         'submitted': True,
         'submission_summary': summary_text,
         'submitted_at': timezone.localtime(sub.submitted_at).strftime('%d/%m/%Y %H:%M'),
-    })
+    }
+    resp.update(_get_next_activity_and_lesson_links(act, request.user))
+    return JsonResponse(resp)
 
 
 @login_required
@@ -3202,6 +3348,49 @@ def teacher_lesson_access_view(request):
             'lab_pct': round(lb * 100 / total_students),
         })
 
+    # Misconception Analytics (from ActivityInteractiveState)
+    ws_states = list(
+        ActivityInteractiveState.objects.filter(
+            student__in=students,
+            activity__academic_year=cur_yr,
+            activity__semester=cur_sem,
+        ).select_related('student', 'activity')
+    )
+    act_agg = {}
+    struggling_students = []
+    for ws in ws_states:
+        b = act_agg.setdefault(ws.activity_id, {
+            'activity': ws.activity,
+            'total_wrong': 0,
+            'tried_count': 0,
+            'struggling_count': 0,
+        })
+        b['total_wrong'] += int(ws.wrong_count or 0)
+        if ws.attempt_count or ws.wrong_count or ws.is_passed:
+            b['tried_count'] += 1
+        if (ws.wrong_count or 0) >= 3:
+            b['struggling_count'] += 1
+            try:
+                v_lbl = (json.loads(ws.challenge_json or '{}') or {}).get('variant_label', '')
+            except Exception:
+                v_lbl = ''
+            struggling_students.append({
+                'student': ws.student,
+                'activity': ws.activity,
+                'wrong_count': ws.wrong_count,
+                'is_passed': ws.is_passed,
+                'variant_label': v_lbl,
+            })
+    top_hard_activities = sorted(
+        [b for b in act_agg.values() if b['total_wrong'] > 0],
+        key=lambda x: x['total_wrong'],
+        reverse=True,
+    )[:3]
+    for b in top_hard_activities:
+        b['avg_wrong'] = round(b['total_wrong'] / b['tried_count'], 1) if b['tried_count'] else 0.0
+    struggling_students.sort(key=lambda x: x['wrong_count'], reverse=True)
+    struggling_students = struggling_students[:12]
+
     return render(request, 'teacher/lesson_access.html', {
         'lessons': lessons,
         'shown_lessons': shown_lessons,
@@ -3212,6 +3401,8 @@ def teacher_lesson_access_view(request):
         'rows': rows,
         'students_total': len(students),
         'lesson_stats': lesson_stats,
+        'top_hard_activities': top_hard_activities,
+        'struggling_students': struggling_students,
     })
 
 
@@ -4778,6 +4969,11 @@ def _build_filtered_submissions_data(request):
             'last_tier_round': r_info.get('last_tier_round'),
         })
 
+    ws_state_map = {}
+    if filtered_activities and students:
+        for ws in ActivityInteractiveState.objects.filter(activity__in=filtered_activities, student__in=students):
+            ws_state_map[(ws.activity_id, ws.student_id)] = ws
+
     total_applicable_rows = 0
     for st in students:
         for act in filtered_activities:
@@ -4785,6 +4981,7 @@ def _build_filtered_submissions_data(request):
                 continue
             total_applicable_rows += 1
             sub = subs_map.get((act.id, st.id))
+            ws_st = ws_state_map.get((act.id, st.id))
             active_ext = ext_map.get((act.id, st.id))
             r_info = _get_round_info(act, st.room_code or 'all')
             graded_round_no = None
@@ -4832,6 +5029,13 @@ def _build_filtered_submissions_data(request):
             if sub and sub.score_awarded is None:
                 ungraded_subs.append(sub)
 
+            ws_variant_label = ''
+            if ws_st and ws_st.challenge_json:
+                try:
+                    ws_variant_label = (json.loads(ws_st.challenge_json) or {}).get('variant_label', '')
+                except Exception:
+                    ws_variant_label = ''
+
             rows.append({
                 'student': st,
                 'activity': act,
@@ -4846,6 +5050,10 @@ def _build_filtered_submissions_data(request):
                 'activity_next_score': r_info['next_score'],
                 'prelim_score': sub.prelim_score if sub else None,
                 'prelim_details': sub.get_prelim_details_list() if sub else [],
+                'ws_variant_label': ws_variant_label,
+                'ws_attempt_count': ws_st.attempt_count if ws_st else 0,
+                'ws_wrong_count': ws_st.wrong_count if ws_st else 0,
+                'ws_is_passed': bool(ws_st.is_passed) if ws_st else False,
             })
 
     prelim_ready_count = sum(1 for s in ungraded_subs if s.prelim_score is not None)
