@@ -86,7 +86,7 @@
       {% if ps.is_proportional %}
         <span class="badge bg-info text-dark">รวมแบบเฉลี่ยสัดส่วน (÷ {{ ps.raw_activity_sum|floatformat:1 }} × {{ ps.target_max_score|floatformat:1 }})</span>
       {% else %}
-        <span class="badge bg-primary-subtle text-primary border border-primary-subtle">รวมแบบไม่เฉลี่ยสัดส่วน (+ กันตรงๆ ไม่หาร)</span>
+        <span class="badge bg-primary-subtle text-primary border border-primary-subtle">ไม่เฉลี่ย · รวมแบบไม่เฉลี่ยสัดส่วน (รวมตรงไม่หาร · สูงสุดไม่เกิน {{ ps.target_max_score|floatformat:1 }} คะแนน)</span>
       {% endif %}
     </div>
     <a href="{% url 'core:teacher_scores' %}?period_id={{ p.id }}" class="btn btn-sm btn-outline-dark fw-semibold">
@@ -104,7 +104,7 @@
         {% if ps.is_proportional %}
           เฉลี่ยสัดส่วน (สุทธิ {{ ps.effective_activity_max|floatformat:1 }})
         {% else %}
-          รวมตรง (สุทธิ {{ ps.effective_activity_max|floatformat:1 }} + บวก/ลบ)
+          รวมตรง (สูงสุดไม่เกิน {{ ps.effective_activity_max|floatformat:1 }} คะแนน)
         {% endif %}
       </span>
     </div>

@@ -63,7 +63,7 @@
       <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2 bg-light">
         <div>
           <span class="fw-bold text-dark"><i class="bi bi-layers-fill text-primary me-1"></i>{{ ps.period.name }}</span>
-          <span class="badge bg-light text-dark border ms-1">{% if ps.period.score_calc_mode == 'proportional' %}เฉลี่ยสัดส่วน{% else %}รวมตรง{% endif %}</span>
+          <span class="badge bg-light text-dark border ms-1">{% if ps.period.score_calc_mode == 'proportional' %}เฉลี่ยสัดส่วน{% else %}ไม่เฉลี่ย (ไม่เกินเต็มช่วง){% endif %}</span>
         </div>
         {% if ps.period.is_finalized %}
           <span class="badge bg-danger">สรุปคะแนนแล้ว</span>
@@ -124,6 +124,9 @@
             <div class="border rounded-2 p-2 bg-primary-subtle border-primary-subtle h-100">
               <div class="text-muted" style="font-size:0.7rem;">สุทธิช่วงนี้</div>
               <div class="fw-bold small text-primary">{{ ps.net_pts|floatformat:1 }}</div>
+              {% if ps.was_capped %}
+                <div class="text-muted" style="font-size:0.65rem;">ดิบ {{ ps.raw_net_pts|floatformat:1 }} → เต็มช่วง</div>
+              {% endif %}
             </div>
           </div>
         </div>

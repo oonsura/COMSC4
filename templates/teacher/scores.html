@@ -92,7 +92,7 @@
             <div class="col-3">
               <label class="form-label small fw-bold mb-0">วิธีรวมกิจกรรม</label>
               <select name="score_calc_mode" class="form-select form-select-sm">
-                <option value="direct" {% if selected_period.score_calc_mode != 'proportional' %}selected{% endif %}>รวมตรง (ไม่หาร)</option>
+                <option value="direct" {% if selected_period.score_calc_mode != 'proportional' %}selected{% endif %}>ไม่เฉลี่ย · รวมตรงไม่หาร (ไม่เกินเต็มช่วง)</option>
                 <option value="proportional" {% if selected_period.score_calc_mode == 'proportional' %}selected{% endif %}>เฉลี่ยสัดส่วน</option>
               </select>
             </div>
@@ -388,7 +388,12 @@
                 </td>
                 <td class="text-center small text-success fw-bold">+{{ row.plus_pts|floatformat:1 }}</td>
                 <td class="text-center small text-danger fw-bold">{{ row.minus_pts|floatformat:1 }}</td>
-                <td class="text-center"><span class="badge bg-primary">{{ row.period_net|floatformat:1 }}</span></td>
+                <td class="text-center">
+                  <span class="badge bg-primary">{{ row.period_net|floatformat:1 }}</span>
+                  {% if row.period_was_capped %}
+                    <div class="text-muted" style="font-size:0.65rem;">(ดิบ {{ row.period_raw_net|floatformat:1 }} → สูงสุด {{ selected_period.max_score|floatformat:0 }})</div>
+                  {% endif %}
+                </td>
                 <td class="text-center"><span class="badge bg-success">{{ row.student.total_score|floatformat:1 }}</span></td>
                 <td>
                   {% if selected_period.is_finalized %}

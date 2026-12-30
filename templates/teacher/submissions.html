@@ -262,6 +262,11 @@
       </div>
 
       <div class="d-flex flex-wrap gap-2">
+        <button type="submit" formaction="" name="action" value="run_prelim_check_filtered"
+                class="btn btn-sm btn-info text-dark fw-bold px-3 {% if summary.ungraded_count == 0 %}disabled{% endif %}"
+                onclick="return confirm('ให้ระบบช่วยตรวจประเมินเบื้องต้นสำหรับงานที่ยังไม่ตรวจ {{ summary.ungraded_count }} รายการตามตัวกรองนี้?')">
+          <i class="bi bi-robot me-1"></i>ให้ระบบช่วยตรวจเบื้องต้น ({{ summary.ungraded_count }} รายการ)
+        </button>
         {% if prelim_ready_count > 0 %}
         <button type="submit" formaction="" name="action" value="confirm_all_prelim_scores"
                 class="btn btn-sm btn-primary fw-bold px-3"
@@ -341,7 +346,14 @@
                   </div>
                 {% endif %}
                 {% if item.prelim_score != None and item.submission.score_awarded == None %}
-                  <div class="badge bg-primary mt-1">ตรวจเบื้องต้น: {{ item.prelim_score|floatformat:1 }}/{{ item.activity.max_score|floatformat:0 }}</div>
+                  {% if item.prelim_score < item.activity.max_score %}
+                    <div class="badge bg-warning text-dark mt-1">ตรวจเบื้องต้น: {{ item.prelim_score|floatformat:1 }}/{{ item.activity.max_score|floatformat:0 }} (ไม่เต็ม)</div>
+                    {% if item.submission.ai_review_feedback %}
+                      <div class="small text-danger mt-1" style="font-size:0.72rem;max-width:260px;">{{ item.submission.ai_review_feedback|truncatechars:85 }}</div>
+                    {% endif %}
+                  {% else %}
+                    <div class="badge bg-primary mt-1">ตรวจเบื้องต้น: {{ item.prelim_score|floatformat:1 }}/{{ item.activity.max_score|floatformat:0 }}</div>
+                  {% endif %}
                 {% endif %}
                 {% if item.prelim_details %}
                   <button type="button" class="btn btn-xs btn-outline-primary py-0 px-1 mt-1"
@@ -406,7 +418,7 @@
                 {% if item.submission.score_awarded != None %}
                   <span class="badge bg-success fs-6">{{ item.submission.score_awarded|floatformat:1 }}</span>
                 {% else %}
-                  <form method="post" class="d-flex gap-1 align-items-center m-0">
+                  <form method="post" class="d-flex flex-wrap gap-1 align-items-center m-0">
                     {% csrf_token %}
                     <input type="hidden" name="action" value="grade_single_submission">
                     <input type="hidden" name="back_qs" value="{{ current_qs }}">
@@ -414,8 +426,11 @@
                     <input type="number" step="0.5" min="0" name="score_awarded" id="rowScoreInp_{{ item.submission.id }}"
                            class="form-control form-control-sm text-center fw-bold bg-light" style="width:62px;"
                            value="{% if item.prelim_score != None %}{{ item.prelim_score }}{% else %}{{ item.activity_next_score|floatformat:0 }}{% endif %}" readonly>
+                    <input type="text" name="feedback" id="rowFeedbackInp_{{ item.submission.id }}"
+                           class="form-control form-control-sm d-none" style="width:140px;"
+                           placeholder="เหตุผล (ถ้าไม่เต็ม)" value="{{ item.submission.feedback }}">
                     <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1"
-                            onclick="unlockRowScoreInput({{ item.submission.id }}, this)" title="แก้ไขคะแนน">
+                            onclick="unlockRowScoreInput({{ item.submission.id }}, this)" title="แก้ไขคะแนนและเหตุผล">
                       <i class="bi bi-pencil"></i>
                     </button>
                     <button type="submit" class="btn btn-sm btn-primary py-0 px-2 fw-bold">{% if item.prelim_score != None %}ยืนยัน{% else %}ให้{% endif %}</button>
@@ -456,9 +471,11 @@ function enableBulkScoreEdit() {
 }
 function unlockRowScoreInput(subId, btn) {
   const inp = document.getElementById(`rowScoreInp_${subId}`);
+  const fb = document.getElementById(`rowFeedbackInp_${subId}`);
   if (!inp) return;
   inp.removeAttribute('readonly');
   inp.classList.remove('bg-light');
+  if (fb) fb.classList.remove('d-none');
   if (btn) btn.classList.add('d-none');
   inp.focus();
 }

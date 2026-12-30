@@ -89,6 +89,7 @@ from .services import (
     build_default_grading_tiers,
     build_google_oauth_authorize_url,
     build_google_oauth_redirect_uri,
+    build_non_full_score_feedback,
     build_room_period_stats_tabs,
     build_sorting_steps,
     bulk_grade_activity_submissions,
@@ -1144,6 +1145,10 @@ def student_activities_view(request):
             return redirect('core:student_activities')
 
         if action == 'request_extension':
+            ext_access = get_student_activity_access(act, request.user)
+            if ext_access.get('is_graded_locked'):
+                messages.error(request, 'กิจกรรมนี้ตรวจและให้คะแนนแล้ว ไม่สามารถยื่นคำร้องส่งงานซ้ำได้อีก')
+                return redirect(f'/student/activities/?activity_id={act.id}')
             reason = (request.POST.get('reason') or '').strip() or 'ขออนุญาตส่งงานล่าช้าเพิ่มเติม'
             pending_req = ActivityExtensionRequest.objects.filter(
                 activity=act, student=request.user, status=ActivityExtensionRequest.STATUS_PENDING
@@ -1249,6 +1254,8 @@ def student_activities_view(request):
             now_checked = timezone.now()
             for idx_m, m_st in enumerate(member_students):
                 sub_m, _ = ActivitySubmission.objects.get_or_create(activity=act, student=m_st)
+                if sub_m.score_awarded is not None:
+                    continue
                 sub_m.academic_year = sub_year
                 sub_m.group = membership.group
                 sub_m.work_title = work_title
@@ -1543,6 +1550,7 @@ def api_activity_ws_state(request, activity_id):
         'is_locked': bool(access['is_locked']),
         'lock_reason': access.get('lock_reason', ''),
         'is_prereq_locked': bool(access.get('is_prereq_locked')),
+        'is_graded_locked': bool(access.get('is_graded_locked')),
         'prereq_prev_activity_id': prereq_prev.id if prereq_prev else None,
         'prereq_prev_activity_title': prereq_prev.title if prereq_prev else '',
     }
@@ -5133,6 +5141,83 @@ def teacher_submissions_view(request):
             messages.info(request, f'ปฏิเสธคำร้องของ {ext_req.student.get_full_name()} แล้ว')
             return redirect(redir_url)
 
+        elif action == 'run_prelim_check_filtered':
+            fdata = _build_filtered_submissions_data(request)
+            targets = list(fdata['ungraded_subs'])
+            if not targets:
+                messages.warning(request, 'ไม่มีรายการส่งงานที่รอการตรวจในตัวกรองปัจจุบัน')
+                return redirect(redir_url)
+            now_chk = timezone.now()
+            checked_cnt = 0
+            full_cnt = 0
+            partial_cnt = 0
+            for sub in targets:
+                act = sub.activity
+                max_sc = float(act.max_score or 5.0)
+                if act.interactive_worksheet:
+                    ws_passed = ActivityInteractiveState.objects.filter(
+                        activity=act, student=sub.student, is_passed=True
+                    ).exists()
+                    if ws_passed or sub.prelim_score is not None:
+                        sub.prelim_score = float(sub.prelim_score) if sub.prelim_score is not None else max_sc
+                        sub.ai_review_status = 'ok'
+                        sub.ai_review_feedback = 'ตรวจคำตอบอัตโนมัติผ่านถูกต้องครบทุกข้อ 100%'
+                    else:
+                        sub.prelim_score = 0.0
+                        sub.ai_review_status = 'warning'
+                        sub.ai_review_feedback = 'ยังทำใบงานสุ่มอัตโนมัติไม่ผ่านครบ 100%'
+                elif act.get_qa_questions_list():
+                    qa_qs = act.get_qa_questions_list()
+                    ans_map = sub.get_qa_answers_map()
+                    if not ans_map and sub.work_text:
+                        ans_map = {q['no']: sub.work_text for q in qa_qs}
+                    res = evaluate_qa_itemized_answers(
+                        act, sub.student, ans_map, has_file=bool(sub.work_file)
+                    )
+                    sub.prelim_score = res.get('prelim_score')
+                    sub.prelim_detail_json = json.dumps(res.get('items') or [], ensure_ascii=False)
+                    sub.ai_review_status = res.get('status', '')
+                    sub.ai_review_feedback = res.get('ai_feedback', '')
+                else:
+                    has_content = bool((sub.work_text or '').strip() or sub.work_file)
+                    if not has_content:
+                        sub.prelim_score = 0.0
+                        sub.ai_review_status = 'warning'
+                        sub.ai_review_feedback = 'ไม่พบข้อความคำตอบหรือไฟล์แนบในรายการส่งงาน'
+                    else:
+                        ai_eval = evaluate_student_submission_with_ai(
+                            act, sub.student,
+                            work_title=sub.work_title,
+                            work_text=sub.work_text,
+                            has_file=bool(sub.work_file),
+                        )
+                        is_ok = bool(
+                            ai_eval.get('is_sufficient')
+                            and ai_eval.get('is_relevant')
+                            and not ai_eval.get('similarity_warning')
+                        )
+                        sub.prelim_score = max_sc if is_ok else round(max_sc * 0.5, 1)
+                        sub.ai_review_status = ai_eval.get('status', '')
+                        sub.ai_review_feedback = ai_eval.get('ai_feedback', '')
+                        sub.similarity_warning = ai_eval.get('similarity_warning', '')
+                        sub.similarity_score = ai_eval.get('similarity_score', 0.0)
+                sub.prelim_checked_at = now_chk
+                sub.save(update_fields=[
+                    'prelim_score', 'prelim_detail_json', 'prelim_checked_at',
+                    'ai_review_status', 'ai_review_feedback',
+                    'similarity_warning', 'similarity_score',
+                ])
+                checked_cnt += 1
+                if sub.prelim_score is not None and float(sub.prelim_score) >= max_sc - 1e-6:
+                    full_cnt += 1
+                else:
+                    partial_cnt += 1
+            messages.success(
+                request,
+                f'ระบบช่วยตรวจเบื้องต้นตามตัวกรองแล้ว {checked_cnt} รายการ (เต็ม {full_cnt}, ไม่เต็ม {partial_cnt}) — ตรวจสอบเหตุผลแล้วกดยืนยันคะแนนได้เลย'
+            )
+            return redirect(redir_url)
+
         elif action == 'reanalyze_submission':
             sub = get_object_or_404(ActivitySubmission, pk=request.POST.get('submission_id'))
             qa_qs = sub.activity.get_qa_questions_list()
@@ -5170,6 +5255,10 @@ def teacher_submissions_view(request):
             else:
                 score_val = float(r_info['next_score'])
             feedback = (request.POST.get('feedback') or '').strip()
+            if not feedback and score_val < float(sub.activity.max_score or 0.0) - 1e-6:
+                feedback = build_non_full_score_feedback(
+                    sub, score_val, full_score=sub.activity.max_score, round_no=(sub.graded_round_no or r_info['batch_no'])
+                )
             sub.score_awarded = score_val
             if not sub.graded_round_no:
                 sub.graded_round_no = r_info['batch_no']
@@ -5204,7 +5293,12 @@ def teacher_submissions_view(request):
                 if not sub.graded_round_no:
                     sub.graded_round_no = r_info['batch_no']
                 if not sub.feedback:
-                    sub.feedback = 'ตรวจเบื้องต้นและยืนยันคะแนนโดยครูผู้สอน'
+                    if sc_val < float(sub.activity.max_score or 0.0) - 1e-6:
+                        sub.feedback = build_non_full_score_feedback(
+                            sub, sc_val, full_score=sub.activity.max_score, round_no=(sub.graded_round_no or r_info['batch_no'])
+                        )
+                    else:
+                        sub.feedback = 'ตรวจเบื้องต้นและยืนยันคะแนนโดยครูผู้สอน'
                 sub.save(update_fields=['score_awarded', 'graded_round_no', 'feedback'])
                 sync_submission_score_log(
                     sub,
@@ -7810,6 +7904,8 @@ def teacher_scores_view(request):
             'activity_pts': round(pstat['activity'], 2),
             'plus_pts': round(pstat['plus'], 2),
             'minus_pts': round(pstat['minus'], 2),
+            'period_raw_net': round(float(pstat.get('raw_net', pstat['net'])), 2),
+            'period_was_capped': bool(pstat.get('was_capped')),
             'period_net': round(pstat['net'], 2),
         })
 

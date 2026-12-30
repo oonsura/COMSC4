@@ -372,9 +372,27 @@
       {% endif %}
 
       {% if sub and sub.score_awarded != None %}
+        {% if sub.score_awarded < act.max_score %}
+        <div class="alert alert-warning border-warning py-2 px-3 small mb-2">
+          <div class="fw-bold text-dark">
+            <i class="bi bi-exclamation-circle-fill text-warning me-1"></i>ตรวจแล้ว{% if sub.graded_round_no %} (ครั้งที่ {{ sub.graded_round_no }}){% endif %}:
+            ได้ <b>{{ sub.score_awarded }}/{{ act.max_score|floatformat:0 }} คะแนน</b> (ได้คะแนนไม่เต็ม)
+          </div>
+          {% if sub.feedback %}
+            <div class="mt-1"><b>เหตุผล / ข้อเสนอแนะ:</b> {{ sub.feedback }}</div>
+          {% endif %}
+          {% if sub.ai_review_feedback and sub.ai_review_feedback != sub.feedback %}
+            <div class="mt-1 text-secondary"><b>ผลประเมินระบบ:</b> {{ sub.ai_review_feedback }}</div>
+          {% endif %}
+          {% if sub.similarity_warning %}
+            <div class="mt-1 text-danger"><i class="bi bi-exclamation-triangle-fill me-1"></i>{{ sub.similarity_warning }}</div>
+          {% endif %}
+        </div>
+        {% else %}
         <div class="alert alert-success py-1 px-2 small mb-2">
           ตรวจแล้ว{% if sub.graded_round_no %} (ครั้งที่ {{ sub.graded_round_no }}){% endif %}: ได้ <b>{{ sub.score_awarded }}/{{ act.max_score|floatformat:0 }} คะแนน</b> ({{ sub.feedback|default:"ดีมาก" }})
         </div>
+        {% endif %}
         {% if act.qa_rows %}
         <div class="card border-info mb-3 shadow-sm">
           <div class="card-header bg-info bg-opacity-10 py-2 fw-bold text-primary small">
@@ -431,6 +449,24 @@
             </a>
             {% endif %}
           </div>
+        </div>
+        {% elif act.access.is_graded_locked %}
+        <div class="alert alert-light border border-success-subtle py-2 px-3 small mb-2">
+          <div class="fw-bold text-success mb-1">
+            <i class="bi bi-patch-check-fill me-1"></i>ได้รับคะแนนเรียบร้อยแล้ว — ไม่สามารถส่งหรือแก้ไขงานซ้ำได้อีก
+          </div>
+          {% if sub %}
+          <div class="bg-white border rounded p-2 mt-2">
+            {% if sub.work_title %}<div class="fw-semibold text-dark mb-1">{{ sub.work_title }}</div>{% endif %}
+            {% if sub.work_text %}<div class="text-secondary" style="white-space:pre-line;">{{ sub.work_text }}</div>{% endif %}
+            {% if sub.work_file %}
+              <div class="mt-1"><a href="{{ sub.work_file.url }}" target="_blank"><i class="bi bi-paperclip me-1"></i>{{ sub.effective_file_label|default:"ดูไฟล์ที่ส่ง" }}</a></div>
+            {% endif %}
+            {% if sub.gdrive_file_url %}
+              <div class="mt-1"><a href="{{ sub.gdrive_file_url }}" target="_blank"><i class="bi bi-cloud-check me-1"></i>ดูไฟล์บน Google Drive</a></div>
+            {% endif %}
+          </div>
+          {% endif %}
         </div>
         {% else %}
         <div class="alert alert-secondary py-2 px-3 small mb-2">

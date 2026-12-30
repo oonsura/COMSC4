@@ -2317,11 +2317,11 @@ def bulk_grade_activity_submissions(activity, room_code='all', teacher_user=None
 # 8. โครงสร้างคะแนนรายช่วง (รวมตรงไม่หาร vs เฉลี่ยสัดส่วน)
 # =============================================================================
 def get_effective_period_max_score(period, raw_activity_sum=None):
-    """คำนวณคะแนนเต็มอ้างอิงของช่วงคะแนน (โหมดรวมตรงใช้ผลรวมคะแนนเต็มใบงานทั้งหมดในช่วงนั้น หากยังไม่มีใบงานใช้ max_score ของช่วง)"""
+    """คำนวณคะแนนเต็มอ้างอิงของช่วงคะแนน (ใช้ max_score ของช่วงเป็นหลัก ทั้งแบบเฉลี่ยสัดส่วนและไม่เฉลี่ยไม่เกินเต็มช่วง)"""
     if not period:
         return 0.0
     target_max = round(float(period.max_score or 0.0), 2)
-    if period.score_calc_mode == ScorePeriod.CALC_PROPORTIONAL:
+    if target_max > 0:
         return target_max
     if raw_activity_sum is None:
         raw_activity_sum = float(
@@ -2329,7 +2329,7 @@ def get_effective_period_max_score(period, raw_activity_sum=None):
         )
     else:
         raw_activity_sum = float(raw_activity_sum or 0.0)
-    return round(raw_activity_sum, 2) if raw_activity_sum > 0 else target_max
+    return round(raw_activity_sum, 2)
 
 
 def _find_legacy_activity_score_log(student, activity):
@@ -2586,21 +2586,28 @@ def compute_student_period_scores(period, logs_qs, student_ids=None):
 
     is_prop = bool(period and period.score_calc_mode == ScorePeriod.CALC_PROPORTIONAL)
     raw_max_sum = 0.0
-    target_max = 0.0
+    target_max = float(period.max_score or 0.0) if period else 0.0
     if is_prop:
         raw_max_sum = float(LearningActivity.objects.filter(score_period=period).aggregate(s=Sum('max_score'))['s'] or 0.0)
-        target_max = float(period.max_score or 0.0)
 
     stats = {}
     for sid, b in raw_buckets.items():
         raw_act = b['raw_activity']
         eff_act = round(raw_act * target_max / raw_max_sum, 2) if (is_prop and raw_max_sum > 0) else round(raw_act, 2)
-        net = round(eff_act + b['plus'] + b['minus'], 2)
+        raw_net = round(eff_act + b['plus'] + b['minus'], 2)
+        if period and not is_prop and target_max > 0 and raw_net > target_max:
+            net = round(target_max, 2)
+            was_capped = True
+        else:
+            net = raw_net
+            was_capped = False
         stats[sid] = {
             'raw_activity': round(raw_act, 2),
             'activity': eff_act,
             'plus': round(b['plus'], 2),
             'minus': round(b['minus'], 2),
+            'raw_net': raw_net,
+            'was_capped': was_capped,
             'net': net,
         }
     return stats
@@ -2664,8 +2671,58 @@ def get_student_activity_prereq_status(activity, student, ordered_activities=Non
     return {'is_prereq_locked': False, 'prev_activity': None, 'lock_reason': ''}
 
 
+def build_non_full_score_feedback(sub, score_val, full_score=None, round_no=None):
+    """สร้างข้อความเหตุผล/คำแนะนำสำหรับนักเรียนอัตโนมัติเมื่อได้รับคะแนนไม่เต็ม"""
+    max_sc = float(
+        full_score if full_score is not None else (getattr(sub.activity, 'max_score', 5.0) or 5.0)
+    )
+    sc = float(score_val or 0.0)
+    if sc >= max_sc - 1e-6:
+        return ''
+    parts = []
+    sim_warn = (getattr(sub, 'similarity_warning', '') or '').strip()
+    if sim_warn:
+        parts.append(sim_warn)
+
+    detail_items = []
+    try:
+        raw_det = getattr(sub, 'prelim_detail_json', '') or '[]'
+        parsed = json.loads(raw_det)
+        if isinstance(parsed, list):
+            detail_items = parsed
+    except Exception:
+        detail_items = []
+
+    non_pass = [
+        d for d in detail_items
+        if isinstance(d, dict) and d.get('status') != 'pass'
+    ]
+    if non_pass:
+        for d in non_pass[:2]:
+            no = d.get('no', '')
+            reason_txt = (d.get('missing_points') or d.get('feedback') or '').strip()
+            if reason_txt:
+                parts.append(f'ข้อ {no}: {reason_txt}' if no else reason_txt)
+    else:
+        ai_fb = (getattr(sub, 'ai_review_feedback', '') or '').strip()
+        if ai_fb and not ai_fb.startswith('ตรวจคำตอบอัตโนมัติผ่าน'):
+            parts.append(ai_fb)
+
+    if round_no and int(round_no) > 1:
+        parts.append(f'ตรวจครั้งที่ {int(round_no)} (ลดคะแนนตามรอบการตรวจ)')
+
+    if not parts:
+        return f'ได้คะแนนไม่เต็ม ({sc:g}/{max_sc:g} คะแนน) — กรุณาตรวจสอบคำแนะนำเพิ่มเติมจากครูผู้สอน'
+
+    uniq = []
+    for p in parts:
+        if p and p not in uniq:
+            uniq.append(p)
+    return ' · '.join(uniq)[:300]
+
+
 def get_student_activity_access(activity, student, ordered_activities=None, submitted_ids=None):
-    """ตรวจสอบว่านักเรียนคนนี้ยังส่งหรือแก้ไขใบงานนี้ได้หรือไม่ (รวมตรวจลำดับก่อนหน้า)"""
+    """ตรวจสอบว่านักเรียนคนนี้ยังส่งหรือแก้ไขใบงานนี้ได้หรือไม่ (รวมตรวจลำดับก่อนหน้า และล็อกถาวรเมื่อได้รับคะแนนแล้ว)"""
     now = timezone.now()
     active_ext = (
         ActivityExtensionRequest.objects.filter(
@@ -2683,6 +2740,25 @@ def get_student_activity_access(activity, student, ordered_activities=None, subm
         .first()
     )
 
+    graded_sub = (
+        ActivitySubmission.objects.filter(
+            activity=activity, student=student, score_awarded__isnull=False
+        ).first()
+        if student and getattr(student, 'is_student_role', False)
+        else None
+    )
+    if graded_sub is not None:
+        return {
+            'is_locked': True,
+            'is_prereq_locked': False,
+            'is_graded_locked': True,
+            'prereq_prev_activity': None,
+            'lock_reason': f'ได้รับคะแนนแล้ว ({graded_sub.score_awarded:g}/{activity.max_score:g} คะแนน) ไม่สามารถส่งหรือแก้ไขงานซ้ำได้อีก',
+            'active_ext': None,
+            'latest_ext': latest_ext,
+            'is_extended': False,
+        }
+
     prereq = get_student_activity_prereq_status(
         activity, student, ordered_activities=ordered_activities, submitted_ids=submitted_ids
     )
@@ -2690,6 +2766,7 @@ def get_student_activity_access(activity, student, ordered_activities=None, subm
         return {
             'is_locked': True,
             'is_prereq_locked': True,
+            'is_graded_locked': False,
             'prereq_prev_activity': prereq['prev_activity'],
             'lock_reason': prereq['lock_reason'],
             'active_ext': None,
@@ -2701,6 +2778,7 @@ def get_student_activity_access(activity, student, ordered_activities=None, subm
         return {
             'is_locked': False,
             'is_prereq_locked': False,
+            'is_graded_locked': False,
             'prereq_prev_activity': None,
             'lock_reason': '',
             'active_ext': active_ext,
@@ -2712,6 +2790,7 @@ def get_student_activity_access(activity, student, ordered_activities=None, subm
         return {
             'is_locked': True,
             'is_prereq_locked': False,
+            'is_graded_locked': False,
             'prereq_prev_activity': None,
             'lock_reason': 'ครูเปิดเฉลยใบงานแล้ว ไม่สามารถส่งหรือแก้ไขงานได้',
             'active_ext': None,
@@ -2722,6 +2801,7 @@ def get_student_activity_access(activity, student, ordered_activities=None, subm
         return {
             'is_locked': True,
             'is_prereq_locked': False,
+            'is_graded_locked': False,
             'prereq_prev_activity': None,
             'lock_reason': 'ใบงานนี้ปิดรับการส่งงานแล้ว',
             'active_ext': None,
@@ -2732,6 +2812,7 @@ def get_student_activity_access(activity, student, ordered_activities=None, subm
         return {
             'is_locked': True,
             'is_prereq_locked': False,
+            'is_graded_locked': False,
             'prereq_prev_activity': None,
             'lock_reason': 'เลยกำหนดส่งงานแล้ว',
             'active_ext': None,
@@ -2741,6 +2822,7 @@ def get_student_activity_access(activity, student, ordered_activities=None, subm
     return {
         'is_locked': False,
         'is_prereq_locked': False,
+        'is_graded_locked': False,
         'prereq_prev_activity': None,
         'lock_reason': '',
         'active_ext': None,
@@ -2881,7 +2963,13 @@ def bulk_grade_filtered_ungraded_submissions(
             sub.score_awarded = score_val
             sub.graded_round_no = batch_no
             if not sub.feedback:
-                sub.feedback = fb_text[:300]
+                if score_val < float(act.max_score or 0.0) - 1e-6:
+                    reason_fb = build_non_full_score_feedback(
+                        sub, score_val, full_score=act.max_score, round_no=batch_no
+                    )
+                    sub.feedback = (reason_fb or fb_text)[:300]
+                else:
+                    sub.feedback = fb_text[:300]
             sub.save(update_fields=['score_awarded', 'graded_round_no', 'feedback'])
             ActivityPresentationDraw.objects.filter(
                 activity=act, student=sub.student, is_removed=False, is_graded=False
@@ -3904,6 +3992,8 @@ def compute_student_rank_overview(student, periods=None, tiers=None):
             'plus_pts': round(p_stats['plus'], 2),
             'minus_pts': round(p_stats['minus'], 2),
             'net_pts': round(net_pts, 2),
+            'raw_net_pts': round(float(p_stats.get('raw_net', net_pts)), 2),
+            'was_capped': bool(p_stats.get('was_capped')),
             'max_score': p_max,
             'percent': pct,
             'rank': p_rank,

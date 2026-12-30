@@ -4898,7 +4898,7 @@ class SystemRefinementTests(TestCase):
         ct = Client()
         ct.force_login(self.teacher)
 
-        # 1. ตรวจใบงาน w1=8 และ w2=10 (รวมเต็ม 10+15=25 -> 18/25 = 72% -> Platinum)
+        # 1. ตรวจใบงาน w1=8 และ w2=10 (โหมดไม่เฉลี่ย: ได้ตามจริงแต่ไม่เกินเต็มช่วง 20.0 -> 18/20 = 90% -> Diamond)
         ct.post(reverse('core:teacher_submissions'), {
             'action': 'grade_single_submission', 'submission_id': sub1.id, 'score_awarded': '8'
         })
@@ -4913,19 +4913,22 @@ class SystemRefinementTests(TestCase):
 
         ov1 = compute_student_rank_overview(self.student)
         e1 = ov1['period_entries'][0]
-        self.assertEqual(e1['max_score'], 25.0)
+        self.assertEqual(e1['max_score'], 20.0)
         self.assertEqual(e1['activity_pts'], 18.0)
         self.assertEqual(e1['net_pts'], 18.0)
-        self.assertEqual(e1['percent'], 72.0)
-        self.assertEqual(e1['rank'].code, 'platinum')
+        self.assertEqual(e1['percent'], 90.0)
+        self.assertEqual(e1['rank'].code, 'diamond')
 
-        # 2. ได้คะแนนพิเศษ +4 -> 22/25 = 88% (Diamond), จากนั้นหักคะแนนติดลบ -5 -> 17/25 = 68% (Gold)
+        # 2. ได้คะแนนพิเศษ +4 -> ดิบ 22 ถูกตัดไม่เกินเต็มช่วง 20.0 (100% -> Crown), จากนั้นหัก -5 -> 17/20 = 85% (Diamond)
         ScoreLog.objects.create(
             student=self.student, score_period=p1, points=4.0, reason='คะแนนพิเศษช่วยงาน', source_module='manual', awarded_by=self.teacher
         )
         ov2 = compute_student_rank_overview(self.student)
-        self.assertEqual(ov2['period_entries'][0]['percent'], 88.0)
-        self.assertEqual(ov2['period_entries'][0]['rank'].code, 'diamond')
+        self.assertEqual(ov2['period_entries'][0]['raw_net_pts'], 22.0)
+        self.assertTrue(ov2['period_entries'][0]['was_capped'])
+        self.assertEqual(ov2['period_entries'][0]['net_pts'], 20.0)
+        self.assertEqual(ov2['period_entries'][0]['percent'], 100.0)
+        self.assertEqual(ov2['period_entries'][0]['rank'].code, 'crown')
 
         ScoreLog.objects.create(
             student=self.student, score_period=p1, points=-5.0, reason='หักคะแนนไม่ส่งสมุด', source_module='attendance', awarded_by=self.teacher
@@ -4934,10 +4937,10 @@ class SystemRefinementTests(TestCase):
         self.assertEqual(ov3['period_entries'][0]['plus_pts'], 4.0)
         self.assertEqual(ov3['period_entries'][0]['minus_pts'], -5.0)
         self.assertEqual(ov3['period_entries'][0]['net_pts'], 17.0)
-        self.assertEqual(ov3['period_entries'][0]['percent'], 68.0)
-        self.assertEqual(ov3['period_entries'][0]['rank'].code, 'gold')
+        self.assertEqual(ov3['period_entries'][0]['percent'], 85.0)
+        self.assertEqual(ov3['period_entries'][0]['rank'].code, 'diamond')
 
-        # 3. ช่วงที่ 2: ใบงาน 20/25 + คะแนนพิเศษ +4 (ผ่าน consider_score) - ติดลบ -1 = 23/25 (92% -> Diamond)
+        # 3. ช่วงที่ 2: ใบงาน 20 + พิเศษ +4 - ติดลบ -1 = ดิบ 23 ตัดเหลือเต็มช่วง 20.0 (100% -> Crown)
         ct.post(reverse('core:teacher_submissions'), {
             'action': 'grade_single_submission', 'submission_id': sub3.id, 'score_awarded': '20'
         })
@@ -4957,21 +4960,23 @@ class SystemRefinementTests(TestCase):
         self.assertEqual(ov4['period_entries'][1]['activity_pts'], 20.0)
         self.assertEqual(ov4['period_entries'][1]['plus_pts'], 4.0)
         self.assertEqual(ov4['period_entries'][1]['minus_pts'], -1.0)
-        self.assertEqual(ov4['period_entries'][1]['net_pts'], 23.0)
-        self.assertEqual(ov4['period_entries'][1]['percent'], 92.0)
-        # รวมตามช่วงคะแนน: (17 + 23) / (25 + 25) = 40 / 50 = 80.0% -> Platinum (>80% ถึงเป็น Diamond)
-        self.assertEqual(ov4['overall_score'], 40.0)
-        self.assertEqual(ov4['overall_max'], 50.0)
-        self.assertEqual(ov4['overall_percent'], 80.0)
-        self.assertEqual(ov4['overall_rank'].code, 'platinum')
+        self.assertEqual(ov4['period_entries'][1]['raw_net_pts'], 23.0)
+        self.assertTrue(ov4['period_entries'][1]['was_capped'])
+        self.assertEqual(ov4['period_entries'][1]['net_pts'], 20.0)
+        self.assertEqual(ov4['period_entries'][1]['percent'], 100.0)
+        # รวมตามช่วงคะแนน: (17 + 20) / (20 + 20) = 37 / 40 = 92.5% -> Diamond
+        self.assertEqual(ov4['overall_score'], 37.0)
+        self.assertEqual(ov4['overall_max'], 40.0)
+        self.assertEqual(ov4['overall_percent'], 92.5)
+        self.assertEqual(ov4['overall_rank'].code, 'diamond')
 
-        # 4. ได้คะแนนพิเศษเพิ่ม +1 ในช่วงที่ 2 -> รวมเป็น 41/50 = 82.0% -> เลื่อนเป็น Diamond!
+        # 4. ได้คะแนนพิเศษเพิ่ม +1 ในช่วงที่ 2 -> ยังถูกจำกัดไม่เกินเต็มช่วง 20.0 (รวม 37/40 = 92.5% Diamond)
         ScoreLog.objects.create(
             student=self.student, score_period=p2, points=1.0, reason='โบนัสตอบคำถาม', source_module='manual', awarded_by=self.teacher
         )
         ov5 = compute_student_rank_overview(self.student)
-        self.assertEqual(ov5['overall_score'], 41.0)
-        self.assertEqual(ov5['overall_percent'], 82.0)
+        self.assertEqual(ov5['overall_score'], 37.0)
+        self.assertEqual(ov5['overall_percent'], 92.5)
         self.assertEqual(ov5['overall_rank'].code, 'diamond')
 
         # 5. ตรวจหน้าฝั่งนักเรียน (/student/scores/ และ /student/dashboard/)
@@ -4981,26 +4986,28 @@ class SystemRefinementTests(TestCase):
         self.assertIn('คะแนนใบงาน', h_scores)
         self.assertIn('คะแนนพิเศษ', h_scores)
         self.assertIn('คะแนนติดลบ', h_scores)
-        self.assertIn('82.0%', h_scores)
+        self.assertIn('92.5%', h_scores)
         self.assertIn('Diamond', h_scores)
 
         h_dash = cs.get(reverse('core:student_dashboard')).content.decode('utf-8')
         self.assertIn('ใบงาน 18.0', h_dash)
         self.assertIn('พิเศษ', h_dash)
 
-        # 6. ย้ายใบงาน w2 (10 คะแนน, เต็ม 15) จากช่วงที่ 1 ไปช่วงที่ 2 -> คะแนนและเต็มช่วงย้ายตามทันที
+        # 6. ย้ายใบงาน w2 (10 คะแนน, เต็ม 15) จากช่วงที่ 1 ไปช่วงที่ 2 -> คะแนนย้ายตาม แต่เต็มช่วงคงที่และโหมดไม่เฉลี่ยจำกัดไม่เกินเต็มช่วง
         ct.post(reverse('core:teacher_scores'), {
             'action': 'assign_period_activities',
             'target_period_id': p2.id,
             'activity_ids': [str(w2.id), str(w3.id)],
         })
         ov_moved = compute_student_rank_overview(self.student)
-        self.assertEqual(ov_moved['period_entries'][0]['max_score'], 10.0)
+        self.assertEqual(ov_moved['period_entries'][0]['max_score'], 20.0)
         self.assertEqual(ov_moved['period_entries'][0]['activity_pts'], 8.0)
-        self.assertEqual(ov_moved['period_entries'][1]['max_score'], 40.0)
+        self.assertEqual(ov_moved['period_entries'][0]['net_pts'], 7.0)
+        self.assertEqual(ov_moved['period_entries'][1]['max_score'], 20.0)
         self.assertEqual(ov_moved['period_entries'][1]['activity_pts'], 30.0)
-        self.assertEqual(ov_moved['overall_score'], 41.0)
-        self.assertEqual(ov_moved['overall_max'], 50.0)
+        self.assertEqual(ov_moved['period_entries'][1]['net_pts'], 20.0)
+        self.assertEqual(ov_moved['overall_score'], 27.0)
+        self.assertEqual(ov_moved['overall_max'], 40.0)
 
     def test_algo_games_inline_word_autosave_lessons_and_reordering(self):
         from django.core.files.uploadedfile import SimpleUploadedFile
@@ -12632,6 +12639,178 @@ class AuditFixesRegressionTests(TestCase):
         self.assertFalse(new_s2_ls.require_prev_activity)
         self.assertEqual(new_s2_ls.lesson_id, new_s2_l1.id)
         self.assertEqual(new_s2_ls.interactive_worksheet, LearningActivity.WS_SEM2_LINEAR_SEARCH)
+
+
+class TeacherWorkflowAndPeriodCapTests(TestCase):
+    """Tests for teacher-requested period capping, filtered system pre-grading, non-full feedback, and graded resubmit lock."""
+
+    @classmethod
+    def setUpTestData(cls):
+        from core.models import AcademicYear, Classroom, LearningActivity, ScorePeriod, SystemSetting, User
+
+        cls.r1 = Classroom.objects.create(code='01', name='ม.4/1')
+        cls.r2 = Classroom.objects.create(code='02', name='ม.4/2')
+        AcademicYear.objects.get_or_create(year='2569', defaults={'is_current': True})
+        s = SystemSetting.get()
+        s.current_academic_year = '2569'
+        s.current_semester = '2'
+        s.set_semester_rooms('2', ['01', '02'])
+        s.save()
+
+        cls.teacher = User.objects.create_user(username='wf_t', password='pw', role=User.ROLE_TEACHER)
+        cls.st_a = User.objects.create_user(
+            username='wf_sa', password='pw', role=User.ROLE_STUDENT,
+            room_code='01', class_number=1, academic_year='2569',
+            first_name='สมชาย', last_name='ก้าวหน้า',
+        )
+        cls.st_b = User.objects.create_user(
+            username='wf_sb', password='pw', role=User.ROLE_STUDENT,
+            room_code='01', class_number=2, academic_year='2569',
+            first_name='สมหญิง', last_name='ตั้งใจ',
+        )
+        cls.st_r2 = User.objects.create_user(
+            username='wf_sr2', password='pw', role=User.ROLE_STUDENT,
+            room_code='02', class_number=1, academic_year='2569',
+            first_name='มานี', last_name='ดีใจ',
+        )
+
+        cls.period = ScorePeriod.objects.create(
+            academic_year='2569', semester='2', order_no=1,
+            name='ช่วงที่ 1', max_score=20.0, score_calc_mode=ScorePeriod.CALC_DIRECT,
+        )
+        cls.acts = [
+            LearningActivity.objects.create(
+                title=f'ใบงาน {i}', order_no=i,
+                description='อธิบายหลักการอัลกอริทึมการค้นหาข้อมูลแบบเรียงลำดับและขั้นตอนการทำงาน',
+                activity_type=LearningActivity.TYPE_QA,
+                academic_year='2569', semester='2', score_period=cls.period, max_score=5.0,
+            )
+            for i in range(1, 10)
+        ]
+
+    def test_direct_period_caps_at_max_score_43_to_20_while_under_max_stays_actual(self):
+        from core.models import ScoreLog, ScorePeriod
+        from core.services import compute_student_period_scores
+
+        # Student A earns 43.0 out of 45 (9 x 5) -> capped to 20.0 in direct mode
+        for idx, act in enumerate(self.acts):
+            pts = 5.0 if idx < 7 else 4.0  # 35 + 8 = 43
+            ScoreLog.objects.create(
+                student=self.st_a, score_period=self.period, activity=act,
+                points=pts, reason=f'คะแนน "{act.title}"', source_module='activity',
+                academic_year='2569', semester='2',
+            )
+        # Student B earns 15.0 -> stays 15.0
+        for act in self.acts[:3]:
+            ScoreLog.objects.create(
+                student=self.st_b, score_period=self.period, activity=act,
+                points=5.0, reason=f'คะแนน "{act.title}"', source_module='activity',
+                academic_year='2569', semester='2',
+            )
+
+        stats = compute_student_period_scores(
+            self.period, ScoreLog.objects.filter(score_period=self.period),
+            student_ids=[self.st_a.id, self.st_b.id],
+        )
+        self.assertEqual(stats[self.st_a.id]['raw_net'], 43.0)
+        self.assertEqual(stats[self.st_a.id]['net'], 20.0)
+        self.assertTrue(stats[self.st_a.id]['was_capped'])
+        self.assertEqual(stats[self.st_b.id]['net'], 15.0)
+        self.assertFalse(stats[self.st_b.id]['was_capped'])
+
+        self.st_a.recalculate_total_score()
+        self.st_b.recalculate_total_score()
+        self.assertEqual(self.st_a.total_score, 20.0)
+        self.assertEqual(self.st_b.total_score, 15.0)
+
+        # Switch to proportional -> 43 * 20 / 45 = 19.11
+        self.period.score_calc_mode = ScorePeriod.CALC_PROPORTIONAL
+        self.period.save(update_fields=['score_calc_mode'])
+        stats_p = compute_student_period_scores(
+            self.period, ScoreLog.objects.filter(score_period=self.period),
+            student_ids=[self.st_a.id],
+        )
+        self.assertEqual(stats_p[self.st_a.id]['net'], 19.11)
+        self.assertFalse(stats_p[self.st_a.id]['was_capped'])
+        self.st_a.recalculate_total_score()
+        self.assertEqual(self.st_a.total_score, 19.11)
+
+        # Switch back to direct
+        self.period.score_calc_mode = ScorePeriod.CALC_DIRECT
+        self.period.save(update_fields=['score_calc_mode'])
+
+    def test_filtered_prelim_check_non_full_feedback_and_graded_resubmit_lock(self):
+        from core.models import ActivityExtensionRequest, ActivitySubmission
+
+        act = self.acts[0]
+        sub_r1 = ActivitySubmission.objects.create(
+            activity=act, student=self.st_a, academic_year='2569',
+            work_title='สั้น', work_text='ok',
+        )
+        sub_r2 = ActivitySubmission.objects.create(
+            activity=act, student=self.st_r2, academic_year='2569',
+            work_title='ครบถ้วน',
+            work_text='การค้นหาข้อมูลแบบเรียงลำดับเริ่มจากตำแหน่งแรก index 1 ไล่เปรียบเทียบทีละตัวไปทางขวาจนพบหรือครบทุกตัว',
+        )
+
+        ct = Client()
+        ct.force_login(self.teacher)
+
+        # Run system pre-check ONLY for room 01
+        r_pre = ct.post(reverse('core:teacher_submissions'), {
+            'action': 'run_prelim_check_filtered',
+            'room': '01',
+            'period_id': self.period.id,
+            'activity_id': act.id,
+            'status': 'all',
+        })
+        self.assertEqual(r_pre.status_code, 302)
+        sub_r1.refresh_from_db()
+        sub_r2.refresh_from_db()
+        self.assertIsNotNone(sub_r1.prelim_score)
+        self.assertLess(sub_r1.prelim_score, act.max_score)
+        self.assertIsNone(sub_r2.prelim_score)  # room 02 untouched!
+
+        # Confirm prelim scores ONLY for room 01 -> sets non-full feedback automatically
+        ct.post(reverse('core:teacher_submissions'), {
+            'action': 'confirm_all_prelim_scores',
+            'room': '01',
+            'period_id': self.period.id,
+            'activity_id': act.id,
+            'status': 'all',
+        })
+        sub_r1.refresh_from_db()
+        self.assertIsNotNone(sub_r1.score_awarded)
+        self.assertLess(sub_r1.score_awarded, act.max_score)
+        self.assertTrue(bool((sub_r1.feedback or '').strip()))
+
+        # Student in room 01 sees non-full score + reason feedback + locked notice, NO resubmit or extension form
+        cs = Client()
+        cs.force_login(self.st_a)
+        r_st = cs.get(reverse('core:student_activities') + f'?activity_id={act.id}')
+        self.assertEqual(r_st.status_code, 200)
+        self.assertContains(r_st, 'ได้คะแนนไม่เต็ม')
+        self.assertContains(r_st, 'เหตุผล / ข้อเสนอแนะ:')
+        self.assertContains(r_st, 'ไม่สามารถส่งหรือแก้ไขงานซ้ำได้อีก')
+        self.assertNotContains(r_st, 'value="request_extension"')
+        self.assertNotContains(r_st, 'value="submit_work"')
+
+        # Attempting POST submit_work or request_extension must be blocked
+        cs.post(reverse('core:student_activities'), {
+            'action': 'submit_work',
+            'activity_id': act.id,
+            'work_title': 'แอบส่งใหม่',
+            'work_text': 'ข้อความใหม่ที่ห้ามทับของเดิม',
+        })
+        cs.post(reverse('core:student_activities'), {
+            'action': 'request_extension',
+            'activity_id': act.id,
+            'reason': 'ขอส่งใหม่หลังได้คะแนน',
+        })
+        sub_r1.refresh_from_db()
+        self.assertEqual(sub_r1.work_text, 'ok')
+        self.assertFalse(ActivityExtensionRequest.objects.filter(activity=act, student=self.st_a).exists())
+
 
 
 

@@ -252,9 +252,15 @@ class User(AbstractBaseUser, PermissionsMixin):
                     eff_act = round(act_pts * float(period_map[pid].max_score or 0.0) / raw_max_sum, 2)
                 else:
                     eff_act = act_pts
+                period_net = eff_act + b['other']
             else:
                 eff_act = act_pts
-            new_total += eff_act + b['other']
+                period_net = eff_act + b['other']
+                if pid and pid in period_map:
+                    p_cap = float(period_map[pid].max_score or 0.0)
+                    if p_cap > 0 and period_net > p_cap:
+                        period_net = p_cap
+            new_total += period_net
 
         new_total = round(new_total, 2)
         if self.total_score != new_total:
@@ -1712,8 +1718,8 @@ class ScorePeriod(models.Model):
     CALC_DIRECT = 'direct'
     CALC_PROPORTIONAL = 'proportional'
     CALC_MODE_CHOICES = [
-        (CALC_DIRECT, 'รวมแบบไม่เฉลี่ยสัดส่วน (นำคะแนนกิจกรรมบวกกันตรงๆ ไม่หาร)'),
-        (CALC_PROPORTIONAL, 'รวมแบบเฉลี่ยสัดส่วน (เทียบสัดส่วนเข้าคะแนนเต็มของช่วงนี้)'),
+        (CALC_DIRECT, 'ไม่เฉลี่ย (รวมตรงไม่หาร · ได้ตามจริงไม่เกินเต็มช่วง)'),
+        (CALC_PROPORTIONAL, 'เฉลี่ยสัดส่วน (รวมแบบเฉลี่ยสัดส่วนเข้าเต็มช่วง)'),
     ]
 
     name = models.CharField('ชื่อช่วงคะแนน', max_length=150)
