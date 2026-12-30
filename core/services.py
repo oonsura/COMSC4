@@ -37,9 +37,9 @@ from .models import (
     SortingActivity, SortingExamRecord, SortingScore,
     BingoRoom, BingoCard, BingoDrawnNumber, BingoWinner,
     LottoSession, LottoResult,
-    LessonContent, AIQuiz, AIQuizQuestion, LearningActivity,
+    LessonContent, LessonAccessLog, AIQuiz, AIQuizAttempt, AIQuizQuestion, LearningActivity,
     ActivityAnswerKeyItem, ActivityExtensionRequest, ActivityGradingTier,
-    ActivityGroup, ActivityGroupMember,
+    ActivityGroup, ActivityGroupMember, ActivityInteractiveState,
     ActivitySubmission, ActivityPresentationDraw, ActivityBulkGradeBatch,
     AttendanceRecord, AttendanceSession, StudentMaterialCheck, SystemSetting, ScoreRankTier,
 )
@@ -265,6 +265,24 @@ def get_active_score_period(academic_year=None, semester=None):
     )
 
 
+def get_semester_classrooms(semester=None, active_only=False):
+    """คืนรายการห้องเรียนที่เปิดใช้งานในภาคเรียนนั้น (fallback คืนทุกห้องหากยังไม่ได้ตั้งค่า)"""
+    setting = SystemSetting.get()
+    sem = (semester or get_current_semester()).strip() or '2'
+    allowed = setting.get_semester_rooms(sem)
+    qs = Classroom.objects.filter(is_active=True) if active_only else Classroom.objects.all()
+    qs = qs.order_by('grade_level', 'code')
+    if allowed:
+        filtered = qs.filter(code__in=allowed)
+        if filtered.exists():
+            return filtered
+    return qs
+
+
+def get_semester_room_codes(semester=None):
+    return list(get_semester_classrooms(semester=semester).values_list('code', flat=True))
+
+
 def finalize_score_period(period, teacher_user=None):
     """สรุปคะแนนและล็อกช่วงคะแนนปัจจุบัน แล้วเปิดเตรียมช่วงคะแนนถัดไปอัตโนมัติ"""
     if not period.is_finalized:
@@ -272,7 +290,7 @@ def finalize_score_period(period, teacher_user=None):
         period.finalized_at = timezone.now()
         period.finalized_by = teacher_user
         period.save(update_fields=['is_finalized', 'finalized_at', 'finalized_by'])
-    next_period = get_active_score_period()
+    next_period = get_active_score_period(period.academic_year, semester=period.semester)
     return period, next_period
 
 
@@ -287,12 +305,21 @@ def award_points_by_rule(
     score_period=None,
     attendance_session=None,
 ):
-    target_period = score_period or get_active_score_period()
+    fallback_yr = getattr(attendance_session, 'academic_year', '') or None
+    fallback_sem = getattr(attendance_session, 'semester', '') or None
+    target_period = score_period or get_active_score_period(fallback_yr, semester=fallback_sem)
     if target_period.is_finalized:
         raise ValueError(f'ช่วงคะแนน "{target_period.name}" สรุปคะแนนและล็อกไว้แล้ว ไม่สามารถบวกหรือลบคะแนนได้')
 
+    target_sem = (
+        getattr(target_period, 'semester', '')
+        or getattr(attendance_session, 'semester', '')
+        or get_current_semester()
+    ).strip() or '2'
+
     rule, _ = ScoreRule.objects.get_or_create(
         code=rule_code,
+        semester=target_sem,
         defaults={
             'name': default_name,
             'rule_type': ScoreRule.TYPE_PLUS if default_points >= 0 else ScoreRule.TYPE_MINUS,
@@ -309,6 +336,7 @@ def award_points_by_rule(
         score_period=target_period,
         attendance_session=attendance_session,
         academic_year=getattr(target_period, 'academic_year', '') or get_current_academic_year(),
+        semester=target_sem,
         points=pts,
         reason=reason,
         source_module=source_module,
@@ -333,6 +361,7 @@ def toggle_student_material_check(
     """เช็คหรือยกเลิกการนำหนังสือ/สมุดของนักเรียนในแผนผัง พร้อมเพิ่ม/ลบคะแนนจากกฎคะแนนอัตโนมัติ"""
     cdate = check_date or timezone.localdate()
     cur_yr = getattr(session, 'academic_year', '') or get_current_academic_year()
+    cur_sem = (getattr(session, 'semester', '') or get_current_semester()).strip() or '2'
     chk = None
     if session is not None:
         chk = StudentMaterialCheck.objects.filter(
@@ -340,7 +369,7 @@ def toggle_student_material_check(
         ).order_by('-id').first()
         if chk is None and not session.is_summarized:
             chk = StudentMaterialCheck.objects.filter(
-                classroom=classroom, student=student, check_date=cdate,
+                classroom=classroom, student=student, check_date=cdate, semester=cur_sem,
                 session__isnull=True, is_summarized=False,
             ).order_by('-id').first()
             if chk is not None:
@@ -358,13 +387,14 @@ def toggle_student_material_check(
                 session=session,
                 is_summarized=bool(session.is_summarized),
                 academic_year=cur_yr,
+                semester=cur_sem,
                 seat_row=seat_row or 0,
                 seat_col=seat_col or 0,
                 checked_by=teacher_user,
             )
     else:
         chk = StudentMaterialCheck.objects.filter(
-            classroom=classroom, student=student, check_date=cdate,
+            classroom=classroom, student=student, check_date=cdate, semester=cur_sem,
             session__isnull=True, is_summarized=False,
         ).order_by('-id').first()
         if chk is None:
@@ -375,6 +405,7 @@ def toggle_student_material_check(
                 session=None,
                 is_summarized=False,
                 academic_year=cur_yr,
+                semester=cur_sem,
                 seat_row=seat_row or 0,
                 seat_col=seat_col or 0,
                 checked_by=teacher_user,
@@ -412,6 +443,7 @@ def toggle_student_material_check(
                 source_module='material',
                 custom_reason=f'{rule_name} ({classroom.name} วันที่ {cdate.strftime("%d/%m/%Y")})',
                 awarded_by=teacher_user,
+                score_period=get_active_score_period(cur_yr, semester=cur_sem),
                 attendance_session=eff_session,
             )
             setattr(chk, log_field, log)
@@ -795,6 +827,7 @@ def reward_sorting_exam_top_x(activity, teacher_user=None, room_filter='', close
                 source_module='sorting',
                 custom_reason=f'ทำกิจกรรมเรียงลำดับสูงสุดในรอบสอบ ({activity.title} · {scope_label} · อันดับที่ {rank} ได้ {display_pts:.2f} คะแนน) [SORT_ACT:{activity.id}]',
                 awarded_by=teacher_user,
+                score_period=get_active_score_period(activity.academic_year, semester=activity.semester),
             )
             rewarded_list.append(sc)
 
@@ -1229,6 +1262,7 @@ def draw_next_bingo_number(room, mode='normal', chosen_number=None, student=None
                     source_module='bingo',
                     custom_reason=f'ชนะเกม Bingo "{room.title}" (ห้อง {card.student.room_display} อันดับที่ {room_rank}, {", ".join(wins)}) ด้วยหมายเลข {target_num}',
                     awarded_by=teacher,
+                    score_period=get_active_score_period(room.academic_year, semester=room.semester),
                 )
                 w_obj = BingoWinner.objects.create(
                     room=room,
@@ -1497,12 +1531,27 @@ SYSTEM_RULE_LINK_CHOICES = [
 ]
 
 
-def ensure_attendance_consider_rules():
-    """สร้างกฎคะแนน 3 กลุ่มสำหรับหน้าเช็คชื่อ (ตรวจสอบ, X คนสุดท้าย, ขาดเรียน) ค่าเริ่มต้น -2 คะแนน"""
+DEFAULT_SCORE_RULES = [
+    ('sorting_top_exam', 'ทำกิจกรรมเรียงลำดับสูงสุดในรอบสอบ', ScoreRule.TYPE_PLUS, 2.0, 'ระบบให้อัตโนมัติเมื่อปิดรอบสอบ', True),
+    ('bingo_winner', 'ชนะเกม Bingo', ScoreRule.TYPE_PLUS, 2.0, 'ระบบให้อัตโนมัติเมื่อมีผู้ชนะ', True),
+    ('lotto_picked', 'ถูกสุ่มจาก Lotto', ScoreRule.TYPE_PLUS, 1.0, 'ระบบให้อัตโนมัติเมื่อสุ่ม', True),
+    ('attendance_on_time', 'เข้าเรียนตรงเวลาและเช็คชื่อตามแผนผังที่นั่ง', ScoreRule.TYPE_PLUS, 1.0, 'ระบบให้อัตโนมัติเมื่อเช็คชื่อ', True),
+    ('bring_book', 'นำหนังสือเรียนมาเรียน', ScoreRule.TYPE_PLUS, 1.0, 'ครูคลิกเช็คจากแผนผังที่นั่งห้องเรียน', True),
+    ('bring_notebook', 'นำสมุดมาเรียน', ScoreRule.TYPE_PLUS, 1.0, 'ครูคลิกเช็คจากแผนผังที่นั่งห้องเรียน', True),
+    ('quiz_passed', 'ทำแบบทดสอบ AI ผ่านเกณฑ์', ScoreRule.TYPE_PLUS, 2.0, 'ระบบให้อัตโนมัติเมื่อส่งแบบทดสอบ', True),
+    ('active_answer', 'ตอบคำถามหรือนำเสนอผลงานในชั้นเรียน', ScoreRule.TYPE_PLUS, 1.0, 'ครูผู้สอนกดให้คะแนน', False),
+    ('late_submission', 'ส่งงานล่าช้ากว่ากำหนด', ScoreRule.TYPE_MINUS, 1.0, 'ครูผู้สอนกดหักคะแนน', False),
+]
+
+
+def ensure_attendance_consider_rules(semester=None):
+    """สร้างกฎคะแนน 3 กลุ่มสำหรับหน้าเช็คชื่อแยกตามภาคเรียน (ตรวจสอบ, X คนสุดท้าย, ขาดเรียน)"""
+    sem = (semester or get_current_semester()).strip() or '2'
     rules_map = {}
     for code, name, rtype, pts, note, is_auto in ATTENDANCE_CONSIDER_RULES:
         rule, created = ScoreRule.objects.get_or_create(
             code=code,
+            semester=sem,
             defaults={'name': name, 'rule_type': rtype, 'points': pts, 'note': note, 'is_auto': is_auto}
         )
         if not created and not rule.is_auto and (rule.note or '').startswith('กฎพิจารณาคะแนนเช็คชื่อ:'):
@@ -1510,6 +1559,28 @@ def ensure_attendance_consider_rules():
             rule.save(update_fields=['is_auto'])
         rules_map[code] = rule
     return rules_map
+
+
+def ensure_default_score_rules(semester=None):
+    """สร้างกฎคะแนนมาตรฐานแยกตามภาคเรียน (ไม่ปนกันระหว่างภาคเรียนที่ 1 และ 2)"""
+    sem = (semester or get_current_semester()).strip() or '2'
+    for code, name, rtype, pts, note, is_auto in DEFAULT_SCORE_RULES:
+        ScoreRule.objects.get_or_create(
+            code=code,
+            semester=sem,
+            defaults={'name': name, 'rule_type': rtype, 'points': pts, 'note': note, 'is_auto': is_auto},
+        )
+    ensure_attendance_consider_rules(semester=sem)
+
+
+def recalculate_all_students_total_scores(academic_year=None):
+    """คำนวณ total_score ใหม่ให้นักเรียนทุกคนในปีการศึกษา (เรียกเมื่อสลับภาคเรียน)"""
+    yr = (academic_year or get_current_academic_year()).strip()
+    qs = User.objects.filter(role=User.ROLE_STUDENT, is_active=True)
+    if yr:
+        qs = qs.filter(academic_year=yr)
+    for st in qs:
+        st.recalculate_total_score()
 
 
 def seed_initial_comsc4_data():
@@ -1540,24 +1611,8 @@ def seed_initial_comsc4_data():
     if not User.objects.filter(username='teacher').exists():
         User.objects.create_user('teacher', '1234', first_name='ครูผู้สอน', last_name='วิทยาการคำนวณ', role=User.ROLE_TEACHER, email='teacher@debsirin.ac.th', allow_password_login=True)
 
-    # 2. สร้างกฎคะแนนมาตรฐาน
-    default_rules = [
-        ('sorting_top_exam', 'ทำกิจกรรมเรียงลำดับสูงสุดในรอบสอบ', ScoreRule.TYPE_PLUS, 2.0, 'ระบบให้อัตโนมัติเมื่อปิดรอบสอบ', True),
-        ('bingo_winner', 'ชนะเกม Bingo', ScoreRule.TYPE_PLUS, 2.0, 'ระบบให้อัตโนมัติเมื่อมีผู้ชนะ', True),
-        ('lotto_picked', 'ถูกสุ่มจาก Lotto', ScoreRule.TYPE_PLUS, 1.0, 'ระบบให้อัตโนมัติเมื่อสุ่ม', True),
-        ('attendance_on_time', 'เข้าเรียนตรงเวลาและเช็คชื่อตามแผนผังที่นั่ง', ScoreRule.TYPE_PLUS, 1.0, 'ระบบให้อัตโนมัติเมื่อเช็คชื่อ', True),
-        ('bring_book', 'นำหนังสือเรียนมาเรียน', ScoreRule.TYPE_PLUS, 1.0, 'ครูคลิกเช็คจากแผนผังที่นั่งห้องเรียน', True),
-        ('bring_notebook', 'นำสมุดมาเรียน', ScoreRule.TYPE_PLUS, 1.0, 'ครูคลิกเช็คจากแผนผังที่นั่งห้องเรียน', True),
-        ('quiz_passed', 'ทำแบบทดสอบ AI ผ่านเกณฑ์', ScoreRule.TYPE_PLUS, 2.0, 'ระบบให้อัตโนมัติเมื่อส่งแบบทดสอบ', True),
-        ('active_answer', 'ตอบคำถามหรือนำเสนอผลงานในชั้นเรียน', ScoreRule.TYPE_PLUS, 1.0, 'ครูผู้สอนกดให้คะแนน', False),
-        ('late_submission', 'ส่งงานล่าช้ากว่ากำหนด', ScoreRule.TYPE_MINUS, 1.0, 'ครูผู้สอนกดหักคะแนน', False),
-    ]
-    for code, name, rtype, pts, note, is_auto in default_rules:
-        ScoreRule.objects.get_or_create(
-            code=code,
-            defaults={'name': name, 'rule_type': rtype, 'points': pts, 'note': note, 'is_auto': is_auto}
-        )
-    ensure_attendance_consider_rules()
+    # 2. สร้างกฎคะแนนมาตรฐานแยกตามภาคเรียนปัจจุบัน
+    ensure_default_score_rules(semester=get_current_semester())
 
     # 3. สร้างห้องเรียน 01 - 14 (กระดานดำอยู่ล่างสุดเป็นค่าเริ่มต้น)
     rooms_map = {}
@@ -2129,7 +2184,7 @@ def finalize_lotto_session_scores(session, teacher_user=None):
     if not pending:
         return [], 0.0
 
-    active_period = get_active_score_period()
+    active_period = get_active_score_period(session.academic_year, semester=session.semester)
     if active_period.is_finalized:
         raise ValueError(f'ช่วงคะแนน "{active_period.name}" สรุปคะแนนและล็อกไว้แล้ว กรุณาสร้างช่วงคะแนนถัดไปก่อนสรุปผลสุ่ม')
 
@@ -2144,6 +2199,7 @@ def finalize_lotto_session_scores(session, teacher_user=None):
             source_module='lotto',
             custom_reason=f'สรุปผลสุ่ม ID LOTTO รอบ "{session.title}" (ลำดับที่ {res.order_index})',
             awarded_by=teacher_user,
+            score_period=active_period,
         )
         points_each = float(log.points)
         res.points_awarded = points_each
@@ -2354,7 +2410,7 @@ def _find_legacy_activity_score_log(student, activity):
 def sync_submission_score_log(submission, score_val, reason='', teacher_user=None, target_period=None):
     """บันทึกหรืออัปเดต ScoreLog ของการส่งใบงานโดยไม่สร้างรายการซ้ำเมื่อแก้คะแนน"""
     act = submission.activity
-    resolved_period = target_period or act.score_period or get_active_score_period(act.academic_year or None)
+    resolved_period = target_period or act.score_period or get_active_score_period(act.academic_year or None, semester=act.semester or None)
     if resolved_period and resolved_period.is_finalized:
         raise ValueError(f'ช่วงคะแนน "{resolved_period.name}" สรุปคะแนนและล็อกไว้แล้ว ไม่สามารถให้คะแนนเพิ่มได้')
 
@@ -2363,6 +2419,7 @@ def sync_submission_score_log(submission, score_val, reason='', teacher_user=Non
         log = _find_legacy_activity_score_log(submission.student, act)
 
     acad_year = getattr(resolved_period, 'academic_year', '') or act.academic_year or get_current_academic_year()
+    sem_val = (getattr(resolved_period, 'semester', '') or getattr(act, 'semester', '') or get_current_semester()).strip() or '2'
     clean_reason = (reason or f'ให้คะแนนผลงาน "{act.title}"')[:255]
     pts = float(score_val or 0.0)
     if log is not None:
@@ -2370,6 +2427,7 @@ def sync_submission_score_log(submission, score_val, reason='', teacher_user=Non
         log.activity = act
         log.activity_submission = submission
         log.academic_year = acad_year
+        log.semester = sem_val
         log.points = pts
         log.reason = clean_reason
         log.source_module = 'activity'
@@ -2384,6 +2442,7 @@ def sync_submission_score_log(submission, score_val, reason='', teacher_user=Non
         activity=act,
         activity_submission=submission,
         academic_year=acad_year,
+        semester=sem_val,
         points=pts,
         reason=clean_reason,
         source_module='activity',
@@ -2402,18 +2461,20 @@ def sync_presentation_draw_score_log(draw_obj, score_val, reason='', teacher_use
             target_period=target_period,
         )
     act = draw_obj.activity
-    resolved_period = target_period or act.score_period or get_active_score_period(act.academic_year or None)
+    resolved_period = target_period or act.score_period or get_active_score_period(act.academic_year or None, semester=act.semester or None)
     if resolved_period and resolved_period.is_finalized:
         raise ValueError(f'ช่วงคะแนน "{resolved_period.name}" สรุปคะแนนและล็อกไว้แล้ว ไม่สามารถให้คะแนนเพิ่มได้')
 
     log = _find_legacy_activity_score_log(draw_obj.student, act)
     acad_year = getattr(resolved_period, 'academic_year', '') or act.academic_year or get_current_academic_year()
+    sem_val = (getattr(resolved_period, 'semester', '') or getattr(act, 'semester', '') or get_current_semester()).strip() or '2'
     clean_reason = (reason or f'คะแนนนำเสนอใบงาน "{act.title}"')[:255]
     pts = float(score_val or 0.0)
     if log is not None:
         log.score_period = resolved_period
         log.activity = act
         log.academic_year = acad_year
+        log.semester = sem_val
         log.points = pts
         log.reason = clean_reason
         log.source_module = 'activity'
@@ -2427,6 +2488,7 @@ def sync_presentation_draw_score_log(draw_obj, score_val, reason='', teacher_use
         score_period=resolved_period,
         activity=act,
         academic_year=acad_year,
+        semester=sem_val,
         points=pts,
         reason=clean_reason,
         source_module='activity',
@@ -2454,6 +2516,7 @@ def sync_activities_score_period(activities, new_period):
     )
     new_pid = new_period.id if new_period else None
     new_yr = getattr(new_period, 'academic_year', '') if new_period else ''
+    new_sem = (getattr(new_period, 'semester', '') or '').strip() if new_period else ''
 
     for log in fk_logs:
         affected_sids.add(log.student_id)
@@ -2467,6 +2530,9 @@ def sync_activities_score_period(activities, new_period):
         if new_yr and log.academic_year != new_yr:
             log.academic_year = new_yr
             update_fields.append('academic_year')
+        if new_sem and log.semester != new_sem:
+            log.semester = new_sem
+            update_fields.append('semester')
         if update_fields:
             ScoreLog.objects.filter(pk=log.pk).update(**{f: getattr(log, f) for f in update_fields})
 
@@ -2889,19 +2955,24 @@ def bulk_grade_filtered_ungraded_submissions(
     details = []
     pct = max(1.0, min(100.0, float(percent_value or 80.0)))
 
-    checked_student_ids = set(
-        StudentMaterialCheck.objects.filter(
-            check_date=target_date, has_book=True, has_notebook=True
-        ).values_list('student_id', flat=True)
-    )
+    checked_by_sem_cache = {}
     room_group_cache = {}
 
     for act_id, subs in by_activity.items():
         act = subs[0].activity
-        target_period = act.score_period or get_active_score_period()
+        target_period = act.score_period or get_active_score_period(act.academic_year or None, semester=act.semester or None)
         if target_period.is_finalized:
             skipped_locked_count += len(subs)
             continue
+
+        act_sem_key = (act.semester or '').strip() or get_current_semester()
+        if act_sem_key not in checked_by_sem_cache:
+            checked_by_sem_cache[act_sem_key] = set(
+                StudentMaterialCheck.objects.filter(
+                    check_date=target_date, semester=act_sem_key, has_book=True, has_notebook=True
+                ).values_list('student_id', flat=True)
+            )
+        checked_student_ids = checked_by_sem_cache[act_sem_key]
 
         use_grp = bool(consider_group) and not act.is_group_activity
         use_mat = bool(consider_material_check) and not act.is_group_activity
@@ -4273,12 +4344,13 @@ def create_new_academic_year(new_year, source_year='', title='', created_by=None
     setting.save(update_fields=['current_academic_year', 'updated_at'])
 
     # เตรียมช่วงคะแนนใหม่ของปีนี้ (อ้างอิงโครงสร้างชื่อและคะแนนเต็มจากปีที่ผ่านมา หรือสร้าง 2 ช่วงมาตรฐาน)
-    src_periods = list(ScorePeriod.objects.filter(academic_year=prev_yr).order_by('order_no', 'id')) if prev_yr else []
+    src_periods = list(ScorePeriod.objects.filter(academic_year=prev_yr).order_by('semester', 'order_no', 'id')) if prev_yr else []
     if src_periods:
         for sp in src_periods:
             ScorePeriod.objects.create(
                 name=sp.name,
                 academic_year=yr,
+                semester=(sp.semester or '2'),
                 order_no=sp.order_no,
                 max_score=sp.max_score,
                 score_calc_mode=sp.score_calc_mode,
@@ -4286,9 +4358,11 @@ def create_new_academic_year(new_year, source_year='', title='', created_by=None
                 is_finalized=False,
             )
     else:
+        cur_sem_new = get_current_semester()
         ScorePeriod.objects.create(
             name='ช่วงคะแนนที่ 1 (ก่อนกลางภาค)',
             academic_year=yr,
+            semester=cur_sem_new,
             order_no=1,
             max_score=20.0,
             is_finalized=False,
@@ -4296,6 +4370,7 @@ def create_new_academic_year(new_year, source_year='', title='', created_by=None
         ScorePeriod.objects.create(
             name='ช่วงคะแนนที่ 2 (หลังกลางภาค)',
             academic_year=yr,
+            semester=cur_sem_new,
             order_no=2,
             max_score=20.0,
             is_finalized=False,
@@ -5246,6 +5321,67 @@ def delete_all_data_for_academic_year(academic_year):
         'freed_bytes': freed_bytes,
         'freed_display': format_bytes_human(freed_bytes),
         'deleted_records': deleted_records,
+    }
+
+
+def clear_semester_scores_and_submissions(academic_year, semester):
+    """
+    เคลียร์เฉพาะคะแนน การส่งงาน ประวัติเช็คชื่อ/หนังสือ และผลการเล่นเกมของ (academic_year, semester) ที่ระบุ
+    โดยเก็บบทเรียน ใบงาน ช่วงคะแนน ตารางกฎคะแนน รายชื่อนักเรียน และข้อมูลอีกภาคเรียนไว้ครบ 100%
+    """
+    yr = (academic_year or '').strip()
+    sem = (semester or '').strip()
+    if not yr or sem not in ('1', '2'):
+        raise ValueError('กรุณาระบุปีการศึกษาและภาคเรียน (1 หรือ 2) ให้ถูกต้อง')
+
+    deleted_records = 0
+    deleted_files = 0
+    with transaction.atomic():
+        sub_qs = ActivitySubmission.objects.filter(activity__academic_year=yr, activity__semester=sem)
+        for sub in sub_qs.exclude(work_file='').exclude(work_file__isnull=True):
+            try:
+                if sub.work_file and sub.work_file.name:
+                    sub.work_file.delete(save=False)
+                    deleted_files += 1
+            except Exception:
+                pass
+
+        for qs in (
+            ScoreLog.objects.filter(academic_year=yr).filter(
+                Q(score_period__semester=sem)
+                | Q(score_period__isnull=True, semester=sem)
+                | Q(activity__semester=sem)
+            ),
+            ActivityPresentationDraw.objects.filter(activity__academic_year=yr, activity__semester=sem),
+            ActivityBulkGradeBatch.objects.filter(activity__academic_year=yr, activity__semester=sem),
+            ActivityExtensionRequest.objects.filter(activity__academic_year=yr, activity__semester=sem),
+            ActivityInteractiveState.objects.filter(activity__academic_year=yr, activity__semester=sem),
+            ActivitySubmission.objects.filter(activity__academic_year=yr, activity__semester=sem),
+            LessonAccessLog.objects.filter(lesson__academic_year=yr, lesson__semester=sem),
+            AIQuizAttempt.objects.filter(quiz__academic_year=yr, quiz__semester=sem),
+            StudentMaterialCheck.objects.filter(academic_year=yr, semester=sem),
+            AttendanceRecord.objects.filter(session__academic_year=yr, session__semester=sem),
+            AttendanceSession.objects.filter(academic_year=yr, semester=sem),
+            SortingScore.objects.filter(activity__academic_year=yr, activity__semester=sem),
+            SortingExamRecord.objects.filter(activity__academic_year=yr, activity__semester=sem),
+            BingoWinner.objects.filter(room__academic_year=yr, room__semester=sem),
+            BingoCard.objects.filter(room__academic_year=yr, room__semester=sem),
+            BingoDrawnNumber.objects.filter(room__academic_year=yr, room__semester=sem),
+            LottoResult.objects.filter(session__academic_year=yr, session__semester=sem),
+        ):
+            cnt, _ = qs.delete()
+            deleted_records += int(cnt or 0)
+
+        ScorePeriod.objects.filter(academic_year=yr, semester=sem, is_finalized=True).update(
+            is_finalized=False, finalized_at=None, finalized_by=None
+        )
+        recalculate_all_students_total_scores(academic_year=yr)
+
+    return {
+        'deleted_records': deleted_records,
+        'deleted_files': deleted_files,
+        'semester': sem,
+        'academic_year': yr,
     }
 
 

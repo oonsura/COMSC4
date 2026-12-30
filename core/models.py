@@ -1757,7 +1757,8 @@ class ScoreRule(models.Model):
         (TYPE_PLUS, 'บวก (+)'),
         (TYPE_MINUS, 'ลบ (-)'),
     ]
-    code = models.CharField('รหัสกฎอ้างอิงระบบ', max_length=50, unique=True)
+    code = models.CharField('รหัสกฎอ้างอิงระบบ', max_length=50, db_index=True)
+    semester = models.CharField('ภาคเรียน', max_length=5, default='2', db_index=True)
     name = models.CharField('ชื่อกฎคะแนน', max_length=200)
     rule_type = models.CharField('ประเภท', max_length=10, choices=TYPE_CHOICES, default=TYPE_PLUS)
     points = models.FloatField('ค่าคะแนน (เช่น 1, 2, 5)', default=1.0)
@@ -1769,6 +1770,9 @@ class ScoreRule(models.Model):
         ordering = ['id']
         verbose_name = 'กฎคะแนน'
         verbose_name_plural = 'กฎคะแนน'
+        constraints = [
+            models.UniqueConstraint(fields=['code', 'semester'], name='uniq_scorerule_code_semester'),
+        ]
 
     def __str__(self):
         sign = '+' if self.rule_type == self.TYPE_PLUS else '-'
@@ -1800,7 +1804,7 @@ class ScoreLog(models.Model):
         related_name='score_logs', verbose_name='รอบเช็คชื่อ'
     )
     academic_year = models.CharField('ปีการศึกษา', max_length=20, default='2569', db_index=True)
-    semester = models.CharField('ภาคเรียน', max_length=5, default='2', db_index=True)
+    semester = models.CharField('ภาคเรียน', max_length=5, blank=True, default='', db_index=True)
     points = models.FloatField('คะแนนที่ได้รับ (+ หรือ -)')
     reason = models.CharField('รายละเอียด/ที่มาของคะแนน', max_length=255)
     source_module = models.CharField(
@@ -1825,16 +1829,34 @@ class ScoreLog(models.Model):
 
     def save(self, *args, **kwargs):
         if self.score_period_id:
-            if ScorePeriod.objects.filter(pk=self.score_period_id, is_finalized=True).exists():
+            p_obj = ScorePeriod.objects.filter(pk=self.score_period_id).values('is_finalized', 'academic_year', 'semester').first()
+            if p_obj and p_obj['is_finalized']:
                 raise ValueError('ช่วงคะแนนนี้ถูกสรุปคะแนนและล็อกไว้แล้ว ไม่สามารถบวกหรือลบคะแนนในส่วนนี้ได้ กรุณาไปดำเนินการในช่วงคะแนนถัดไป')
+            if p_obj:
+                if p_obj['semester']:
+                    self.semester = p_obj['semester']
+                if p_obj['academic_year']:
+                    self.academic_year = p_obj['academic_year']
         elif self.pk is None:
             st_cfg = SystemSetting.get()
-            target_yr = (self.academic_year or '').strip() or (st_cfg.current_academic_year or '2569')
-            target_sem = (self.semester or '').strip() or (st_cfg.current_semester or '2')
-            if not (self.academic_year or '').strip():
-                self.academic_year = target_yr
-            if not (self.semester or '').strip():
-                self.semester = target_sem
+            target_sem = (self.semester or '').strip()
+            if not target_sem and self.activity_id:
+                target_sem = (LearningActivity.objects.filter(pk=self.activity_id).values_list('semester', flat=True).first() or '').strip()
+            if not target_sem and self.attendance_session_id:
+                target_sem = (AttendanceSession.objects.filter(pk=self.attendance_session_id).values_list('semester', flat=True).first() or '').strip()
+            if not target_sem and self.rule_id:
+                target_sem = (ScoreRule.objects.filter(pk=self.rule_id).values_list('semester', flat=True).first() or '').strip()
+            target_sem = target_sem or (st_cfg.current_semester or '2').strip() or '2'
+
+            target_yr = (self.academic_year or '').strip()
+            if not target_yr and self.activity_id:
+                target_yr = (LearningActivity.objects.filter(pk=self.activity_id).values_list('academic_year', flat=True).first() or '').strip()
+            if not target_yr and self.attendance_session_id:
+                target_yr = (AttendanceSession.objects.filter(pk=self.attendance_session_id).values_list('academic_year', flat=True).first() or '').strip()
+            target_yr = target_yr or (st_cfg.current_academic_year or '2569').strip() or '2569'
+
+            self.academic_year = target_yr
+            self.semester = target_sem
             open_period = (
                 ScorePeriod.objects.filter(academic_year=target_yr, semester=target_sem, is_finalized=False)
                 .order_by('order_no', 'id')

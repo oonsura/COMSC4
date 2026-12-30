@@ -96,6 +96,7 @@ from .services import (
     bulk_grade_filtered_ungraded_submissions,
     calculate_sorting_score,
     check_bingo_win_patterns,
+    clear_semester_scores_and_submissions,
     compute_bingo_number_hits,
     compute_group_max_size,
     compute_period_structure,
@@ -118,6 +119,7 @@ from .services import (
     ensure_default_clang_lessons,
     ensure_default_lab_rooms,
     ensure_default_score_rank_tiers,
+    ensure_default_score_rules,
     ensure_period2_interactive_worksheets,
     ensure_video_worksheets_from_lessons,
     evaluate_qa_itemized_answers,
@@ -149,6 +151,8 @@ from .services import (
     get_next_activity_bulk_grade_info,
     get_registered_student_ids,
     get_room_group_activity_and_members_map,
+    get_semester_classrooms,
+    get_semester_room_codes,
     get_sorting_room_filter_label,
     get_student_activity_access,
     get_student_activity_prereq_status,
@@ -161,6 +165,7 @@ from .services import (
     normalize_sorting_room_filter,
     parse_gdrive_folder_id,
     process_cropped_or_rotated_avatar,
+    recalculate_all_students_total_scores,
     recalculate_period_students_scores,
     reject_extension_request,
     remember_activity_max_score,
@@ -1083,9 +1088,14 @@ def student_take_quiz_view(request, quiz_id):
         )
 
         if quiz.sync_to_total_score and not already_attempted and earned_sc > 0:
+            q_yr = quiz.academic_year or get_current_academic_year()
+            q_sem = (quiz.semester or get_current_semester()).strip() or '2'
+            q_period = get_active_score_period(q_yr, semester=q_sem)
             ScoreLog.objects.create(
                 student=request.user,
-                academic_year=get_current_academic_year(),
+                score_period=q_period,
+                academic_year=q_yr,
+                semester=q_sem,
                 points=earned_sc,
                 reason=f'ทำแบบทดสอบ AI "{quiz.title}" ได้ {correct_cnt}/{len(questions)} ข้อ',
                 source_module='quiz',
@@ -2203,8 +2213,13 @@ SORTING_SHORT_MAP = {
 def teacher_dashboard_view(request):
     cur_yr = get_current_academic_year()
     cur_sem = get_current_semester()
-    total_students = get_active_students_qs(cur_yr).count()
-    total_classrooms = Classroom.objects.count()
+    sem_classrooms = list(get_semester_classrooms(cur_sem))
+    sem_room_codes = [c.code for c in sem_classrooms]
+    base_students_qs = get_active_students_qs(cur_yr)
+    if sem_room_codes:
+        base_students_qs = base_students_qs.filter(room_code__in=sem_room_codes)
+    total_students = base_students_qs.count()
+    total_classrooms = len(sem_classrooms)
     total_lessons_count = LessonContent.objects.filter(academic_year=cur_yr, semester=cur_sem).count()
     total_activities_count = LearningActivity.objects.filter(academic_year=cur_yr, semester=cur_sem).count()
     active_sorting = SortingActivity.objects.filter(academic_year=cur_yr, semester=cur_sem, is_active=True).count()
@@ -2212,15 +2227,14 @@ def teacher_dashboard_view(request):
     recent_score_logs = ScoreLog.objects.filter(academic_year=cur_yr).filter(
         Q(score_period__semester=cur_sem) | Q(score_period__isnull=True, semester=cur_sem)
     ).select_related('student', 'rule')[:10]
-    top_students = get_active_students_qs(cur_yr).order_by('-total_score', 'room_code', 'class_number')[:10]
+    top_students = base_students_qs.order_by('-total_score', 'room_code', 'class_number')[:10]
     recent_lotto = LottoResult.objects.filter(session__academic_year=cur_yr, session__semester=cur_sem, removed=False).select_related('student', 'session')[:8]
-    online_sessions = list(
-        UserSession.objects.filter(
-            user__role=User.ROLE_STUDENT, user__academic_year=cur_yr, user__is_active=True, is_active=True
-        )
-        .select_related('user', 'user__classroom')
-        .order_by('-last_active')[:40]
+    online_qs = UserSession.objects.filter(
+        user__role=User.ROLE_STUDENT, user__academic_year=cur_yr, user__is_active=True, is_active=True
     )
+    if sem_room_codes:
+        online_qs = online_qs.filter(user__room_code__in=sem_room_codes)
+    online_sessions = list(online_qs.select_related('user', 'user__classroom').order_by('-last_active')[:40])
 
     return render(request, 'teacher/dashboard.html', {
         'total_students': total_students,
@@ -3330,7 +3344,7 @@ def teacher_lesson_access_view(request):
     cur_yr = get_current_academic_year()
     cur_sem = get_current_semester()
     lessons = list(LessonContent.objects.filter(academic_year=cur_yr, semester=cur_sem).order_by('unit_number', 'id'))
-    classrooms = list(Classroom.objects.filter(is_active=True).order_by('code'))
+    classrooms = list(get_semester_classrooms(cur_sem, active_only=True))
 
     room_code = (request.GET.get('room') or '').strip()
     if not room_code and classrooms:
@@ -4337,9 +4351,11 @@ def teacher_activity_editor_view(request, activity_id=None):
 @teacher_required
 def teacher_presentations_view(request):
     """เมนูใหม่: นำเสนอใบงาน (เลือกห้อง/กิจกรรม, สุ่มระบุจำนวนคน, สุ่มต่อ/เริ่มใหม่, เวทีใหญ่ zoom ได้, ให้คะแนนทั้งหมด -1)"""
-    classrooms = Classroom.objects.all()
+    cur_sem_pres = get_current_semester()
+    classrooms = list(get_semester_classrooms(cur_sem_pres))
     pres_prefs = get_user_ui_preferences(request.user)
-    room_code = (request.GET.get('room') or request.POST.get('room') or pres_prefs.get('pres_room') or '01').strip()
+    default_pres_room = classrooms[0].code if classrooms else '01'
+    room_code = (request.GET.get('room') or request.POST.get('room') or pres_prefs.get('pres_room') or default_pres_room).strip()
     if room_code != 'all' and room_code.isdigit():
         room_code = room_code.zfill(2)
     pres_view = (request.GET.get('view') or pres_prefs.get('pres_view') or 'stage').strip()
@@ -4469,6 +4485,7 @@ def teacher_presentations_view(request):
                         student=st,
                         score_period=target_period,
                         academic_year=(getattr(target_period, 'academic_year', '') or selected_activity.academic_year or cur_yr),
+                        semester=(getattr(target_period, 'semester', '') or selected_activity.semester or cur_sem),
                         points=pts,
                         reason=f'{label} [CONSIDER:{selected_activity.id}]',
                         source_module='manual',
@@ -5412,7 +5429,7 @@ def teacher_submissions_view(request):
         selected_next_score = float(selected_full_score)
 
     return render(request, 'teacher/submissions.html', {
-        'classrooms': Classroom.objects.all(),
+        'classrooms': get_semester_classrooms(cur_sem),
         'grade_levels': grade_levels,
         'periods': ScorePeriod.objects.filter(academic_year=cur_yr, semester=cur_sem).order_by('order_no', 'id'),
         'all_activities': fdata['period_activities'],
@@ -5954,7 +5971,7 @@ def teacher_attendance_view(request):
     auto_close_expired_attendance_sessions()
     if LabRoomLayout.objects.count() == 0:
         ensure_default_lab_rooms()
-    classrooms = Classroom.objects.select_related('lab_room').all()
+    classrooms = get_semester_classrooms(get_current_semester()).select_related('lab_room')
     lab_rooms = LabRoomLayout.objects.all()
     check_date = _parse_check_date(request.GET.get('check_date') or request.POST.get('check_date'))
     check_date_str = check_date.isoformat()
@@ -6039,7 +6056,7 @@ def teacher_attendance_view(request):
             if raw_sess_id.isdigit():
                 AttendanceSession.objects.filter(pk=int(raw_sess_id), classroom=room).update(self_seat_mode=room.self_seat_mode)
             else:
-                AttendanceSession.objects.filter(classroom=room, is_open=True).update(self_seat_mode=room.self_seat_mode)
+                AttendanceSession.objects.filter(classroom=room, semester=get_current_semester(), is_open=True).update(self_seat_mode=room.self_seat_mode)
             redir_parts = [f'classroom_id={room.id}']
             if raw_sess_id.isdigit():
                 redir_parts.append(f'session_id={raw_sess_id}')
@@ -6146,7 +6163,7 @@ def teacher_attendance_view(request):
             if sess is None:
                 recent_sess = _find_recent_reopenable_session(room, check_date=check_date, cur_yr=cur_yr_post)
                 has_unsummarized = StudentMaterialCheck.objects.filter(
-                    academic_year=cur_yr_post, classroom=room, check_date=check_date,
+                    academic_year=cur_yr_post, semester=cur_sem_post, classroom=room, check_date=check_date,
                     session__isnull=True, is_summarized=False,
                 ).exists()
                 if recent_sess is not None:
@@ -6194,8 +6211,9 @@ def teacher_attendance_view(request):
                         )
                         if not targets:
                             continue
+                        sess_sem = (getattr(sess, 'semester', '') or get_current_semester()).strip() or '2'
                         rule_id = str(grp_item.get('rule_id') or '').strip()
-                        rule = ScoreRule.objects.filter(pk=int(rule_id), is_active=True).first() if rule_id.isdigit() else None
+                        rule = ScoreRule.objects.filter(pk=int(rule_id), semester=sess_sem, is_active=True).first() if rule_id.isdigit() else None
                         custom_reason = str(grp_item.get('reason') or grp_item.get('title') or '').strip()
                         if rule is not None:
                             pts = rule.signed_points
@@ -6224,6 +6242,7 @@ def teacher_attendance_view(request):
                                 rule=rule,
                                 attendance_session=sess,
                                 academic_year=cur_yr_post,
+                                semester=sess_sem,
                                 points=pts,
                                 reason=ent['reason'],
                                 source_module='attendance',
@@ -6903,7 +6922,10 @@ def teacher_attendance_view(request):
                 if g['members']
             ]
     teacher_att_prefs = {k: teacher_prefs.get(k) for k in TEACHER_UI_PREF_TYPES if k.startswith('att_') and k in teacher_prefs}
-    att_consider_rules = ensure_attendance_consider_rules()
+    cur_sem_att = get_current_semester()
+    if not ScoreRule.objects.filter(semester=cur_sem_att).exists():
+        ensure_default_score_rules(semester=cur_sem_att)
+    att_consider_rules = ensure_attendance_consider_rules(semester=cur_sem_att)
     is_session_open_for_room = bool(
         current_session and edit_classroom and current_session.classroom_id == edit_classroom.id and current_session.is_open
     )
@@ -6972,7 +6994,7 @@ def teacher_attendance_view(request):
         'client_ip': raw_ip,
         'client_ip_prefix': client_ip_prefix,
         'is_session_open_for_room': is_session_open_for_room,
-        'score_rules': ScoreRule.objects.filter(is_active=True),
+        'score_rules': ScoreRule.objects.filter(semester=cur_sem_att, is_active=True),
         'att_consider_rules_json': json.dumps({
             k: {
                 'id': str(v.id),
@@ -7195,13 +7217,15 @@ def api_classroom_seat_check(request, classroom_id):
         extra_rule_id = request.POST.get('extra_rule_id')
         extra_msg = ''
         if extra_rule_id and str(extra_rule_id).isdigit():
-            rule = ScoreRule.objects.filter(pk=int(extra_rule_id), is_active=True).first()
+            eff_sem_mat = (getattr(current_session, 'semester', '') or get_current_semester()).strip() or '2'
+            rule = ScoreRule.objects.filter(pk=int(extra_rule_id), semester=eff_sem_mat, is_active=True).first()
             if rule:
                 ScoreLog.objects.create(
                     student=student,
                     rule=rule,
                     attendance_session=current_session,
                     academic_year=cur_yr,
+                    semester=eff_sem_mat,
                     points=rule.signed_points,
                     reason=f'{rule.name} (ให้จากแผนผังที่นั่ง {classroom.name} วันที่ {check_date.strftime("%d/%m/%Y")})',
                     source_module='manual',
@@ -7412,9 +7436,10 @@ def api_classroom_attendance_batch_score(request, classroom_id):
         rule_id = (request.POST.get('rule_id') or '').strip()
         raw_points = (request.POST.get('points') or '').strip()
         custom_reason = (request.POST.get('reason') or '').strip()
+        eff_sem_batch = (getattr(current_session, 'semester', '') or get_current_semester()).strip() or '2'
         rule = None
         if rule_id.isdigit():
-            rule = ScoreRule.objects.filter(pk=int(rule_id), is_active=True).first()
+            rule = ScoreRule.objects.filter(pk=int(rule_id), semester=eff_sem_batch, is_active=True).first()
         if rule is not None:
             pts = rule.signed_points
             label = custom_reason or rule.name
@@ -7473,6 +7498,7 @@ def api_classroom_attendance_batch_score(request, classroom_id):
                     rule=rule,
                     attendance_session=current_session,
                     academic_year=cur_yr,
+                    semester=eff_sem_batch,
                     points=pts,
                     reason=ent['reason'],
                     source_module='attendance',
@@ -7630,7 +7656,8 @@ def api_classroom_attendance_batch_score(request, classroom_id):
                 if exists:
                     continue
                 rid = item.get('rule_id')
-                rule = ScoreRule.objects.filter(pk=int(rid), is_active=True).first() if rid and str(rid).isdigit() else None
+                eff_sem_res = (getattr(current_session, 'semester', '') or get_current_semester()).strip() or '2'
+                rule = ScoreRule.objects.filter(pk=int(rid), semester=eff_sem_res, is_active=True).first() if rid and str(rid).isdigit() else None
                 pts = float(item.get('points', 0))
                 if pts == 0:
                     continue
@@ -7642,6 +7669,7 @@ def api_classroom_attendance_batch_score(request, classroom_id):
                     rule=rule,
                     attendance_session=current_session,
                     academic_year=cur_yr,
+                    semester=eff_sem_res,
                     points=pts,
                     reason=reason,
                     source_module='attendance',
@@ -7670,14 +7698,17 @@ def api_classroom_attendance_batch_score(request, classroom_id):
 
 @teacher_required
 def teacher_scores_view(request):
-    """(ฝั่งครู) จัดการช่วงคะแนน (สรุปแล้วล็อกห้ามบวก/ลบ + ย้ายกิจกรรมได้), CRUD กฎคะแนนครบทุกกฎ, และบวก/ลบคะแนนแยกตามช่วง"""
-    ensure_attendance_consider_rules()
-    room_code = request.GET.get('room') or request.POST.get('room') or '01'
-    if room_code.isdigit():
-        room_code = room_code.zfill(2)
-
+    """(ฝั่งครู) จัดการช่วงคะแนน (แยกตามภาคเรียน สรุปแล้วล็อก), CRUD กฎคะแนนแยกตามภาคเรียน, และบวก/ลบคะแนนแยกตามช่วง"""
     cur_yr = get_current_academic_year()
     cur_sem = get_current_semester()
+    classrooms = list(get_semester_classrooms(cur_sem))
+    default_room = classrooms[0].code if classrooms else '01'
+    room_code = request.GET.get('room') or request.POST.get('room') or default_room
+    if room_code.isdigit():
+        room_code = room_code.zfill(2)
+    if not ScoreRule.objects.filter(semester=cur_sem).exists():
+        ensure_default_score_rules(semester=cur_sem)
+    ensure_attendance_consider_rules(semester=cur_sem)
     active_period = get_active_score_period(cur_yr, semester=cur_sem)
     periods = list(ScorePeriod.objects.filter(academic_year=cur_yr, semester=cur_sem).prefetch_related('activities').all())
     sel_pid = request.GET.get('period_id') or request.POST.get('period_id')
@@ -7698,7 +7729,7 @@ def teacher_scores_view(request):
             link_code = (request.POST.get('link_code') or '').strip()
             valid_links = dict(SYSTEM_RULE_LINK_CHOICES)
             if is_auto_flag and link_code in valid_links:
-                existing = ScoreRule.objects.filter(code=link_code).first()
+                existing = ScoreRule.objects.filter(code=link_code, semester=cur_sem).first()
                 if existing:
                     existing.code = f'manual_{existing.id}_{random.randint(100, 999)}'
                     existing.is_auto = False
@@ -7708,6 +7739,7 @@ def teacher_scores_view(request):
                 code = (request.POST.get('code') or f'rule_{random.randint(1000, 9999)}').strip()
             ScoreRule.objects.create(
                 code=code,
+                semester=cur_sem,
                 name=(request.POST.get('name') or 'กฎคะแนนใหม่').strip(),
                 rule_type=request.POST.get('rule_type', ScoreRule.TYPE_PLUS),
                 points=abs(_safe_float(request.POST.get('points'), 1.0)),
@@ -7715,16 +7747,16 @@ def teacher_scores_view(request):
                 is_auto=is_auto_flag,
                 is_active=True,
             )
-            messages.success(request, 'เพิ่มกฎคะแนนใหม่เรียบร้อยแล้ว')
+            messages.success(request, f'เพิ่มกฎคะแนนใหม่ในภาคเรียนที่ {cur_sem} เรียบร้อยแล้ว')
             return _scores_redir()
 
         elif action == 'update_rule':
-            rule = get_object_or_404(ScoreRule, pk=request.POST.get('rule_id'))
+            rule = get_object_or_404(ScoreRule, pk=request.POST.get('rule_id'), semester=cur_sem)
             is_auto_flag = (request.POST.get('is_auto') == '1')
             link_code = (request.POST.get('link_code') or '').strip()
             valid_links = dict(SYSTEM_RULE_LINK_CHOICES)
             if is_auto_flag and link_code in valid_links and rule.code != link_code:
-                existing = ScoreRule.objects.filter(code=link_code).exclude(pk=rule.pk).first()
+                existing = ScoreRule.objects.filter(code=link_code, semester=cur_sem).exclude(pk=rule.pk).first()
                 if existing:
                     existing.code = f'manual_{existing.id}_{random.randint(100, 999)}'
                     existing.is_auto = False
@@ -7741,7 +7773,7 @@ def teacher_scores_view(request):
             return _scores_redir()
 
         elif action == 'delete_rule':
-            rule = get_object_or_404(ScoreRule, pk=request.POST.get('rule_id'))
+            rule = get_object_or_404(ScoreRule, pk=request.POST.get('rule_id'), semester=cur_sem)
             r_name = rule.name
             rule.delete()
             messages.info(request, f'ลบกฎคะแนน "{r_name}" เรียบร้อยแล้ว')
@@ -7766,7 +7798,7 @@ def teacher_scores_view(request):
             return _scores_redir(new_p.id)
 
         elif action == 'update_period':
-            period = get_object_or_404(ScorePeriod, pk=request.POST.get('target_period_id'))
+            period = get_object_or_404(ScorePeriod, pk=request.POST.get('target_period_id'), academic_year=cur_yr, semester=cur_sem)
             if period.is_finalized:
                 messages.error(request, 'ช่วงคะแนนนี้สรุปคะแนนและล็อกไว้แล้ว ไม่สามารถแก้ไขได้')
                 return _scores_redir(period.id)
@@ -7784,7 +7816,7 @@ def teacher_scores_view(request):
             return _scores_redir(period.id)
 
         elif action == 'assign_period_activities':
-            period = get_object_or_404(ScorePeriod, pk=request.POST.get('target_period_id'))
+            period = get_object_or_404(ScorePeriod, pk=request.POST.get('target_period_id'), academic_year=cur_yr, semester=cur_sem)
             if period.is_finalized:
                 messages.error(request, 'ไม่สามารถเปลี่ยนแปลงกิจกรรมของช่วงคะแนนที่สรุปและล็อกแล้วได้')
                 return _scores_redir(period.id)
@@ -7809,7 +7841,7 @@ def teacher_scores_view(request):
             return _scores_redir(period.id)
 
         elif action == 'delete_period':
-            period = get_object_or_404(ScorePeriod, pk=request.POST.get('target_period_id'))
+            period = get_object_or_404(ScorePeriod, pk=request.POST.get('target_period_id'), academic_year=cur_yr, semester=cur_sem)
             if period.is_finalized:
                 messages.error(request, 'ไม่สามารถลบช่วงคะแนนที่สรุปและล็อกแล้วได้')
                 return _scores_redir(period.id)
@@ -7819,12 +7851,12 @@ def teacher_scores_view(request):
             p_name = period.name
             LearningActivity.objects.filter(score_period=period).update(score_period=None)
             period.delete()
-            next_p = get_active_score_period()
+            next_p = get_active_score_period(cur_yr, semester=cur_sem)
             messages.info(request, f'ลบ "{p_name}" เรียบร้อยแล้ว')
             return _scores_redir(next_p.id)
 
         elif action == 'finalize_period':
-            period = get_object_or_404(ScorePeriod, pk=request.POST.get('target_period_id'))
+            period = get_object_or_404(ScorePeriod, pk=request.POST.get('target_period_id'), academic_year=cur_yr, semester=cur_sem)
             closed_p, next_p = finalize_score_period(period, teacher_user=request.user)
             messages.warning(
                 request,
@@ -7835,7 +7867,7 @@ def teacher_scores_view(request):
         elif action == 'award_student':
             st = get_object_or_404(User, pk=request.POST.get('student_id'))
             target_pid = request.POST.get('target_period_id') or (selected_period.id if selected_period else '')
-            period = get_object_or_404(ScorePeriod, pk=target_pid)
+            period = get_object_or_404(ScorePeriod, pk=target_pid, academic_year=cur_yr, semester=cur_sem)
             if period.is_finalized:
                 messages.error(
                     request,
@@ -7854,7 +7886,8 @@ def teacher_scores_view(request):
                 ScoreLog.objects.create(
                     student=st,
                     score_period=period,
-                    academic_year=getattr(period, 'academic_year', '') or get_current_academic_year(),
+                    academic_year=getattr(period, 'academic_year', '') or cur_yr,
+                    semester=period.semester,
                     points=signed_pts,
                     reason=custom_note or f'{"บวก" if signed_pts >= 0 else "ลบ"}คะแนนใน {period.name}',
                     source_module='manual',
@@ -7862,12 +7895,13 @@ def teacher_scores_view(request):
                 )
                 messages.success(request, f'บันทึก {signed_pts:+g} คะแนน ให้ {st.get_full_name()} ใน {period.name} เรียบร้อยแล้ว')
             else:
-                rule = get_object_or_404(ScoreRule, pk=rule_id)
+                rule = get_object_or_404(ScoreRule, pk=rule_id, semester=cur_sem)
                 ScoreLog.objects.create(
                     student=st,
                     rule=rule,
                     score_period=period,
-                    academic_year=getattr(period, 'academic_year', '') or get_current_academic_year(),
+                    academic_year=getattr(period, 'academic_year', '') or cur_yr,
+                    semester=period.semester,
                     points=rule.signed_points,
                     reason=custom_note or rule.name,
                     source_module='manual',
@@ -7876,7 +7910,7 @@ def teacher_scores_view(request):
                 messages.success(request, f'บันทึกคะแนน {rule} ให้กับ {st.get_full_name()} ใน {period.name} เรียบร้อยแล้ว')
             return _scores_redir(period.id)
 
-    rules = list(ScoreRule.objects.all())
+    rules = list(ScoreRule.objects.filter(semester=cur_sem))
     system_rule_link_map = dict(SYSTEM_RULE_LINK_CHOICES)
     auto_rules = []
     manual_rules = []
@@ -7886,7 +7920,7 @@ def teacher_scores_view(request):
             auto_rules.append(r)
         else:
             manual_rules.append(r)
-    classrooms = Classroom.objects.all()
+    classrooms = list(get_semester_classrooms(cur_sem))
     students = list(get_active_students_qs(cur_yr, room_code=room_code).order_by('class_number'))
     period_logs_map = compute_student_period_scores(
         selected_period,
@@ -8213,6 +8247,9 @@ def admin_oauth_settings_view(request):
             else:
                 setting.theme_colors_json = json.dumps(theme_data, ensure_ascii=False)
         setting.save()
+        if setting.current_semester != prev_sem:
+            ensure_default_score_rules(semester=setting.current_semester)
+            recalculate_all_students_total_scores(academic_year=setting.current_academic_year)
         if setting.current_semester == SystemSetting.SEMESTER_1:
             ensure_default_clang_lessons(academic_year=setting.current_academic_year, created_by=request.user)
             ensure_video_worksheets_from_lessons(
@@ -8433,6 +8470,19 @@ def admin_data_files_view(request):
             else:
                 cnt, _ = delete_activity_files_for_year(target_year)
                 messages.success(request, f'ลบไฟล์สะสมการทำกิจกรรมทั้งหมดของปีการศึกษา {target_year} จำนวน {cnt} ไฟล์เรียบร้อยแล้ว')
+        elif action == 'clear_semester_scores':
+            sem_target = (request.POST.get('file_target') or '').strip()
+            if request.POST.get('confirm_delete_year') != '1':
+                messages.error(request, 'กรุณาติ๊กยืนยันก่อนเคลียร์คะแนนและงานส่ง')
+            elif not target_year or sem_target not in ('1', '2'):
+                messages.error(request, 'กรุณาระบุปีการศึกษาและภาคเรียนให้ถูกต้อง')
+            else:
+                res = clear_semester_scores_and_submissions(target_year, sem_target)
+                messages.success(
+                    request,
+                    f'เคลียร์คะแนน การส่งงาน และประวัติเช็คชื่อเฉพาะภาคเรียนที่ {sem_target} ปีการศึกษา {target_year} เรียบร้อยแล้ว '
+                    f'(ลบ {res["deleted_records"]} รายการ, ไฟล์ส่งงาน {res["deleted_files"]} ไฟล์ — บทเรียน ใบงาน กฎคะแนน และอีกภาคเรียนยังอยู่ครบ)'
+                )
         elif action == 'delete_year_data':
             if request.POST.get('confirm_delete_year') != '1':
                 messages.error(request, 'กรุณาติ๊กยืนยันก่อนลบข้อมูลทั้งปีการศึกษา')

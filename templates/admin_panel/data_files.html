@@ -292,6 +292,18 @@
                       </button>
                     </li>
                     <li>
+                      <button type="button" class="dropdown-item text-warning-emphasis fw-semibold"
+                              onclick="openAdminDeleteModal('clear_semester_scores', '{{ ys.year|escapejs }}', '1', 'เคลียร์เฉพาะคะแนน การส่งงาน และเช็คชื่อของภาคเรียนที่ 1 ปี {{ ys.year|escapejs }} (เก็บบทเรียน ใบงาน กฎคะแนน รายชื่อนักเรียน และภาคเรียนที่ 2 ไว้ครบ 100%)')">
+                        <i class="bi bi-eraser-fill me-2"></i>เคลียร์คะแนน &amp; งานส่ง (เฉพาะภาค 1)
+                      </button>
+                    </li>
+                    <li>
+                      <button type="button" class="dropdown-item text-warning-emphasis fw-semibold"
+                              onclick="openAdminDeleteModal('clear_semester_scores', '{{ ys.year|escapejs }}', '2', 'เคลียร์เฉพาะคะแนน การส่งงาน และเช็คชื่อของภาคเรียนที่ 2 ปี {{ ys.year|escapejs }} (เก็บบทเรียน ใบงาน กฎคะแนน รายชื่อนักเรียน และภาคเรียนที่ 1 ไว้ครบ 100%)')">
+                        <i class="bi bi-eraser-fill me-2"></i>เคลียร์คะแนน &amp; งานส่ง (เฉพาะภาค 2)
+                      </button>
+                    </li>
+                    <li>
                       <button type="button" class="dropdown-item text-danger fw-bold"
                               onclick="openAdminDeleteModal('delete_year_data', '{{ ys.year|escapejs }}', '', 'คำเตือนสำคัญ! คุณกำลังจะลบข้อมูลทั้งหมดของปีการศึกษา {{ ys.year|escapejs }} ทั้งบทเรียน ({{ ys.lessons_count }}), กิจกรรม ({{ ys.activities_count }}), ผลงานนักเรียน ({{ ys.submissions_count }}), ไฟล์ ({{ ys.files_count }} ไฟล์), คะแนน, เช็คชื่อ และเกม (รวมถึงรายชื่อนักเรียนในปีเก่า)')">
                         <i class="bi bi-trash-fill me-2"></i>ลบข้อมูลทั้งปี {{ ys.year }}
@@ -460,7 +472,7 @@ function openAdminDeleteModal(action, targetYear, fileTarget, warningMsg) {
 
   const chkWrap = document.getElementById('modalConfirmYearCheckWrap');
   const chkInput = document.getElementById('modalConfirmYearChk');
-  if (action === 'delete_year_data') {
+  if (action === 'delete_year_data' || action === 'clear_semester_scores') {
     chkWrap.classList.remove('d-none');
     chkInput.required = true;
     chkInput.checked = false;

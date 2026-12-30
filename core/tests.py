@@ -12812,6 +12812,285 @@ class TeacherWorkflowAndPeriodCapTests(TestCase):
         self.assertFalse(ActivityExtensionRequest.objects.filter(activity=act, student=self.st_a).exists())
 
 
+class SemesterIsolationTests(TestCase):
+    """Strict semester isolation across ScoreRule, ScoreLog, ScorePeriod, Activities, Attendance, and Semester Switch."""
+
+    @classmethod
+    def setUpTestData(cls):
+        from core.models import AcademicYear, Classroom, LearningActivity, ScorePeriod, SystemSetting, User
+
+        cls.room = Classroom.objects.create(code='01', name='ม.4/1')
+        AcademicYear.objects.get_or_create(year='2569', defaults={'is_current': True})
+        s = SystemSetting.get()
+        s.current_academic_year = '2569'
+        s.current_semester = '1'
+        s.set_semester_rooms('1', ['01'])
+        s.set_semester_rooms('2', ['01'])
+        s.save()
+
+        cls.admin = User.objects.create_superuser(
+            username='iso_admin', password='pw', role=User.ROLE_ADMIN, first_name='แอดมิน', last_name='ทดสอบ'
+        )
+        cls.student = User.objects.create_user(
+            username='iso_s1', password='pw', role=User.ROLE_STUDENT,
+            room_code='01', class_number=1, academic_year='2569',
+            first_name='สมปอง', last_name='แยกเทอม',
+        )
+        cls.p_s1 = ScorePeriod.objects.create(
+            academic_year='2569', semester='1', order_no=1, name='เทอม 1 ช่วง 1', max_score=20.0
+        )
+        cls.p_s2 = ScorePeriod.objects.create(
+            academic_year='2569', semester='2', order_no=1, name='เทอม 2 ช่วง 1', max_score=20.0
+        )
+        cls.act_s1 = LearningActivity.objects.create(
+            title='งานเทอม 1', order_no=1, activity_type=LearningActivity.TYPE_QA,
+            academic_year='2569', semester='1', score_period=cls.p_s1, max_score=5.0,
+        )
+        cls.act_s2 = LearningActivity.objects.create(
+            title='งานเทอม 2', order_no=1, activity_type=LearningActivity.TYPE_QA,
+            academic_year='2569', semester='2', score_period=cls.p_s2, max_score=5.0,
+        )
+
+    def test_score_rules_strictly_isolated_per_semester(self):
+        from core.models import ScoreRule, SystemSetting
+        from core.services import ensure_default_score_rules
+
+        ensure_default_score_rules(semester='1')
+        ensure_default_score_rules(semester='2')
+
+        # Same system code can exist independently in both semesters with different points
+        r1 = ScoreRule.objects.get(code='attendance_on_time', semester='1')
+        r2 = ScoreRule.objects.get(code='attendance_on_time', semester='2')
+        self.assertNotEqual(r1.id, r2.id)
+
+        ct = Client()
+        ct.force_login(self.admin)
+
+        # In semester 1, edit r1 to 3 points and create a custom rule ONLY in semester 1
+        s = SystemSetting.get()
+        s.current_semester = '1'
+        s.save()
+
+        ct.post(reverse('core:teacher_scores'), {
+            'action': 'update_rule',
+            'rule_id': r1.id,
+            'name': 'ตรงเวลาเทอม 1',
+            'rule_type': ScoreRule.TYPE_PLUS,
+            'points': '3',
+            'is_auto': '1',
+            'is_active': '1',
+        })
+        ct.post(reverse('core:teacher_scores'), {
+            'action': 'create_rule',
+            'name': 'กฎเฉพาะเทอม 1',
+            'rule_type': ScoreRule.TYPE_PLUS,
+            'points': '4',
+            'is_auto': '0',
+        })
+
+        # Semester 2 rule MUST be completely untouched
+        r1.refresh_from_db()
+        r2.refresh_from_db()
+        self.assertEqual(r1.points, 3.0)
+        self.assertEqual(r2.points, 1.0)
+        self.assertNotEqual(r2.name, 'ตรงเวลาเทอม 1')
+        self.assertTrue(ScoreRule.objects.filter(name='กฎเฉพาะเทอม 1', semester='1').exists())
+        self.assertFalse(ScoreRule.objects.filter(name='กฎเฉพาะเทอม 1', semester='2').exists())
+
+        # Cross-semester POST mutation against Semester 2 rule while in Semester 1 -> 404
+        resp_cross = ct.post(reverse('core:teacher_scores'), {
+            'action': 'delete_rule',
+            'rule_id': r2.id,
+        })
+        self.assertEqual(resp_cross.status_code, 404)
+        self.assertTrue(ScoreRule.objects.filter(pk=r2.id).exists())
+
+        # Teacher scores page in Semester 2 (fresh client so Sem 1 flash messages are absent) must NOT show Sem 1 rules
+        s.current_semester = '2'
+        s.save()
+        ct2 = Client()
+        ct2.force_login(self.admin)
+        h2 = ct2.get(reverse('core:teacher_scores')).content.decode('utf-8')
+        self.assertNotIn('กฎเฉพาะเทอม 1', h2)
+        self.assertNotIn('ตรงเวลาเทอม 1', h2)
+
+    def test_score_logs_periods_and_semester_switch_stay_isolated(self):
+        from core.models import AcademicYear, ScoreLog, ScorePeriod, SystemSetting
+        from core.services import award_points_by_rule, create_new_academic_year
+
+        s = SystemSetting.get()
+        s.current_semester = '1'
+        s.save()
+
+        # Award in Semester 1 WITHOUT explicitly passing score_period or semester
+        lg_s1 = ScoreLog.objects.create(
+            student=self.student,
+            academic_year='2569',
+            points=5.0,
+            reason='รางวัลเทอม 1',
+            source_module='manual',
+        )
+        self.assertEqual(lg_s1.semester, '1')
+        self.assertEqual(lg_s1.score_period_id, self.p_s1.id)
+
+        lg_auto = award_points_by_rule(
+            self.student, 'active_answer', 'ตอบคำถาม', 2.0, 'manual',
+            score_period=self.p_s1,
+        )
+        self.assertEqual(lg_auto.semester, '1')
+        self.assertEqual(lg_auto.rule.semester, '1')
+        self.student.refresh_from_db()
+        self.assertEqual(self.student.total_score, 7.0)
+
+        # Switch to Semester 2 via admin settings -> total_score immediately recalculates to 0.0
+        ca = Client()
+        ca.force_login(self.admin)
+        ca.post(reverse('core:admin_oauth_settings'), {
+            'semester_config_present': '1',
+            'current_semester': '2',
+            'semester1_rooms': ['01'],
+            'semester2_rooms': ['01'],
+        })
+        self.student.refresh_from_db()
+        self.assertEqual(self.student.total_score, 0.0)
+
+        # Semester 2 views must NOT leak Semester 1 logs/activities/periods
+        h_ts2 = ca.get(reverse('core:teacher_scores') + '?room=01').content.decode('utf-8')
+        self.assertNotIn('เทอม 1 ช่วง 1', h_ts2)
+        self.assertNotIn('รางวัลเทอม 1', h_ts2)
+        self.assertIn('เทอม 2 ช่วง 1', h_ts2)
+
+        # Cross-semester award attempt against Semester 1 period while in Semester 2 -> 404
+        r_cross_p = ca.post(reverse('core:teacher_scores'), {
+            'action': 'award_student',
+            'student_id': self.student.id,
+            'target_period_id': self.p_s1.id,
+            'custom_points': '5',
+            'custom_type': 'plus',
+        })
+        self.assertEqual(r_cross_p.status_code, 404)
+
+        # Award in Semester 2 -> does NOT affect Semester 1
+        ScoreLog.objects.create(
+            student=self.student,
+            academic_year='2569',
+            points=3.0,
+            reason='รางวัลเทอม 2',
+            source_module='manual',
+        )
+        self.student.refresh_from_db()
+        self.assertEqual(self.student.total_score, 3.0)
+
+        # Switch back to Semester 1 -> total_score restores to 7.0!
+        ca.post(reverse('core:admin_oauth_settings'), {
+            'semester_config_present': '1',
+            'current_semester': '1',
+            'semester1_rooms': ['01'],
+            'semester2_rooms': ['01'],
+        })
+        self.student.refresh_from_db()
+        self.assertEqual(self.student.total_score, 7.0)
+
+        # create_new_academic_year preserves semester on copied ScorePeriods
+        create_new_academic_year('2570', created_by=self.admin)
+        self.assertTrue(ScorePeriod.objects.filter(academic_year='2570', semester='1', name='เทอม 1 ช่วง 1').exists())
+        self.assertTrue(ScorePeriod.objects.filter(academic_year='2570', semester='2', name='เทอม 2 ช่วง 1').exists())
+        self.assertEqual(AcademicYear.objects.filter(year='2570').count(), 1)
+
+    def test_clear_semester_scores_preserves_lessons_activities_rules_and_other_semester(self):
+        from core.models import (
+            ActivityInteractiveState, ActivitySubmission, AttendanceSession,
+            LearningActivity, LessonContent, ScoreLog, ScorePeriod, ScoreRule, SystemSetting,
+        )
+        from core.services import ensure_default_score_rules
+
+        ensure_default_score_rules(semester='1')
+        ensure_default_score_rules(semester='2')
+
+        LessonContent.objects.create(
+            unit_number=1, title='บทเทอม 1', academic_year='2569', semester='1', is_published=True
+        )
+        LessonContent.objects.create(
+            unit_number=1, title='บทเทอม 2', academic_year='2569', semester='2', is_published=True
+        )
+
+        # Populate scores, submissions, interactive states, and attendance in BOTH semesters
+        ScoreLog.objects.create(student=self.student, score_period=self.p_s1, academic_year='2569', semester='1', points=5.0, reason='S1', source_module='manual')
+        ScoreLog.objects.create(student=self.student, score_period=self.p_s2, academic_year='2569', semester='2', points=4.0, reason='S2', source_module='manual')
+        ActivitySubmission.objects.create(activity=self.act_s1, student=self.student, academic_year='2569', work_title='ส่ง S1', score_awarded=5.0)
+        ActivitySubmission.objects.create(activity=self.act_s2, student=self.student, academic_year='2569', work_title='ส่ง S2', score_awarded=4.0)
+        ActivityInteractiveState.objects.create(activity=self.act_s1, student=self.student, is_passed=True)
+        ActivityInteractiveState.objects.create(activity=self.act_s2, student=self.student, is_passed=True)
+        AttendanceSession.objects.create(classroom=self.room, academic_year='2569', semester='1', title='A1', check_in_code='S101')
+        AttendanceSession.objects.create(classroom=self.room, academic_year='2569', semester='2', title='A2', check_in_code='S201')
+        self.p_s2.is_finalized = True
+        self.p_s2.save(update_fields=['is_finalized'])
+
+        ca = Client()
+        ca.force_login(self.admin)
+        r = ca.post(reverse('core:admin_data_files'), {
+            'action': 'clear_semester_scores',
+            'target_year': '2569',
+            'file_target': '2',
+            'confirm_delete_year': '1',
+            'admin_password': 'pw',
+        })
+        self.assertEqual(r.status_code, 302)
+
+        # Semester 2 transactional data cleared & period unlocked
+        self.assertEqual(ScoreLog.objects.filter(semester='2').count(), 0)
+        self.assertEqual(ActivitySubmission.objects.filter(activity__semester='2').count(), 0)
+        self.assertEqual(ActivityInteractiveState.objects.filter(activity__semester='2').count(), 0)
+        self.assertEqual(AttendanceSession.objects.filter(semester='2').count(), 0)
+        self.p_s2.refresh_from_db()
+        self.assertFalse(self.p_s2.is_finalized)
+
+        # Semester 2 structure (lessons, activities, periods, rules) preserved 100%
+        self.assertTrue(LessonContent.objects.filter(academic_year='2569', semester='2').exists())
+        self.assertTrue(LearningActivity.objects.filter(pk=self.act_s2.id).exists())
+        self.assertTrue(ScorePeriod.objects.filter(pk=self.p_s2.id).exists())
+        self.assertGreater(ScoreRule.objects.filter(semester='2').count(), 0)
+
+        # Semester 1 data completely untouched
+        self.assertEqual(ScoreLog.objects.filter(semester='1').count(), 1)
+        self.assertEqual(ActivitySubmission.objects.filter(activity__semester='1').count(), 1)
+        self.assertEqual(ActivityInteractiveState.objects.filter(activity__semester='1').count(), 1)
+        self.assertEqual(AttendanceSession.objects.filter(semester='1').count(), 1)
+
+        s = SystemSetting.get()
+        s.current_semester = '1'
+        s.save()
+        # Semester 1 total = 5.0 (ScoreLog) + 5.0 (ActivitySubmission) = 10.0 intact!
+        self.student.recalculate_total_score()
+        self.assertEqual(self.student.total_score, 10.0)
+
+    def test_teacher_views_filter_classrooms_by_semester_rooms(self):
+        from core.models import Classroom, SystemSetting
+
+        Classroom.objects.create(code='06', name='ม.4/6')
+        s = SystemSetting.get()
+        s.current_semester = '1'
+        s.set_semester_rooms('1', ['06'])
+        s.set_semester_rooms('2', ['01', '06'])
+        s.save()
+
+        ct = Client()
+        ct.force_login(self.admin)
+
+        r1 = ct.get(reverse('core:teacher_scores'))
+        self.assertEqual(r1.status_code, 200)
+        self.assertEqual(r1.context['selected_room'], '06')
+        self.assertEqual([c.code for c in r1.context['classrooms']], ['06'])
+
+        s.current_semester = '2'
+        s.save()
+        r2 = ct.get(reverse('core:teacher_scores'))
+        self.assertEqual(r2.status_code, 200)
+        self.assertEqual([c.code for c in r2.context['classrooms']], ['01', '06'])
+
+
+
+
 
 
 
