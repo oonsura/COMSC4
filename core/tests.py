@@ -13088,6 +13088,61 @@ class SemesterIsolationTests(TestCase):
         self.assertEqual(r2.status_code, 200)
         self.assertEqual([c.code for c in r2.context['classrooms']], ['01', '06'])
 
+    def test_semester1_hides_game_rules_and_sem2_options(self):
+        from core.models import ScoreRule, SystemSetting
+        from core.services import ensure_default_score_rules
+
+        s = SystemSetting.get()
+        s.current_semester = '1'
+        s.save()
+        ScoreRule.objects.all().delete()
+        ensure_default_score_rules(semester='1')
+        ensure_default_score_rules(semester='2')
+
+        # Semester 1 MUST NOT have Sorting/Bingo/Lotto rules; Semester 2 MUST have them
+        for gcode in ('sorting_top_exam', 'bingo_winner', 'lotto_picked'):
+            self.assertFalse(ScoreRule.objects.filter(semester='1', code=gcode).exists())
+            self.assertTrue(ScoreRule.objects.filter(semester='2', code=gcode).exists())
+
+        ct = Client()
+        ct.force_login(self.admin)
+
+        r_sc1 = ct.get(reverse('core:teacher_scores'))
+        self.assertEqual(r_sc1.status_code, 200)
+        self.assertNotContains(r_sc1, 'Bingo')
+        self.assertNotContains(r_sc1, 'Lotto')
+        self.assertNotContains(r_sc1, 'เรียงลำดับสูงสุด')
+
+        r_les1 = ct.get(reverse('core:teacher_lessons_quizzes'))
+        mod_keys_1 = [k for k, _ in r_les1.context['interactive_choices']]
+        self.assertIn('clang_if', mod_keys_1)
+        self.assertNotIn('bubble_sort', mod_keys_1)
+        self.assertNotIn('linear_search', mod_keys_1)
+
+        r_ae1 = ct.get(reverse('core:teacher_activity_create'))
+        ws_keys_1 = [k for k, _ in r_ae1.context['interactive_worksheet_choices']]
+        self.assertIn('clang_01', ws_keys_1)
+        self.assertNotIn('sorting_bubble', ws_keys_1)
+        self.assertNotIn('sem2_linear_search', ws_keys_1)
+
+        r_df1 = ct.get(reverse('core:admin_data_files'))
+        self.assertEqual(r_df1.status_code, 200)
+        self.assertNotContains(r_df1, 'รีเซ็ตเกมทั้งหมด')
+
+        # Switch to Semester 2 -> game rules & Sem 2 options appear properly
+        s.current_semester = '2'
+        s.save()
+        r_sc2 = ct.get(reverse('core:teacher_scores'))
+        self.assertContains(r_sc2, 'Bingo')
+        self.assertContains(r_sc2, 'Lotto')
+
+        r_ae2 = ct.get(reverse('core:teacher_activity_create'))
+        ws_keys_2 = [k for k, _ in r_ae2.context['interactive_worksheet_choices']]
+        self.assertIn('sorting_bubble', ws_keys_2)
+        self.assertIn('sem2_linear_search', ws_keys_2)
+        self.assertNotIn('clang_01', ws_keys_2)
+
+
 
 
 

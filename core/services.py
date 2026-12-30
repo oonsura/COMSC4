@@ -1561,10 +1561,24 @@ def ensure_attendance_consider_rules(semester=None):
     return rules_map
 
 
-def ensure_default_score_rules(semester=None):
-    """สร้างกฎคะแนนมาตรฐานแยกตามภาคเรียน (ไม่ปนกันระหว่างภาคเรียนที่ 1 และ 2)"""
+GAME_SCORE_RULE_CODES = ('sorting_top_exam', 'bingo_winner', 'lotto_picked')
+
+
+def get_system_rule_link_choices(semester=None):
+    """คืนรายการเชื่อมโยงกฎคะแนนอัตโนมัติตามภาคเรียน (ภาค 1 ไม่มี Sorting/Bingo/Lotto)"""
     sem = (semester or get_current_semester()).strip() or '2'
+    if not SystemSetting.get().is_games_enabled(sem):
+        return [item for item in SYSTEM_RULE_LINK_CHOICES if item[0] not in GAME_SCORE_RULE_CODES]
+    return list(SYSTEM_RULE_LINK_CHOICES)
+
+
+def ensure_default_score_rules(semester=None):
+    """สร้างกฎคะแนนมาตรฐานแยกตามภาคเรียน (ไม่สร้างกฎเกมในภาคเรียนที่ 1)"""
+    sem = (semester or get_current_semester()).strip() or '2'
+    games_on = SystemSetting.get().is_games_enabled(sem)
     for code, name, rtype, pts, note, is_auto in DEFAULT_SCORE_RULES:
+        if not games_on and code in GAME_SCORE_RULE_CODES:
+            continue
         ScoreRule.objects.get_or_create(
             code=code,
             semester=sem,

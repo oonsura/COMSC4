@@ -78,6 +78,7 @@ from .models import (
 from .services import (
     ALGO_MODULES_META,
     DEFAULT_SCORE_RANK_TIERS,
+    GAME_SCORE_RULE_CODES,
     SYSTEM_RULE_LINK_CHOICES,
     VALID_AUTO_SEAT_DIRECTIONS,
     approve_extension_request,
@@ -156,6 +157,7 @@ from .services import (
     get_sorting_room_filter_label,
     get_student_activity_access,
     get_student_activity_prereq_status,
+    get_system_rule_link_choices,
     get_user_ui_preferences,
     get_valid_student_bingo_picks,
     is_student_allowed_in_current_semester,
@@ -3322,6 +3324,18 @@ def teacher_lessons_quizzes_view(request):
         for pl in prev_year_lessons:
             pl.already_copied = (pl.title in existing_lesson_titles)
 
+    cur_edit_mod = editing_lesson.interactive_module if editing_lesson else ''
+    if cur_sem == '1':
+        sem_interactive_choices = [
+            c for c in LessonContent.INTERACTIVE_MODULE_CHOICES
+            if c[0] == '' or c[0].startswith('clang_') or (cur_edit_mod and c[0] == cur_edit_mod)
+        ]
+    else:
+        sem_interactive_choices = [
+            c for c in LessonContent.INTERACTIVE_MODULE_CHOICES
+            if c[0] == '' or not c[0].startswith('clang_') or (cur_edit_mod and c[0] == cur_edit_mod)
+        ]
+
     return render(request, 'teacher/lessons_quizzes.html', {
         'lessons': lessons,
         'quizzes': quizzes,
@@ -3330,7 +3344,7 @@ def teacher_lessons_quizzes_view(request):
         'editing_lesson': editing_lesson,
         'editing_quiz': editing_quiz,
         'next_unit_no': next_unit_no,
-        'interactive_choices': LessonContent.INTERACTIVE_MODULE_CHOICES,
+        'interactive_choices': sem_interactive_choices,
         'pdf_display_choices': LessonContent.PDF_DISPLAY_CHOICES,
         'prev_years': prev_years,
         'copy_source_year': copy_source_year,
@@ -4332,7 +4346,15 @@ def teacher_activity_editor_view(request, activity_id=None):
         'open_periods': ScorePeriod.objects.filter(academic_year=act_year, semester=act_sem, is_finalized=False).order_by('order_no', 'id'),
         'all_periods': ScorePeriod.objects.filter(academic_year=act_year, semester=act_sem).order_by('order_no', 'id'),
         'activity_types': LearningActivity.TYPE_CHOICES,
-        'interactive_worksheet_choices': LearningActivity.INTERACTIVE_WORKSHEET_CHOICES,
+        'interactive_worksheet_choices': [
+            c for c in LearningActivity.INTERACTIVE_WORKSHEET_CHOICES
+            if (
+                c[0] == ''
+                or (activity and c[0] == activity.interactive_worksheet)
+                or (act_sem == '1' and c[0].startswith('clang_'))
+                or (act_sem != '1' and not c[0].startswith('clang_'))
+            )
+        ],
         'semester_lessons': LessonContent.objects.filter(academic_year=act_year, semester=act_sem).order_by('unit_number', 'id'),
         'storage_choices': LearningActivity.STORAGE_CHOICES,
         'default_academic_year': get_current_academic_year(),
@@ -6994,7 +7016,11 @@ def teacher_attendance_view(request):
         'client_ip': raw_ip,
         'client_ip_prefix': client_ip_prefix,
         'is_session_open_for_room': is_session_open_for_room,
-        'score_rules': ScoreRule.objects.filter(semester=cur_sem_att, is_active=True),
+        'score_rules': (
+            ScoreRule.objects.filter(semester=cur_sem_att, is_active=True).exclude(code__in=GAME_SCORE_RULE_CODES)
+            if not SystemSetting.get().is_games_enabled(cur_sem_att)
+            else ScoreRule.objects.filter(semester=cur_sem_att, is_active=True)
+        ),
         'att_consider_rules_json': json.dumps({
             k: {
                 'id': str(v.id),
@@ -7718,6 +7744,10 @@ def teacher_scores_view(request):
         else active_period
     ) or (periods[0] if periods else active_period)
 
+    games_on_sem = SystemSetting.get().is_games_enabled(cur_sem)
+    sem_link_choices = get_system_rule_link_choices(cur_sem)
+    valid_links = dict(sem_link_choices)
+
     def _scores_redir(pid=None):
         target_pid = pid or (selected_period.id if selected_period else '')
         return redirect(f'/teacher/scores/?room={room_code}&period_id={target_pid}')
@@ -7727,7 +7757,6 @@ def teacher_scores_view(request):
         if action == 'create_rule':
             is_auto_flag = (request.POST.get('is_auto') == '1')
             link_code = (request.POST.get('link_code') or '').strip()
-            valid_links = dict(SYSTEM_RULE_LINK_CHOICES)
             if is_auto_flag and link_code in valid_links:
                 existing = ScoreRule.objects.filter(code=link_code, semester=cur_sem).first()
                 if existing:
@@ -7754,7 +7783,6 @@ def teacher_scores_view(request):
             rule = get_object_or_404(ScoreRule, pk=request.POST.get('rule_id'), semester=cur_sem)
             is_auto_flag = (request.POST.get('is_auto') == '1')
             link_code = (request.POST.get('link_code') or '').strip()
-            valid_links = dict(SYSTEM_RULE_LINK_CHOICES)
             if is_auto_flag and link_code in valid_links and rule.code != link_code:
                 existing = ScoreRule.objects.filter(code=link_code, semester=cur_sem).exclude(pk=rule.pk).first()
                 if existing:
@@ -7910,8 +7938,11 @@ def teacher_scores_view(request):
                 messages.success(request, f'บันทึกคะแนน {rule} ให้กับ {st.get_full_name()} ใน {period.name} เรียบร้อยแล้ว')
             return _scores_redir(period.id)
 
-    rules = list(ScoreRule.objects.filter(semester=cur_sem))
-    system_rule_link_map = dict(SYSTEM_RULE_LINK_CHOICES)
+    rules_qs = ScoreRule.objects.filter(semester=cur_sem)
+    if not games_on_sem:
+        rules_qs = rules_qs.exclude(code__in=GAME_SCORE_RULE_CODES)
+    rules = list(rules_qs.order_by('is_auto', 'id'))
+    system_rule_link_map = dict(sem_link_choices)
     auto_rules = []
     manual_rules = []
     for r in rules:
@@ -7956,7 +7987,7 @@ def teacher_scores_view(request):
         'rules': rules,
         'auto_rules': auto_rules,
         'manual_rules': manual_rules,
-        'system_rule_link_choices': SYSTEM_RULE_LINK_CHOICES,
+        'system_rule_link_choices': sem_link_choices,
         'classrooms': classrooms,
         'periods': periods,
         'selected_period_id': selected_period.id if selected_period else None,

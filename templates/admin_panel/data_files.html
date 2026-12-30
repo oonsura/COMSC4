@@ -51,10 +51,12 @@
           <a href="{% url 'core:teacher_import_students' %}" class="btn btn-sm btn-outline-success fw-bold">
             <i class="bi bi-file-earmark-arrow-up me-1"></i>อัปโหลดรายชื่อนักเรียนปี {{ current_academic_year }}
           </a>
+          {% if games_enabled %}
           <button type="button" class="btn btn-sm btn-outline-danger fw-bold"
                   onclick="openAdminDeleteModal('reset_year_games', '{{ current_academic_year|escapejs }}', '', 'ยืนยันรีเซ็ตเกมทั้งหมด (Sorting, Bingo และ ID LOTTO) ของปีการศึกษา {{ current_academic_year|escapejs }} เพื่อเริ่มต้นใหม่ใช่หรือไม่?')">
             <i class="bi bi-arrow-counterclockwise me-1"></i>รีเซ็ตเกมทั้งหมด
           </button>
+          {% endif %}
         </div>
       </div>
     </div>
@@ -247,7 +249,7 @@
             </td>
             <td class="text-center small fw-semibold">{{ ys.files_size_display }}</td>
             <td class="text-center small text-muted">
-              เช็คชื่อ {{ ys.attendance_count }} · คะแนน {{ ys.score_logs_count }} · เกม {{ ys.sorting_count|add:ys.bingo_count|add:ys.lotto_count }}
+              เช็คชื่อ {{ ys.attendance_count }} · คะแนน {{ ys.score_logs_count }}{% if games_enabled %} · เกม {{ ys.sorting_count|add:ys.bingo_count|add:ys.lotto_count }}{% endif %}
             </td>
             <td class="text-end text-nowrap">
               <div class="d-inline-flex gap-1 align-items-center">
@@ -279,12 +281,14 @@
                       </button>
                     </li>
                     <li><hr class="dropdown-divider"></li>
+                    {% if games_enabled %}
                     <li>
                       <button type="button" class="dropdown-item text-secondary"
                               onclick="openAdminDeleteModal('reset_year_games', '{{ ys.year|escapejs }}', '', 'ยืนยันรีเซ็ตเกมทั้งหมด (Sorting, Bingo, ID LOTTO) ของปีการศึกษา {{ ys.year|escapejs }}?')">
                         <i class="bi bi-controller me-2"></i>รีเซ็ตเกม
                       </button>
                     </li>
+                    {% endif %}
                     <li>
                       <button type="button" class="dropdown-item text-warning-emphasis"
                               onclick="openAdminDeleteModal('delete_year_files', '{{ ys.year|escapejs }}', '', 'ไฟล์สะสมการทำกิจกรรมทั้งหมดของปีการศึกษา {{ ys.year|escapejs }} ({{ ys.files_count }} ไฟล์, {{ ys.files_size_display }}) จะถูกลบออกจากระบบถาวร แต่ยังเก็บข้อมูลคะแนนและรายชื่อไว้')">
