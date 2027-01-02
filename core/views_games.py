@@ -38,6 +38,7 @@ from .services import (
     build_sorting_steps,
     calculate_sorting_score,
     compute_bingo_number_hits,
+    delete_bingo_room_and_recalculate,
     delete_sorting_activity_and_recalculate,
     draw_next_bingo_number,
     filter_sorting_qs_by_room,
@@ -697,7 +698,18 @@ def student_bingo_list_view(request):
 
     cur_yr = (request.user.academic_year if request.user.is_student_role else '') or get_current_academic_year()
     cur_sem = get_current_semester()
-    rooms = BingoRoom.objects.filter(academic_year=cur_yr, semester=cur_sem).exclude(status=BingoRoom.STATUS_CLOSED).order_by('-created_at')
+    rooms = list(
+        BingoRoom.objects.filter(academic_year=cur_yr, semester=cur_sem)
+        .exclude(status=BingoRoom.STATUS_CLOSED)
+        .order_by('-created_at')
+    )
+    my_room_code = normalize_bingo_room_filter(request.user.room_code or '01')
+    my_card_room_ids = set(
+        BingoCard.objects.filter(student=request.user, room__in=rooms).values_list('room_id', flat=True)
+    )
+    for r in rooms:
+        r.my_has_card = r.id in my_card_room_ids
+        r.my_is_locked_out = (not r.my_has_card) and get_effective_drawn_qs(r, my_room_code).exists()
     return render(request, 'games/student_bingo_list.html', {'rooms': rooms})
 
 
@@ -712,12 +724,16 @@ def student_bingo_play_view(request, room_id):
     corners, centers, special_indices = room.get_corner_and_center_indices()
 
     my_room_code = normalize_bingo_room_filter(request.user.room_code or '01')
+    has_drawn_for_my_room = get_effective_drawn_qs(room, my_room_code).exists()
 
     if request.method == 'POST':
         action = request.POST.get('action')
         if action in ('auto_create_card', 'manual_create_card'):
-            if get_effective_drawn_qs(room, my_room_code).exists() and card:
-                messages.warning(request, 'เกมเริ่มออกเลขไปแล้ว ไม่สามารถเปลี่ยนตาราง Bingo ได้')
+            if has_drawn_for_my_room:
+                if card:
+                    messages.warning(request, 'เกมเริ่มออกเลขไปแล้ว ไม่สามารถเปลี่ยนตาราง Bingo ได้')
+                else:
+                    messages.warning(request, 'เกมเริ่มออกเลขตัวแรกไปแล้ว คุณไม่ได้สร้างตารางก่อนเริ่มเกม จึงถือว่าไม่ได้เข้าร่วมในรอบนี้')
                 return redirect('core:student_bingo_play', room_id=room.id)
             try:
                 if action == 'manual_create_card':
@@ -769,6 +785,8 @@ def student_bingo_play_view(request, room_id):
     return render(request, 'games/student_bingo_play.html', {
         'room': room,
         'card': card,
+        'has_drawn_for_my_room': has_drawn_for_my_room,
+        'is_locked_out': (not card) and has_drawn_for_my_room,
         'my_room_code': my_room_code,
         'grid_numbers': grid_numbers,
         'grid_json': json.dumps(grid_numbers),
@@ -805,8 +823,126 @@ def _build_bingo_drawn_scope_map(room, room_filter):
     return scope_map
 
 
-def _build_bingo_drawn_by_room(room):
-    """สรุปรายการตัวเลขที่ออกไปแล้วแยกตาม 'ทั้งระดับ (all)' และแต่ละห้องเรียน (01-14)"""
+def _build_bingo_readiness_data(room, selected_room_filter='all'):
+    """สรุปความพร้อมการสร้างตาราง Bingo แยกตามห้องเรียนและรายชื่อนักเรียนที่สร้าง/ยังไม่สร้าง"""
+    rf = normalize_bingo_room_filter(selected_room_filter)
+    st_qs = User.objects.filter(
+        role=User.ROLE_STUDENT,
+        is_active=True,
+        academic_year=room.academic_year,
+    ).select_related('classroom').order_by('room_code', 'class_number', 'student_id')
+    if room.classroom_id:
+        target_rc = normalize_bingo_room_filter(room.classroom.code)
+        st_qs = st_qs.filter(room_code=target_rc)
+    if room.group_filter:
+        st_qs = st_qs.filter(group_name__iexact=room.group_filter)
+
+    students = list(st_qs)
+    card_student_ids = set(room.cards.values_list('student_id', flat=True))
+
+    all_drawn_rows = list(room.drawn_numbers.values_list('target_room_code', flat=True))
+    all_drawn_count = sum(1 for t_rc in all_drawn_rows if normalize_bingo_room_filter(t_rc) == 'all')
+    room_own_drawn = {}
+    for t_rc in all_drawn_rows:
+        norm = normalize_bingo_room_filter(t_rc)
+        room_own_drawn[norm] = room_own_drawn.get(norm, 0) + 1
+
+    created_by_rc = {}
+    missing_by_rc = {}
+    for st in students:
+        rc = normalize_bingo_room_filter(st.room_code or '01')
+        item = {
+            'id': st.id,
+            'class_number': st.class_number,
+            'name': st.get_full_name(),
+            'room_display': st.room_display,
+            'room_code': rc,
+        }
+        if st.id in card_student_ids:
+            created_by_rc.setdefault(rc, []).append(item)
+        else:
+            missing_by_rc.setdefault(rc, []).append(item)
+
+    all_created = []
+    all_missing = []
+    by_room_map = {}
+
+    room_codes = sorted(
+        set(created_by_rc.keys()) | set(missing_by_rc.keys()) | {
+            normalize_bingo_room_filter(c.code) for c in Classroom.objects.all()
+        },
+        key=lambda x: (0, int(x)) if x.isdigit() else (1, x),
+    )
+    for rc in room_codes:
+        c_list = created_by_rc.get(rc, [])
+        m_list = missing_by_rc.get(rc, [])
+        all_created.extend(c_list)
+        all_missing.extend(m_list)
+        total = len(c_list) + len(m_list)
+        c_cnt = len(c_list)
+        m_cnt = len(m_list)
+        pct = round((c_cnt * 100.0 / total), 1) if total else 0.0
+        has_drawn = (all_drawn_count > 0) or (room_own_drawn.get(rc, 0) > 0)
+        by_room_map[rc] = {
+            'total_students': total,
+            'created_count': c_cnt,
+            'missing_count': m_cnt,
+            'percent': pct,
+            'is_complete': (total > 0 and m_cnt == 0),
+            'has_drawn': has_drawn,
+        }
+
+    total_all = len(all_created) + len(all_missing)
+    c_all = len(all_created)
+    m_all = len(all_missing)
+    by_room_map['all'] = {
+        'total_students': total_all,
+        'created_count': c_all,
+        'missing_count': m_all,
+        'percent': round((c_all * 100.0 / total_all), 1) if total_all else 0.0,
+        'is_complete': (total_all > 0 and m_all == 0),
+        'has_drawn': all_drawn_count > 0 or len(all_drawn_rows) > 0,
+    }
+
+    if rf == 'all':
+        scope_meta = by_room_map['all']
+        scope_created = all_created
+        scope_missing = all_missing
+        # For 'all' scope, check if there is at least one 'all' draw specifically
+        scope_has_drawn = all_drawn_count > 0
+    else:
+        scope_meta = by_room_map.get(rf, {
+            'total_students': 0,
+            'created_count': 0,
+            'missing_count': 0,
+            'percent': 0.0,
+            'is_complete': False,
+            'has_drawn': all_drawn_count > 0 or room_own_drawn.get(rf, 0) > 0,
+        })
+        scope_created = created_by_rc.get(rf, [])
+        scope_missing = missing_by_rc.get(rf, [])
+        scope_has_drawn = scope_meta['has_drawn']
+
+    scope_readiness = {
+        'room_code': rf,
+        'room_label': get_bingo_room_label(rf),
+        'total_students': scope_meta['total_students'],
+        'created_count': scope_meta['created_count'],
+        'missing_count': scope_meta['missing_count'],
+        'percent': scope_meta['percent'],
+        'is_complete': scope_meta['is_complete'],
+        'has_drawn': scope_has_drawn,
+        'created_students': scope_created,
+        'missing_students': scope_missing,
+    }
+    return by_room_map, scope_readiness
+
+
+def _build_bingo_drawn_by_room(room, readiness_by_room=None):
+    """สรุปรายการตัวเลขที่ออกไปแล้วและสถานะความพร้อมสร้างตารางแยกตาม 'ทั้งระดับ (all)' และแต่ละห้องเรียน"""
+    if readiness_by_room is None:
+        readiness_by_room, _ = _build_bingo_readiness_data(room, 'all')
+
     all_drawn = list(room.drawn_numbers.order_by('created_at', 'id').values_list('target_room_code', 'number'))
     own_map = {}
     for t_rc, num in all_drawn:
@@ -823,6 +959,7 @@ def _build_bingo_drawn_by_room(room):
 
     all_nums = own_map.get('all', [])
     all_set = set(all_nums)
+    all_rd = readiness_by_room.get('all', {})
     summary = [{
         'room_code': 'all',
         'room_label': 'ทุกห้องพร้อมกัน',
@@ -832,11 +969,18 @@ def _build_bingo_drawn_by_room(room):
         'drawn_count': len(all_nums),
         'cards_count': room.cards.count(),
         'winners_count': room.winners.count(),
+        'total_students': all_rd.get('total_students', 0),
+        'created_count': all_rd.get('created_count', room.cards.count()),
+        'missing_count': all_rd.get('missing_count', 0),
+        'readiness_percent': all_rd.get('percent', 0.0),
+        'is_complete': all_rd.get('is_complete', False),
+        'has_drawn': len(all_nums) > 0,
     }]
     for c in Classroom.objects.all().order_by('code'):
         rc = normalize_bingo_room_filter(c.code)
         own = own_map.get(rc, [])
         eff, _ = get_effective_drawn_list_and_set(room, rc)
+        rd = readiness_by_room.get(rc, {})
         summary.append({
             'room_code': rc,
             'room_label': c.name,
@@ -847,6 +991,12 @@ def _build_bingo_drawn_by_room(room):
             'own_count': len(own),
             'cards_count': cards_by_rc.get(rc, 0),
             'winners_count': winners_by_rc.get(rc, 0),
+            'total_students': rd.get('total_students', 0),
+            'created_count': rd.get('created_count', cards_by_rc.get(rc, 0)),
+            'missing_count': rd.get('missing_count', 0),
+            'readiness_percent': rd.get('percent', 0.0),
+            'is_complete': rd.get('is_complete', False),
+            'has_drawn': len(eff) > 0,
         })
     return summary
 
@@ -857,12 +1007,15 @@ def api_bingo_state(request, room_id):
     raw_rf = request.GET.get('room_filter')
     if raw_rf:
         rf = normalize_bingo_room_filter(raw_rf)
+        if not request.user.is_student_role:
+            save_user_ui_preferences(request.user, {f'bingo_room_filter_{room.id}': rf})
     elif request.user.is_student_role:
         rf = normalize_bingo_room_filter(request.user.room_code or '01')
     elif room.classroom:
         rf = normalize_bingo_room_filter(room.classroom.code)
     else:
-        rf = 'all'
+        saved_bf = get_user_ui_preferences(request.user).get(f'bingo_room_filter_{room.id}')
+        rf = normalize_bingo_room_filter(saved_bf) if saved_bf else 'all'
 
     drawn_qs = get_effective_drawn_qs(room, rf).select_related('drawn_by_student')
     drawn_nums, _ = get_effective_drawn_list_and_set(room, rf)
@@ -919,9 +1072,10 @@ def api_bingo_state(request, room_id):
 
     winners_by_room = {k[1]: v for k, v in sorted(grouped.items(), key=lambda x: x[0])}
 
+    student_has_card = BingoCard.objects.filter(room=room, student=request.user).exists()
     is_my_pick_turn = bool(
         room.allow_student_pick and room.active_picker_student_id == request.user.id
-        and BingoCard.objects.filter(room=room, student=request.user).exists()
+        and student_has_card
     )
     my_valid_pick_numbers = get_valid_student_bingo_picks(room, request.user) if is_my_pick_turn else []
     active_picker_payload = None
@@ -937,23 +1091,46 @@ def api_bingo_state(request, room_id):
             'accepted': bool(room.active_picker_accepted),
         }
 
+    readiness_by_room, scope_readiness = _build_bingo_readiness_data(room, rf)
+    drawn_by_room_data = _build_bingo_drawn_by_room(room, readiness_by_room=readiness_by_room)
+    picker_cards_qs = room.cards.select_related('student', 'student__classroom').order_by('student__room_code', 'student__class_number')
+    if rf != 'all':
+        picker_cards_qs = picker_cards_qs.filter(student__room_code=rf)
+    picker_candidates = [
+        {
+            'id': c.student.id,
+            'class_number': c.student.class_number,
+            'name': c.student.get_full_name(),
+            'room_code': normalize_bingo_room_filter(c.student.room_code or '01'),
+            'room_display': c.student.room_display,
+        }
+        for c in picker_cards_qs
+    ]
+
     return JsonResponse({
         'ok': True,
         'room_status': room.status,
+        'draw_condition': room.draw_condition,
+        'draw_condition_display': room.get_draw_condition_display(),
         'room_filter': rf,
         'room_filter_label': get_bingo_room_label(rf),
         'is_grade_wide': room.is_grade_wide,
         'continuous_play': room.continuous_play,
         'allow_student_pick': room.allow_student_pick,
         'active_picker': active_picker_payload,
+        'picker_candidates': picker_candidates,
         'is_my_pick_turn': is_my_pick_turn,
+        'student_has_card': student_has_card,
+        'is_locked_out': (not student_has_card) and bool(drawn_nums),
+        'has_drawn_in_scope': bool(drawn_nums),
         'active_picker_accepted': bool(room.active_picker_accepted) if is_my_pick_turn else False,
         'my_valid_pick_numbers': my_valid_pick_numbers,
         'last_picker_event': room.last_picker_event or '',
         'drawn_numbers': drawn_nums,
         'drawn_scope_map': _build_bingo_drawn_scope_map(room, rf),
         'drawn_history': drawn_history,
-        'drawn_by_room': _build_bingo_drawn_by_room(room),
+        'drawn_by_room': drawn_by_room_data,
+        'scope_readiness': scope_readiness,
         'last_number': last_drawn.number if last_drawn else None,
         'last_mode': last_drawn.get_drawn_by_mode_display() if last_drawn else '',
         'last_picker': last_drawn.drawn_by_student.get_full_name() if (last_drawn and last_drawn.drawn_by_student) else '',
@@ -972,6 +1149,11 @@ def api_bingo_draw(request, room_id):
     room = get_object_or_404(BingoRoom, pk=room_id)
     mode = request.POST.get('mode', BingoDrawnNumber.MODE_NORMAL)
     manual_num = request.POST.get('number')
+    req_condition = (request.POST.get('draw_condition') or '').strip()
+    valid_conditions = {k for k, _ in BingoRoom._meta.get_field('draw_condition').choices}
+    if req_condition in valid_conditions and req_condition != room.draw_condition:
+        room.draw_condition = req_condition
+        room.save(update_fields=['draw_condition'])
     target_room_code = normalize_bingo_room_filter(
         request.POST.get('target_room_code') or (room.classroom.code if room.classroom else 'all')
     )
@@ -986,6 +1168,8 @@ def api_bingo_draw(request, room_id):
         return JsonResponse({
             'ok': True,
             'number': drawn_obj.number,
+            'draw_condition': room.draw_condition,
+            'draw_condition_display': room.get_draw_condition_display(),
             'target_room_code': drawn_obj.target_room_code,
             'target_room_label': get_bingo_room_label(drawn_obj.target_room_code),
             'mode_display': drawn_obj.get_drawn_by_mode_display(),
@@ -1196,16 +1380,29 @@ def teacher_sorting_manage_view(request):
     all_room_codes_set = {c.code for c in all_classrooms}
     latest_att_room = get_latest_attendance_room_code()
 
+    cur_yr = get_current_academic_year()
+    cur_sem = get_current_semester()
+    sort_prefs = get_user_ui_preferences(request.user)
+    sort_room_key = f'sorting_manage_room_s{cur_sem}'
+    sort_act_key = f'sorting_manage_activity_id_s{cur_sem}'
+
     params = request.POST if request.method == 'POST' else request.GET
     if params.get('room_all') == '1':
         room_filter = ''
+        save_user_ui_preferences(request.user, {sort_room_key: 'all'})
     elif 'rooms' in params:
         picked_rooms = [r for r in params.getlist('rooms') if r.strip()]
         norm = normalize_sorting_room_filter(picked_rooms)
         norm_set = {c for c in norm.split(',') if c}
         room_filter = '' if (not norm or (all_room_codes_set and norm_set >= all_room_codes_set)) else norm
+        save_user_ui_preferences(request.user, {sort_room_key: room_filter or 'all'})
     elif 'room' in params:
-        room_filter = normalize_sorting_room_filter(params.get('room') or '')
+        raw_sr = (params.get('room') or '').strip()
+        room_filter = '' if raw_sr.lower() == 'all' else normalize_sorting_room_filter(raw_sr)
+        save_user_ui_preferences(request.user, {sort_room_key: room_filter or 'all'})
+    elif sort_prefs.get(sort_room_key):
+        saved_sr = str(sort_prefs.get(sort_room_key)).strip()
+        room_filter = '' if saved_sr.lower() == 'all' else normalize_sorting_room_filter(saved_sr)
     else:
         room_filter = latest_att_room
 
@@ -1373,7 +1570,17 @@ def teacher_sorting_manage_view(request):
         play_count=Count('scores', filter=score_count_filter)
     ).all()
     sel_id = request.GET.get('activity_id')
-    selected_activity = activities.filter(pk=sel_id).first() if sel_id else activities.first()
+    if sel_id:
+        selected_activity = activities.filter(pk=sel_id).first()
+        if selected_activity:
+            save_user_ui_preferences(request.user, {sort_act_key: selected_activity.id})
+        else:
+            selected_activity = activities.first()
+    else:
+        saved_aid = sort_prefs.get(sort_act_key)
+        selected_activity = (
+            activities.filter(pk=saved_aid).first() if saved_aid else None
+        ) or activities.first()
     live_data = _build_sorting_live_data(selected_activity, room_filter=room_filter) if selected_activity else {}
     exam_records = list(
         SortingExamRecord.objects.filter(activity=selected_activity).order_by('-started_at', '-id')[:30]
@@ -1613,6 +1820,19 @@ def teacher_bingo_manage_view(request):
             messages.success(request, f'สร้างห้อง Bingo "{room.title}" (ตาราง {room.size}×{room.size} เล่นต่อเนื่องทั้งระดับ) เรียบร้อยแล้ว')
             return redirect('core:teacher_bingo_control', room_id=room.id)
 
+        elif action == 'delete_room':
+            room = get_object_or_404(BingoRoom, pk=request.POST.get('room_id'))
+            room_title = room.title
+            try:
+                del_logs, recalc_cnt = delete_bingo_room_and_recalculate(room)
+                messages.success(
+                    request,
+                    f'ลบห้องเกม Bingo "{room_title}" เรียบร้อยแล้ว (ลบประวัติคะแนน {del_logs} รายการ และคำนวณคะแนนนักเรียนใหม่ {recalc_cnt} คน)'
+                )
+            except ValueError as ex:
+                messages.error(request, str(ex))
+            return redirect('core:teacher_bingo_manage')
+
     cur_yr = get_current_academic_year()
     cur_sem = get_current_semester()
     rooms = BingoRoom.objects.filter(academic_year=cur_yr, semester=cur_sem).annotate(card_count=Count('cards', distinct=True), winner_count=Count('winners', distinct=True)).all()
@@ -1635,9 +1855,14 @@ def teacher_bingo_control_view(request, room_id):
         return resp
     room = get_object_or_404(BingoRoom, pk=room_id)
     default_rf = room.classroom.code if room.classroom else (get_latest_attendance_room_code() or 'all')
-    selected_room_filter = normalize_bingo_room_filter(
-        request.GET.get('room_filter') or request.POST.get('room_filter') or default_rf
-    )
+    bingo_rf_key = f'bingo_room_filter_{room.id}'
+    raw_explicit_rf = request.GET.get('room_filter') or request.POST.get('room_filter')
+    if raw_explicit_rf:
+        selected_room_filter = normalize_bingo_room_filter(raw_explicit_rf)
+        save_user_ui_preferences(request.user, {bingo_rf_key: selected_room_filter})
+    else:
+        saved_bf = get_user_ui_preferences(request.user).get(bingo_rf_key)
+        selected_room_filter = normalize_bingo_room_filter(saved_bf if saved_bf else default_rf)
 
     if request.method == 'POST':
         action = request.POST.get('action')
@@ -1680,6 +1905,18 @@ def teacher_bingo_control_view(request, room_id):
             room.save(update_fields=['status', 'active_picker_student', 'active_picker_room_code', 'active_picker_granted_at', 'active_picker_accepted', 'last_picker_event'])
             messages.info(request, 'เริ่มเกมใหม่ทั้งหมดเรียบร้อยแล้ว (ล้างเลขที่ออก ผู้ชนะ และตาราง Bingo ของนักเรียนทั้งหมด)')
             return redirect(f'/teacher/bingo/{room.id}/control/?room_filter={selected_room_filter}')
+        elif action == 'delete_room':
+            room_title = room.title
+            try:
+                del_logs, recalc_cnt = delete_bingo_room_and_recalculate(room)
+                messages.success(
+                    request,
+                    f'ลบห้องเกม Bingo "{room_title}" เรียบร้อยแล้ว (ลบประวัติคะแนน {del_logs} รายการ และคำนวณคะแนนนักเรียนใหม่ {recalc_cnt} คน)'
+                )
+                return redirect('core:teacher_bingo_manage')
+            except ValueError as ex:
+                messages.error(request, str(ex))
+                return redirect(f'/teacher/bingo/{room.id}/control/?room_filter={selected_room_filter}')
 
     mn, mx = room.get_min_max_range()
     drawn_qs = get_effective_drawn_qs(room, selected_room_filter).select_related('drawn_by_student')
@@ -1693,11 +1930,13 @@ def teacher_bingo_control_view(request, room_id):
             'id': c.student.id,
             'class_number': c.student.class_number,
             'name': c.student.get_full_name(),
-            'room_code': c.student.room_code,
+            'room_code': normalize_bingo_room_filter(c.student.room_code or '01'),
             'room_display': c.student.room_display,
         }
         for c in cards
     ]
+    readiness_by_room, scope_readiness = _build_bingo_readiness_data(room, selected_room_filter)
+    drawn_by_room = _build_bingo_drawn_by_room(room, readiness_by_room=readiness_by_room)
 
     winners_all = room.winners.select_related('student', 'student__classroom').order_by('rank_order')
     winners = winners_all if selected_room_filter == 'all' else winners_all.filter(room_code=selected_room_filter)
@@ -1735,7 +1974,10 @@ def teacher_bingo_control_view(request, room_id):
         'drawn_qs': drawn_qs,
         'drawn_json': json.dumps(drawn_nums),
         'drawn_scope_json': json.dumps(_build_bingo_drawn_scope_map(room, selected_room_filter)),
-        'drawn_by_room': _build_bingo_drawn_by_room(room),
+        'drawn_by_room': drawn_by_room,
+        'scope_readiness': scope_readiness,
+        'scope_readiness_json': json.dumps(scope_readiness),
+        'draw_condition_choices': BingoRoom._meta.get_field('draw_condition').choices,
         'latest_hit_stats': latest_hit_stats,
         'unopened_nums': unopened_nums,
         'min_num': mn,
@@ -1818,6 +2060,7 @@ def teacher_lotto_manage_view(request):
                 is_open=True,
                 created_by=request.user,
             )
+            save_user_ui_preferences(request.user, {f'lotto_session_id_s{get_current_semester()}': sess.id})
             messages.success(request, f'สร้างรอบการสุ่ม "{sess.title}" เรียบร้อยแล้ว')
             return redirect(f'/teacher/lotto/?session_id={sess.id}')
 
@@ -1848,8 +2091,19 @@ def teacher_lotto_manage_view(request):
     cur_yr = get_current_academic_year()
     cur_sem = get_current_semester()
     sessions = LottoSession.objects.filter(academic_year=cur_yr, semester=cur_sem).select_related('classroom', 'filter_activity').all()
+    lotto_pref_key = f'lotto_session_id_s{cur_sem}'
     sel_id = request.GET.get('session_id')
-    current_session = sessions.filter(pk=sel_id).first() if sel_id else sessions.first()
+    if sel_id:
+        current_session = sessions.filter(pk=sel_id).first()
+        if current_session:
+            save_user_ui_preferences(request.user, {lotto_pref_key: current_session.id})
+        else:
+            current_session = sessions.first()
+    else:
+        saved_sid = get_user_ui_preferences(request.user).get(lotto_pref_key)
+        current_session = (
+            sessions.filter(pk=saved_sid).first() if saved_sid else None
+        ) or sessions.first()
 
     results = []
     removed_results = []

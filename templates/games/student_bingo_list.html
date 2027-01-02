@@ -28,12 +28,22 @@
             <i class="bi bi-infinity me-1"></i>เล่นต่อเนื่อง หาผู้ชนะแต่ละห้องไปเรื่อยๆ จนกว่าครูจะเริ่มใหม่
           </div>
           {% endif %}
-          <div class="small text-secondary mb-3">
+          <div class="small text-secondary mb-2">
             <i class="bi bi-shield-check text-success me-1"></i>เงื่อนไขมุม/กลาง: {{ r.get_special_corner_center_rule_display }}
           </div>
+          <div class="mb-3">
+            {% if r.my_has_card %}
+              <span class="badge bg-success"><i class="bi bi-check-circle-fill me-1"></i>สร้างตารางแล้ว · เข้าร่วม</span>
+            {% elif r.my_is_locked_out %}
+              <span class="badge bg-secondary"><i class="bi bi-slash-circle me-1"></i>ไม่ได้เข้าร่วม (เริ่มออกเลขแล้ว)</span>
+            {% else %}
+              <span class="badge bg-warning text-dark"><i class="bi bi-hourglass-split me-1"></i>รอสร้างตารางก่อนเริ่ม</span>
+            {% endif %}
+          </div>
         </div>
-        <a href="{% url 'core:student_bingo_play' r.id %}" class="btn btn-primary w-100 fw-bold">
-          <i class="bi bi-controller me-1"></i>เข้าสู่ห้อง Bingo &amp; สร้างตาราง
+        <a href="{% url 'core:student_bingo_play' r.id %}" class="btn {% if r.my_is_locked_out %}btn-outline-secondary{% else %}btn-primary{% endif %} w-100 fw-bold">
+          <i class="bi {% if r.my_is_locked_out %}bi-eye-fill{% else %}bi-controller{% endif %} me-1"></i>
+          {% if r.my_is_locked_out %}ดูผลการออกเลขสด{% else %}เข้าสู่ห้อง Bingo &amp; สร้างตาราง{% endif %}
         </a>
       </div>
     </div>

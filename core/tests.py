@@ -4473,6 +4473,435 @@ class SystemRefinementTests(TestCase):
         self.assertNotIn('ทดลองเล่นมุมมองนักเรียน', html_dash)
         self.assertNotIn('(ม.4/1 – ม.4/14)', html_dash)
 
+    def test_bingo_room_delete_from_manage_and_control_with_score_recalc_and_finalized_guard(self):
+        from core.models import BingoRoom, BingoCard, BingoDrawnNumber, BingoWinner, ScoreLog, ScorePeriod, SystemSetting
+        from core.services import draw_next_bingo_number, get_current_academic_year
+
+        setting = SystemSetting.get()
+        setting.current_semester = '2'
+        setting.save(update_fields=['current_semester'])
+        cur_yr = get_current_academic_year()
+
+        # Verify manage page renders cleanly with 0 rooms
+        ct = Client()
+        ct.force_login(self.teacher)
+        r_empty = ct.get(reverse('core:teacher_bingo_manage'))
+        self.assertEqual(r_empty.status_code, 200)
+        self.assertIn('ยังไม่มีห้องเกม Bingo', r_empty.content.decode('utf-8'))
+
+        # Create two rooms with the exact same title
+        r1 = BingoRoom.objects.create(
+            title='Bingo ทดสอบลบ',
+            academic_year=cur_yr,
+            semester='2',
+            is_grade_wide=True,
+            size=2,
+            number_range='1-4',
+            win_patterns='horizontal',
+            created_by=self.teacher,
+        )
+        r2 = BingoRoom.objects.create(
+            title='Bingo ทดสอบลบ',
+            academic_year=cur_yr,
+            semester='2',
+            is_grade_wide=True,
+            size=2,
+            number_range='1-4',
+            win_patterns='horizontal',
+            created_by=self.teacher,
+        )
+
+        BingoCard.objects.create(room=r1, student=self.student, card_data=json.dumps([1, 2, 3, 4]))
+        BingoCard.objects.create(room=r2, student=self.student, card_data=json.dumps([1, 2, 3, 4]))
+
+        # Draw 1 and 2 on both rooms so student wins both rooms (horizontal top row)
+        draw_next_bingo_number(r1, mode='teacher_manual', chosen_number=1, teacher=self.teacher, target_room_code='all')
+        draw_next_bingo_number(r1, mode='teacher_manual', chosen_number=2, teacher=self.teacher, target_room_code='all')
+        draw_next_bingo_number(r2, mode='teacher_manual', chosen_number=1, teacher=self.teacher, target_room_code='all')
+        draw_next_bingo_number(r2, mode='teacher_manual', chosen_number=2, teacher=self.teacher, target_room_code='all')
+
+        self.assertEqual(BingoWinner.objects.filter(room=r1).count(), 1)
+        self.assertEqual(BingoWinner.objects.filter(room=r2).count(), 1)
+        log_r1 = ScoreLog.objects.filter(source_module='bingo', reason__contains=f'[BINGO_ROOM:{r1.id}]').first()
+        log_r2 = ScoreLog.objects.filter(source_module='bingo', reason__contains=f'[BINGO_ROOM:{r2.id}]').first()
+        self.assertIsNotNone(log_r1)
+        self.assertIsNotNone(log_r2)
+
+        self.student.refresh_from_db()
+        self.assertAlmostEqual(self.student.total_score, log_r1.points + log_r2.points)
+
+        # Student cannot delete a Bingo room
+        cs = Client()
+        cs.force_login(self.student)
+        r_denied = cs.post(reverse('core:teacher_bingo_manage'), {'action': 'delete_room', 'room_id': r1.id})
+        self.assertIn(r_denied.status_code, (302, 403))
+        self.assertTrue(BingoRoom.objects.filter(pk=r1.id).exists())
+
+        # Teacher deletes r1 from manage page; r2 and its ScoreLog MUST stay intact
+        r_del1 = ct.post(reverse('core:teacher_bingo_manage'), {'action': 'delete_room', 'room_id': r1.id})
+        self.assertEqual(r_del1.status_code, 302)
+        self.assertFalse(BingoRoom.objects.filter(pk=r1.id).exists())
+        self.assertEqual(BingoCard.objects.filter(room_id=r1.id).count(), 0)
+        self.assertEqual(BingoDrawnNumber.objects.filter(room_id=r1.id).count(), 0)
+        self.assertEqual(BingoWinner.objects.filter(room_id=r1.id).count(), 0)
+        self.assertFalse(ScoreLog.objects.filter(pk=log_r1.id).exists())
+
+        self.assertTrue(BingoRoom.objects.filter(pk=r2.id).exists())
+        self.assertTrue(ScoreLog.objects.filter(pk=log_r2.id).exists())
+        self.student.refresh_from_db()
+        self.assertAlmostEqual(self.student.total_score, log_r2.points)
+
+        # Finalized ScorePeriod blocks deletion of r2
+        fin_period = ScorePeriod.objects.create(
+            name='งวดสรุปแล้วทดสอบ',
+            academic_year=cur_yr,
+            semester='2',
+            is_finalized=True,
+        )
+        ScoreLog.objects.filter(pk=log_r2.id).update(score_period=fin_period)
+        r_blocked = ct.post(reverse('core:teacher_bingo_control', args=[r2.id]), {'action': 'delete_room'})
+        self.assertEqual(r_blocked.status_code, 302)
+        self.assertIn(f'/teacher/bingo/{r2.id}/control/', r_blocked['Location'])
+        self.assertTrue(BingoRoom.objects.filter(pk=r2.id).exists())
+        self.assertTrue(ScoreLog.objects.filter(pk=log_r2.id).exists())
+
+        # Unfinalize and delete r2 directly from control page
+        fin_period.is_finalized = False
+        fin_period.save(update_fields=['is_finalized'])
+        r_del2 = ct.post(reverse('core:teacher_bingo_control', args=[r2.id]), {'action': 'delete_room'})
+        self.assertEqual(r_del2.status_code, 302)
+        self.assertEqual(r_del2['Location'], reverse('core:teacher_bingo_manage'))
+        self.assertFalse(BingoRoom.objects.filter(pk=r2.id).exists())
+        self.assertFalse(ScoreLog.objects.filter(pk=log_r2.id).exists())
+        self.student.refresh_from_db()
+        self.assertAlmostEqual(self.student.total_score, 0.0)
+
+    def test_bingo_card_readiness_tracking_post_draw_lockout_and_live_draw_condition(self):
+        from core.models import BingoRoom, BingoCard, BingoDrawnNumber, SystemSetting, Classroom
+        from core.services import get_current_academic_year
+
+        setting = SystemSetting.get()
+        setting.current_semester = '2'
+        setting.save(update_fields=['current_semester'])
+        cur_yr = get_current_academic_year()
+
+        c01 = Classroom.objects.create(code='01', name='ม.4/1', grade_level=4)
+        c02 = Classroom.objects.create(code='02', name='ม.4/2', grade_level=4)
+        st1 = User.objects.create_user(
+            username='60101', password='pw', role='student', student_id='60101',
+            first_name='สมชาย', last_name='หนึ่ง', classroom=c01, room_code='01',
+            class_number=1, academic_year=cur_yr,
+        )
+        st2 = User.objects.create_user(
+            username='60102', password='pw', role='student', student_id='60102',
+            first_name='สมหญิง', last_name='สอง', classroom=c01, room_code='01',
+            class_number=2, academic_year=cur_yr,
+        )
+        st3 = User.objects.create_user(
+            username='60201', password='pw', role='student', student_id='60201',
+            first_name='สมปอง', last_name='สาม', classroom=c02, room_code='02',
+            class_number=1, academic_year=cur_yr,
+        )
+
+        room = BingoRoom.objects.create(
+            title='Bingo ทดสอบความพร้อมก่อนเล่น',
+            academic_year=cur_yr,
+            semester='2',
+            is_grade_wide=True,
+            size=2,
+            number_range='1-10',
+            win_patterns='horizontal',
+            draw_condition='normal',
+            created_by=self.teacher,
+        )
+
+        ct = Client()
+        ct.force_login(self.teacher)
+        c_st1 = Client()
+        c_st1.force_login(st1)
+        c_st2 = Client()
+        c_st2.force_login(st2)
+        c_st3 = Client()
+        c_st3.force_login(st3)
+
+        # Only st1 creates a card in room 01 before draw
+        r_card1 = c_st1.post(reverse('core:student_bingo_play', args=[room.id]), {
+            'action': 'manual_create_card',
+            'cell_num': ['1', '2', '3', '4'],
+        })
+        self.assertEqual(r_card1.status_code, 302)
+        self.assertTrue(BingoCard.objects.filter(room=room, student=st1).exists())
+
+        # Check teacher control UI renders clean unified controls without redundant second button
+        r_ctrl = ct.get(reverse('core:teacher_bingo_control', args=[room.id]) + '?room_filter=01')
+        self.assertEqual(r_ctrl.status_code, 200)
+        h_ctrl = r_ctrl.content.decode('utf-8')
+        self.assertIn('id="roomFilterPillsBox"', h_ctrl)
+        self.assertIn('id="liveDrawConditionSelect"', h_ctrl)
+        self.assertIn('id="wheelReadinessBanner"', h_ctrl)
+        self.assertIn('id="tabReadinessPane"', h_ctrl)
+        self.assertNotIn('id="btnSpinCond"', h_ctrl)
+        self.assertNotIn('id="roomFilterSelect"', h_ctrl)
+
+        # Check readiness API for room 01 before draw
+        st_before = ct.get(reverse('core:api_bingo_state', args=[room.id]) + '?room_filter=01').json()
+        rd_before = st_before['scope_readiness']
+        self.assertEqual(rd_before['total_students'], 2)
+        self.assertEqual(rd_before['created_count'], 1)
+        self.assertEqual(rd_before['missing_count'], 1)
+        self.assertFalse(rd_before['is_complete'])
+        self.assertFalse(rd_before['has_drawn'])
+        self.assertEqual([x['id'] for x in rd_before['created_students']], [st1.id])
+        self.assertEqual([x['id'] for x in rd_before['missing_students']], [st2.id])
+
+        # Teacher draws first number on room 01 with live draw_condition='no_odd' (only even)
+        d_resp = ct.post(reverse('core:api_bingo_draw', args=[room.id]), {
+            'mode': 'normal',
+            'target_room_code': '01',
+            'draw_condition': 'no_odd',
+        }).json()
+        self.assertTrue(d_resp['ok'])
+        self.assertEqual(d_resp['number'] % 2, 0)
+        self.assertEqual(d_resp['draw_condition'], 'no_odd')
+        room.refresh_from_db()
+        self.assertEqual(room.draw_condition, 'no_odd')
+        drawn_obj = BingoDrawnNumber.objects.get(room=room, target_room_code='01')
+        self.assertEqual(drawn_obj.drawn_by_mode, BingoDrawnNumber.MODE_CONDITIONAL)
+
+        # st2 (no card in room 01) sees lockout message and CANNOT create a card anymore
+        r_st2_page = c_st2.get(reverse('core:student_bingo_play', args=[room.id]))
+        self.assertEqual(r_st2_page.status_code, 200)
+        self.assertIn('คุณไม่ได้เข้าร่วมเกม Bingo รอบนี้', r_st2_page.content.decode('utf-8'))
+        r_st2_list = c_st2.get(reverse('core:student_bingo_list'))
+        self.assertIn('ไม่ได้เข้าร่วม (เริ่มออกเลขแล้ว)', r_st2_list.content.decode('utf-8'))
+
+        c_st2.post(reverse('core:student_bingo_play', args=[room.id]), {
+            'action': 'manual_create_card',
+            'cell_num': ['2', '4', '6', '8'],
+        })
+        c_st2.post(reverse('core:student_bingo_play', args=[room.id]), {'action': 'auto_create_card'})
+        self.assertFalse(BingoCard.objects.filter(room=room, student=st2).exists())
+
+        # st3 (in room 02 where NO number has been drawn yet) CAN still create a card!
+        c_st3.post(reverse('core:student_bingo_play', args=[room.id]), {
+            'action': 'manual_create_card',
+            'cell_num': ['1', '2', '3', '4'],
+        })
+        self.assertTrue(BingoCard.objects.filter(room=room, student=st3).exists())
+
+        # Readiness API for room 01 now reports has_drawn=True and st2 still missing
+        st_after = ct.get(reverse('core:api_bingo_state', args=[room.id]) + '?room_filter=01').json()
+        self.assertTrue(st_after['scope_readiness']['has_drawn'])
+        self.assertEqual(st_after['scope_readiness']['missing_count'], 1)
+
+        # After teacher resets drawn numbers for room 01, st2 can create a card again -> 2/2 complete!
+        ct.post(reverse('core:teacher_bingo_control', args=[room.id]), {
+            'action': 'reset_drawn', 'reset_scope': '01', 'room_filter': '01',
+        })
+        c_st2.post(reverse('core:student_bingo_play', args=[room.id]), {
+            'action': 'manual_create_card',
+            'cell_num': ['2', '4', '6', '8'],
+        })
+        self.assertTrue(BingoCard.objects.filter(room=room, student=st2).exists())
+
+        st_complete = ct.get(reverse('core:api_bingo_state', args=[room.id]) + '?room_filter=01').json()
+        self.assertTrue(st_complete['scope_readiness']['is_complete'])
+        self.assertEqual(st_complete['scope_readiness']['created_count'], 2)
+        self.assertEqual(st_complete['scope_readiness']['missing_count'], 0)
+
+        # Also verify exhausting draw_condition raises ValueError instead of silently violating it
+        for _ in range(4):
+            r_more = ct.post(reverse('core:api_bingo_draw', args=[room.id]), {
+                'mode': 'normal', 'target_room_code': '01', 'draw_condition': 'no_odd',
+            })
+            self.assertEqual(r_more.status_code, 200)
+        # 1..10 has 5 even numbers (2,4,6,8,10); drawing 5th even succeeds, 6th must fail (400)
+        r_5 = ct.post(reverse('core:api_bingo_draw', args=[room.id]), {
+            'mode': 'normal', 'target_room_code': '01', 'draw_condition': 'no_odd',
+        })
+        self.assertEqual(r_5.status_code, 200)
+        r_6 = ct.post(reverse('core:api_bingo_draw', args=[room.id]), {
+            'mode': 'normal', 'target_room_code': '01', 'draw_condition': 'no_odd',
+        })
+        self.assertEqual(r_6.status_code, 400)
+        self.assertFalse(r_6.json()['ok'])
+
+    def test_score_period_finalize_and_unfinalize_unlocks_scoring_and_edits(self):
+        from core.models import ScorePeriod, ScoreLog, SystemSetting
+        from core.services import get_current_academic_year
+
+        setting = SystemSetting.get()
+        setting.current_semester = '2'
+        setting.save(update_fields=['current_semester'])
+        cur_yr = get_current_academic_year()
+
+        p = ScorePeriod.objects.create(
+            name='ช่วงทดสอบสรุปและยกเลิก',
+            academic_year=cur_yr,
+            semester='2',
+            order_no=1,
+            max_score=20.0,
+            is_finalized=False,
+        )
+
+        ct = Client()
+        ct.force_login(self.teacher)
+        cs = Client()
+        cs.force_login(self.student)
+
+        # 1. Finalize period
+        r_fin = ct.post(reverse('core:teacher_scores'), {
+            'action': 'finalize_period',
+            'room': self.room.code,
+            'period_id': p.id,
+            'target_period_id': p.id,
+        })
+        self.assertEqual(r_fin.status_code, 302)
+        p.refresh_from_db()
+        self.assertTrue(p.is_finalized)
+        self.assertIsNotNone(p.finalized_at)
+        self.assertEqual(p.finalized_by_id, self.teacher.id)
+
+        # 2. Finalized page renders the unfinalize button
+        r_view = ct.get(reverse('core:teacher_scores') + f'?room={self.room.code}&period_id={p.id}')
+        self.assertEqual(r_view.status_code, 200)
+        html = r_view.content.decode('utf-8')
+        self.assertIn('value="unfinalize_period"', html)
+        self.assertIn('ยกเลิกการสรุป', html)
+
+        # 3. Awarding points while finalized is blocked
+        ct.post(reverse('core:teacher_scores'), {
+            'action': 'award_student',
+            'room': self.room.code,
+            'period_id': p.id,
+            'target_period_id': p.id,
+            'student_id': self.student.id,
+            'custom_points': '2',
+            'custom_type': 'plus',
+            'custom_reason': 'ทดสอบตอนล็อก',
+        })
+        self.assertEqual(ScoreLog.objects.filter(score_period=p, student=self.student).count(), 0)
+
+        # 4. Student cannot unfinalize a period
+        r_st = cs.post(reverse('core:teacher_scores'), {
+            'action': 'unfinalize_period',
+            'target_period_id': p.id,
+        })
+        self.assertIn(r_st.status_code, (302, 403))
+        p.refresh_from_db()
+        self.assertTrue(p.is_finalized)
+
+        # 5. Teacher unfinalizes period -> unlocked cleanly
+        r_unfin = ct.post(reverse('core:teacher_scores'), {
+            'action': 'unfinalize_period',
+            'room': self.room.code,
+            'period_id': p.id,
+            'target_period_id': p.id,
+        })
+        self.assertEqual(r_unfin.status_code, 302)
+        self.assertIn(f'period_id={p.id}', r_unfin['Location'])
+        p.refresh_from_db()
+        self.assertFalse(p.is_finalized)
+        self.assertIsNone(p.finalized_at)
+        self.assertIsNone(p.finalized_by)
+
+        # 6. Teacher can now edit period and award points again
+        ct.post(reverse('core:teacher_scores'), {
+            'action': 'update_period',
+            'room': self.room.code,
+            'period_id': p.id,
+            'target_period_id': p.id,
+            'name': 'ช่วงทดสอบหลังปลดล็อก',
+            'order_no': 1,
+            'max_score': 25,
+            'score_calc_mode': 'direct',
+        })
+        p.refresh_from_db()
+        self.assertEqual(p.name, 'ช่วงทดสอบหลังปลดล็อก')
+        self.assertAlmostEqual(p.max_score, 25.0)
+
+        ct.post(reverse('core:teacher_scores'), {
+            'action': 'award_student',
+            'room': self.room.code,
+            'period_id': p.id,
+            'target_period_id': p.id,
+            'student_id': self.student.id,
+            'custom_points': '3',
+            'custom_type': 'plus',
+            'custom_reason': 'ทดสอบหลังปลดล็อก',
+        })
+        self.assertEqual(ScoreLog.objects.filter(score_period=p, student=self.student).count(), 1)
+        self.student.refresh_from_db()
+        self.assertAlmostEqual(self.student.total_score, 3.0)
+
+    def test_teacher_dropdown_selectors_persist_last_position_and_concise_ui(self):
+        from core.models import ScorePeriod, BingoRoom, Classroom, SystemSetting
+        from core.services import get_current_academic_year
+
+        setting = SystemSetting.get()
+        setting.current_semester = '2'
+        setting.save(update_fields=['current_semester'])
+        cur_yr = get_current_academic_year()
+
+        c02 = Classroom.objects.create(code='02', name='ม.4/2', grade_level=4)
+        p1 = ScorePeriod.objects.create(
+            name='ช่วงที่ 1 ทดสอบจำค่า', academic_year=cur_yr, semester='2', order_no=1, max_score=20.0
+        )
+        p2 = ScorePeriod.objects.create(
+            name='ช่วงที่ 2 ทดสอบจำค่า', academic_year=cur_yr, semester='2', order_no=2, max_score=20.0
+        )
+        bingo = BingoRoom.objects.create(
+            title='Bingo จำห้อง', academic_year=cur_yr, semester='2', is_grade_wide=True,
+            size=2, number_range='1-10', created_by=self.teacher,
+        )
+
+        ct = Client()
+        ct.force_login(self.teacher)
+
+        # 1. teacher_scores: dropdown + persists period & room
+        r_sc_set = ct.get(reverse('core:teacher_scores') + f'?room={c02.code}&period_id={p2.id}')
+        self.assertEqual(r_sc_set.status_code, 200)
+        h_sc = r_sc_set.content.decode('utf-8')
+        self.assertIn('id="scoresPeriodSelect"', h_sc)
+        self.assertIn('<select name="period_id"', h_sc)
+
+        r_sc_reload = ct.get(reverse('core:teacher_scores'))
+        self.assertEqual(r_sc_reload.status_code, 200)
+        self.assertEqual(r_sc_reload.context['selected_period'].id, p2.id)
+        self.assertEqual(r_sc_reload.context['selected_room'], c02.code)
+
+        # 2. teacher_activities: dropdown + persists period filter + no duplicate verbose banner
+        r_act_p2 = ct.get(reverse('core:teacher_activities') + f'?period_id={p2.id}')
+        self.assertEqual(r_act_p2.status_code, 200)
+        h_act = r_act_p2.content.decode('utf-8')
+        self.assertIn('id="activitiesPeriodSelect"', h_act)
+        self.assertNotIn('ไม่เฉลี่ย · รวมแบบไม่เฉลี่ยสัดส่วน', h_act)
+        self.assertIn(p2.name, h_act)
+        self.assertEqual([ps['period'].id for ps in r_act_p2.context['visible_period_structures']], [p2.id])
+
+        r_act_reload = ct.get(reverse('core:teacher_activities'))
+        self.assertEqual(r_act_reload.status_code, 200)
+        self.assertEqual(r_act_reload.context['selected_period_filter'], str(p2.id))
+        self.assertEqual([ps['period'].id for ps in r_act_reload.context['visible_period_structures']], [p2.id])
+
+        ct.get(reverse('core:teacher_activities') + '?period_id=all')
+        r_act_all = ct.get(reverse('core:teacher_activities'))
+        self.assertEqual(r_act_all.context['selected_period_filter'], 'all')
+        self.assertEqual(len(r_act_all.context['visible_period_structures']), 2)
+
+        # 3. teacher_submissions: persists room & period
+        ct.get(reverse('core:teacher_submissions') + f'?room={c02.code}&period_id={p2.id}')
+        r_subm_reload = ct.get(reverse('core:teacher_submissions'))
+        self.assertEqual(r_subm_reload.status_code, 200)
+        self.assertEqual(r_subm_reload.context['selected_room'], c02.code)
+        self.assertEqual(str(r_subm_reload.context['selected_period_id']), str(p2.id))
+
+        # 4. teacher_bingo_control: persists room_filter
+        ct.get(reverse('core:teacher_bingo_control', args=[bingo.id]) + '?room_filter=02')
+        r_bingo_reload = ct.get(reverse('core:teacher_bingo_control', args=[bingo.id]))
+        self.assertEqual(r_bingo_reload.status_code, 200)
+        self.assertEqual(r_bingo_reload.context['selected_room_filter'], '02')
+
     def test_student_lotto_shows_full_multi_day_and_same_day_history(self):
         from core.models import LottoSession, LottoResult
         now = timezone.now()

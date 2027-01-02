@@ -128,6 +128,7 @@ from .services import (
     filter_sorting_qs_by_room,
     finalize_lotto_session_scores,
     finalize_score_period,
+    unfinalize_score_period,
     finalize_sorting_exam_record,
     fix_youtube_iframes_html,
     generate_ai_quiz_questions,
@@ -2310,8 +2311,14 @@ def teacher_students_view(request):
         base_qs = User.objects.filter(role=User.ROLE_STUDENT, academic_year=selected_year)
 
     raw_room_param = (request.GET.get('room') or request.POST.get('room') or '').strip()
+    students_prefs = get_user_ui_preferences(request.user)
+    students_room_pref_key = f'students_room_s{get_current_semester()}'
     if raw_room_param:
         room_filter = raw_room_param
+        if request.method == 'GET' and 'room' in request.GET:
+            save_user_ui_preferences(request.user, {students_room_pref_key: raw_room_param})
+    elif students_prefs.get(students_room_pref_key):
+        room_filter = str(students_prefs.get(students_room_pref_key)).strip()
     elif base_qs.filter(room_code='01').exists() or not base_qs.exists():
         room_filter = '01'
     else:
@@ -3830,6 +3837,27 @@ def teacher_activities_view(request):
 
     periods_all = list(ScorePeriod.objects.filter(academic_year=cur_yr, semester=cur_sem).order_by('order_no', 'id'))
     period_structures = [compute_period_structure(p) for p in periods_all]
+    valid_act_period_ids = {p.id for p in periods_all}
+    act_prefs = get_user_ui_preferences(request.user)
+    act_period_pref_key = f'activities_period_id_s{cur_sem}'
+    if 'period_id' in request.GET:
+        raw_act_pid = (request.GET.get('period_id') or 'all').strip()
+        if raw_act_pid.isdigit() and int(raw_act_pid) in valid_act_period_ids:
+            selected_period_filter = str(int(raw_act_pid))
+        else:
+            selected_period_filter = 'all'
+        save_user_ui_preferences(request.user, {act_period_pref_key: selected_period_filter})
+    else:
+        saved_act_pid = str(act_prefs.get(act_period_pref_key) or 'all').strip()
+        if saved_act_pid.isdigit() and int(saved_act_pid) in valid_act_period_ids:
+            selected_period_filter = str(int(saved_act_pid))
+        else:
+            selected_period_filter = 'all'
+    visible_period_structures = (
+        period_structures
+        if selected_period_filter == 'all'
+        else [ps for ps in period_structures if str(ps['period'].id) == selected_period_filter]
+    )
     unassigned_activities = list(
         LearningActivity.objects.filter(academic_year=cur_yr, semester=cur_sem, score_period__isnull=True)
         .annotate(submission_count=Count('submissions'))
@@ -3854,6 +3882,8 @@ def teacher_activities_view(request):
 
     return render(request, 'teacher/activities.html', {
         'period_structures': period_structures,
+        'visible_period_structures': visible_period_structures,
+        'selected_period_filter': selected_period_filter,
         'unassigned_activities': unassigned_activities,
         'total_course_max_score': total_course_max_score,
         'total_activities_count': total_activities_count,
@@ -4945,17 +4975,39 @@ def teacher_presentations_view(request):
 def _build_filtered_submissions_data(request):
     """รวบรวมข้อมูลสำหรับหน้า ตรวจสอบการส่งงาน & Export ตาม filter ห้อง/ช่วงคะแนน/กิจกรรม/สถานะ/ค้นหา"""
     params = request.GET if request.method == 'GET' else request.POST
-    raw_room = (params.get('room') or '01').strip()
+    cur_yr = get_current_academic_year()
+    cur_sem = get_current_semester()
+
+    is_auth_user = getattr(getattr(request, 'user', None), 'is_authenticated', False)
+    subm_prefs = get_user_ui_preferences(request.user) if is_auth_user else {}
+    k_room = f'subm_room_s{cur_sem}'
+    k_pid = f'subm_period_id_s{cur_sem}'
+    k_aid = f'subm_activity_id_s{cur_sem}'
+    k_status = 'subm_status'
+
+    filter_keys = ('room', 'period_id', 'activity_id', 'status')
+    has_explicit_filters = (request.method == 'GET') and any(k in request.GET for k in filter_keys)
+    if request.method == 'GET' and has_explicit_filters:
+        raw_room = (params.get('room') or subm_prefs.get(k_room) or '01').strip()
+        period_id = (params.get('period_id') or 'all').strip()
+        activity_id = (params.get('activity_id') or 'all').strip()
+        status_filter = (params.get('status') or 'all').strip()
+    elif request.method == 'GET':
+        raw_room = str(subm_prefs.get(k_room) or '01').strip() or '01'
+        period_id = str(subm_prefs.get(k_pid) or 'all').strip() or 'all'
+        activity_id = str(subm_prefs.get(k_aid) or 'all').strip() or 'all'
+        status_filter = str(subm_prefs.get(k_status) or 'all').strip() or 'all'
+    else:
+        raw_room = (params.get('room') or '01').strip()
+        period_id = (params.get('period_id') or 'all').strip()
+        activity_id = (params.get('activity_id') or 'all').strip()
+        status_filter = (params.get('status') or 'all').strip()
+
     if raw_room.lower() == 'all':
         room_filter = ''
     else:
         room_filter = normalize_sorting_room_filter(raw_room)
 
-    cur_yr = get_current_academic_year()
-    cur_sem = get_current_semester()
-    period_id = (params.get('period_id') or 'all').strip()
-    activity_id = (params.get('activity_id') or 'all').strip()
-    status_filter = (params.get('status') or 'all').strip()
     search_q = (params.get('q') or '').strip()
 
     students_qs = get_active_students_qs(cur_yr).select_related('classroom')
@@ -4992,6 +5044,14 @@ def _build_filtered_submissions_data(request):
             filtered_activities = period_activities
     else:
         filtered_activities = period_activities
+
+    if is_auth_user and has_explicit_filters:
+        save_user_ui_preferences(request.user, {
+            k_room: raw_room,
+            k_pid: period_id,
+            k_aid: activity_id,
+            k_status: status_filter,
+        })
 
     subs_map = {}
     if students and filtered_activities:
@@ -7728,21 +7788,44 @@ def teacher_scores_view(request):
     cur_yr = get_current_academic_year()
     cur_sem = get_current_semester()
     classrooms = list(get_semester_classrooms(cur_sem))
+    valid_room_codes = {c.code for c in classrooms}
     default_room = classrooms[0].code if classrooms else '01'
-    room_code = request.GET.get('room') or request.POST.get('room') or default_room
-    if room_code.isdigit():
-        room_code = room_code.zfill(2)
+    scores_prefs = get_user_ui_preferences(request.user)
+    scores_room_key = f'scores_room_s{cur_sem}'
+    scores_pid_key = f'scores_period_id_s{cur_sem}'
+
+    explicit_room = (request.GET.get('room') or request.POST.get('room') or '').strip()
+    if explicit_room:
+        room_code = explicit_room.zfill(2) if explicit_room.isdigit() else explicit_room
+        if room_code in valid_room_codes:
+            save_user_ui_preferences(request.user, {scores_room_key: room_code})
+    else:
+        saved_room = str(scores_prefs.get(scores_room_key) or '').strip()
+        if saved_room.isdigit():
+            saved_room = saved_room.zfill(2)
+        room_code = saved_room if saved_room in valid_room_codes else default_room
+
     if not ScoreRule.objects.filter(semester=cur_sem).exists():
         ensure_default_score_rules(semester=cur_sem)
     ensure_attendance_consider_rules(semester=cur_sem)
     active_period = get_active_score_period(cur_yr, semester=cur_sem)
     periods = list(ScorePeriod.objects.filter(academic_year=cur_yr, semester=cur_sem).prefetch_related('activities').all())
-    sel_pid = request.GET.get('period_id') or request.POST.get('period_id')
-    selected_period = (
-        ScorePeriod.objects.filter(pk=sel_pid, academic_year=cur_yr, semester=cur_sem).first()
-        if sel_pid
-        else active_period
-    ) or (periods[0] if periods else active_period)
+    valid_period_ids = {p.id for p in periods}
+
+    sel_pid = (request.GET.get('period_id') or request.POST.get('period_id') or '').strip()
+    if sel_pid:
+        selected_period = ScorePeriod.objects.filter(pk=sel_pid, academic_year=cur_yr, semester=cur_sem).first()
+        if selected_period:
+            save_user_ui_preferences(request.user, {scores_pid_key: selected_period.id})
+        else:
+            selected_period = active_period
+    else:
+        saved_pid = str(scores_prefs.get(scores_pid_key) or '').strip()
+        if saved_pid.isdigit() and int(saved_pid) in valid_period_ids:
+            selected_period = ScorePeriod.objects.filter(pk=int(saved_pid), academic_year=cur_yr, semester=cur_sem).first()
+        else:
+            selected_period = active_period
+    selected_period = selected_period or (periods[0] if periods else active_period)
 
     games_on_sem = SystemSetting.get().is_games_enabled(cur_sem)
     sem_link_choices = get_system_rule_link_choices(cur_sem)
@@ -7750,6 +7833,8 @@ def teacher_scores_view(request):
 
     def _scores_redir(pid=None):
         target_pid = pid or (selected_period.id if selected_period else '')
+        if target_pid:
+            save_user_ui_preferences(request.user, {scores_pid_key: target_pid})
         return redirect(f'/teacher/scores/?room={room_code}&period_id={target_pid}')
 
     if request.method == 'POST':
@@ -7891,6 +7976,15 @@ def teacher_scores_view(request):
                 f'สรุปคะแนนและล็อก "{closed_p.name}" เรียบร้อยแล้ว! ระบบจะไม่อนุญาตให้บวก/ลบในช่วงนี้ได้อีก และสลับไป "{next_p.name}" ให้อัตโนมัติ'
             )
             return _scores_redir(next_p.id)
+
+        elif action == 'unfinalize_period':
+            period = get_object_or_404(ScorePeriod, pk=request.POST.get('target_period_id'), academic_year=cur_yr, semester=cur_sem)
+            unfinalize_score_period(period)
+            messages.success(
+                request,
+                f'ยกเลิกการสรุปคะแนนและปลดล็อก "{period.name}" เรียบร้อยแล้ว สามารถแก้ไขกิจกรรมและบวก/ลบคะแนนในช่วงนี้ได้อีกครั้ง'
+            )
+            return _scores_redir(period.id)
 
         elif action == 'award_student':
             st = get_object_or_404(User, pk=request.POST.get('student_id'))

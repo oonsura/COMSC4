@@ -139,18 +139,29 @@
             <span class="badge bg-primary me-1">เล่นพร้อมกันทั้งระดับ</span>
           {% endif %}
           {% if card %}
-            <span class="badge bg-success"><i class="bi bi-lock-fill me-1"></i>ยืนยันตารางแล้ว</span>
+            <span id="studentJoinStatusBadge" class="badge bg-success"><i class="bi bi-lock-fill me-1"></i>ยืนยันตารางแล้ว (เข้าร่วม)</span>
+          {% elif is_locked_out %}
+            <span id="studentJoinStatusBadge" class="badge bg-secondary"><i class="bi bi-slash-circle me-1"></i>ไม่ได้เข้าร่วม (เริ่มออกเลขแล้ว)</span>
           {% else %}
-            <span class="badge bg-warning text-dark">กรุณากดยืนยันตารางก่อนเริ่ม</span>
+            <span id="studentJoinStatusBadge" class="badge bg-warning text-dark"><i class="bi bi-hourglass-split me-1"></i>กรุณายืนยันตารางก่อนออกเลขตัวแรก</span>
           {% endif %}
         </div>
       </div>
       <div class="card-body">
+        {% if not card %}
+        <div id="studentLockedOutBox" class="alert alert-danger border-2 border-danger py-3 mb-3 {% if not is_locked_out %}d-none{% endif %}">
+          <h6 class="fw-bold mb-1"><i class="bi bi-slash-circle-fill me-1"></i>คุณไม่ได้เข้าร่วมเกม Bingo รอบนี้</h6>
+          <div class="small mb-0">
+            ครูเริ่มออกหมายเลขตัวแรกของห้อง {{ user.room_display }} ไปแล้ว เนื่องจากคุณไม่ได้สร้างตาราง Bingo ก่อนเริ่มเกม จึงถือว่า<b>ไม่ได้เข้าร่วม</b>ในรอบนี้ (ยังสามารถติดตามเลขที่ออกและรายชื่อผู้ชนะสดทางด้านขวาได้)
+          </div>
+        </div>
+        {% endif %}
+
         <div class="alert alert-info small py-2 mb-3">
           <div><i class="bi bi-info-circle-fill me-1"></i><b>กติกาการวางเลข &amp; เล่นเกม Bingo:</b></div>
           <ul class="mb-0 ps-3">
             <li>ช่องที่มี <b>กรอบสีม่วง</b> คือตำแหน่งพิเศษตามเงื่อนไขของห้อง · {{ room.get_special_corner_center_rule_display }}</li>
-            <li>{% if not card %}ลากตัวเลขจากคลังด้านล่างไปวางในช่องตารางให้ครบ {{ total_cells }} ช่อง แล้วกด <b>ยืนยันและบันทึกตาราง</b>{% else %}ตัวเลขที่ออกแล้วจะมี <b>วงกลมสีแดงหนา</b> ล้อมรอบ · เลือกเลขได้เฉพาะเมื่อครูเปิดสิทธิ์ให้ในรอบนั้น{% endif %}</li>
+            <li>{% if not card %}ลากตัวเลขจากคลังด้านล่างไปวางในช่องตารางให้ครบ {{ total_cells }} ช่อง แล้วกด <b>ยืนยันและบันทึกตาราง</b> <b>ก่อนครูออกเลขตัวแรก</b> (หากไม่ทันจะถือว่าไม่ได้เข้าร่วม){% else %}ตัวเลขที่ออกแล้วจะมี <b>วงกลมสีแดงหนา</b> ล้อมรอบ · เลือกเลขได้เฉพาะเมื่อครูเปิดสิทธิ์ให้ในรอบนั้น{% endif %}</li>
           </ul>
         </div>
 
@@ -183,6 +194,7 @@
 
         <div id="studentPickAlert" class="alert d-none py-2 small"></div>
 
+        {% if not card %}<div id="studentCardBuilderWrap" class="{% if is_locked_out %}d-none{% endif %}">{% endif %}
         <!-- กระดาน Bingo -->
         <div class="bingo-board mb-3" id="bingoBoardGrid">
         </div>
@@ -218,6 +230,7 @@
             </button>
           </div>
         </form>
+        </div>
         {% endif %}
       </div>
     </div>
@@ -583,6 +596,24 @@ function pollBingoState() {
       MY_VALID_PICK_SET = new Set(data.my_valid_pick_numbers || []);
       renderPickerTurnBanner(data);
       renderBingoBoard();
+
+      if (!HAS_CARD) {
+        const builderWrap = document.getElementById('studentCardBuilderWrap');
+        const lockedBox = document.getElementById('studentLockedOutBox');
+        const statusBadge = document.getElementById('studentJoinStatusBadge');
+        const hasDrawn = data.drawn_numbers && data.drawn_numbers.length > 0;
+        if (builderWrap) builderWrap.classList.toggle('d-none', hasDrawn);
+        if (lockedBox) lockedBox.classList.toggle('d-none', !hasDrawn);
+        if (statusBadge) {
+          if (hasDrawn) {
+            statusBadge.className = 'badge bg-secondary';
+            statusBadge.innerHTML = '<i class="bi bi-slash-circle me-1"></i>ไม่ได้เข้าร่วม (เริ่มออกเลขแล้ว)';
+          } else {
+            statusBadge.className = 'badge bg-warning text-dark';
+            statusBadge.innerHTML = '<i class="bi bi-hourglass-split me-1"></i>กรุณายืนยันตารางก่อนออกเลขตัวแรก';
+          }
+        }
+      }
 
       document.getElementById('liveCountBadge').innerText = `ออกแล้ว ${data.drawn_numbers.length} เลข`;
       document.getElementById('latestBallBox').innerText = data.last_number !== null ? data.last_number : '-';

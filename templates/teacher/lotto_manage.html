@@ -73,7 +73,7 @@
           </div>
           <div class="form-check mb-3">
             <input class="form-check-input" type="checkbox" name="only_never_picked" value="1" id="neverPickedChk" checked>
-            <label class="form-check-label small fw-bold" for="neverPickedChk">สุ่มเฉพาะคนที่ยังไม่เคยถูกสุ่มในคาบนี้</label>
+            <label class="form-check-label small fw-bold" for="neverPickedChk">ไม่ซ้ำคนเดิมในรอบนี้</label>
           </div>
           <button type="submit" class="btn btn-warning w-100 fw-bold">สร้างรอบการสุ่มใหม่</button>
         </form>
@@ -81,7 +81,7 @@
     </div>
 
     <div class="card">
-      <div class="card-header"><i class="bi bi-clock-history text-primary me-2"></i>ประวัติรอบการสุ่มย้อนหลัง</div>
+      <div class="card-header"><i class="bi bi-clock-history text-primary me-2"></i>ประวัติรอบสุ่ม</div>
       <div class="card-body p-0">
         <ul class="list-group list-group-flush">
           {% for s in sessions %}

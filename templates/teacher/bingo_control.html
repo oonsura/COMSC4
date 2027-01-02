@@ -5,7 +5,7 @@
 <style>
   .wheel-stage {
     position: relative;
-    width: 220px; height: 220px;
+    width: 196px; height: 196px;
     margin: 0 auto;
     border-radius: 50%;
     background: radial-gradient(circle, #1e293b 0%, #0f172a 100%);
@@ -13,7 +13,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    box-shadow: 0 12px 30px rgba(0,0,0,0.28);
+    box-shadow: 0 10px 26px rgba(0,0,0,0.24);
     overflow: hidden;
   }
   .wheel-bg-img {
@@ -25,18 +25,19 @@
   .wheel-number-overlay {
     position: relative;
     z-index: 2;
-    font-size: 3.8rem;
+    font-size: 3.4rem;
     font-weight: 900;
     color: #fde047;
     text-shadow: 0 4px 12px rgba(0,0,0,0.85);
   }
   .num-chip {
-    width: 40px; height: 40px;
+    width: 38px; height: 38px;
     border-radius: 10px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     font-weight: 800;
+    font-size: 0.9rem;
     background: #e2e8f0;
     color: #475569;
   }
@@ -51,10 +52,47 @@
     color: #0f172a;
     box-shadow: 0 2px 6px rgba(234,179,8,0.4);
   }
+  .room-filter-pill {
+    font-size: 0.78rem;
+    padding: 0.25rem 0.5rem;
+  }
   .room-filter-pill.active {
     background-color: #0d6efd !important;
     color: #fff !important;
     border-color: #0d6efd !important;
+  }
+  .student-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    font-size: 0.76rem;
+    padding: 0.22rem 0.5rem;
+    border-radius: 999px;
+    border: 1px solid #cbd5e1;
+    background: #fff;
+    color: #1e293b;
+  }
+  .student-chip.is-missing {
+    background: #fef2f2;
+    border-color: #fca5a5;
+    color: #991b1b;
+  }
+  .student-chip.is-created {
+    background: #f0fdf4;
+    border-color: #86efac;
+    color: #166534;
+  }
+  .bingo-tabs .nav-link {
+    font-size: 0.84rem;
+    font-weight: 700;
+    padding: 0.45rem 0.75rem;
+  }
+  details.bingo-settings-collapse > summary {
+    cursor: pointer;
+    list-style: none;
+  }
+  details.bingo-settings-collapse > summary::-webkit-details-marker {
+    display: none;
   }
 </style>
 {% endblock %}
@@ -63,25 +101,27 @@
 <audio id="audioBeep2" src="/static/bingo/beep2.wav" preload="auto"></audio>
 <audio id="audioBg" src="/static/bingo/dsbingo.mp3" loop preload="auto"></audio>
 
-<!-- แถบเลือก Filter ห้องที่ต้องการออกเลข & ดูข้อมูล -->
-<div class="card mb-3 border-start border-4 border-primary">
+<!-- แถบเลือกห้อง & ปุ่มจัดการรอบเกม -->
+<div class="card mb-3 border-start border-4 border-primary shadow-sm">
   <div class="card-body py-2">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
       <div class="d-flex flex-wrap align-items-center gap-2">
         <a href="{% url 'core:teacher_bingo_manage' %}" class="btn btn-sm btn-outline-secondary fw-bold">
-          <i class="bi bi-arrow-left me-1"></i>กลับหน้าแรกวงล้อ Bingo
+          <i class="bi bi-arrow-left me-1"></i>กลับหน้าจัดการ Bingo
         </a>
-        <span class="fw-bold text-primary"><i class="bi bi-funnel-fill me-1"></i>เลือกห้องสำหรับออกเลข Bingo:</span>
-        <span class="badge bg-info text-dark" id="scopeTargetBadge">กำลังควบคุม: {{ selected_room_label }}</span>
+        <span class="badge bg-primary fs-6" id="scopeTargetBadge">กำลังควบคุม: {{ selected_room_label }}</span>
+        <span class="badge {% if room.status == 'playing' %}bg-danger{% elif room.status == 'closed' %}bg-secondary{% else %}bg-success{% endif %}" id="roomStatusBadge">
+          {{ room.get_status_display }}
+        </span>
       </div>
       <div class="d-flex flex-wrap gap-1">
-        <form method="post" class="d-inline" onsubmit="return confirm('ล้างเลขที่ออกเฉพาะขอบเขตห้องที่เลือกไว้?')">
+        <form method="post" class="d-inline" onsubmit="return confirm('ล้างเลขที่ออกและผู้ชนะเฉพาะขอบเขตห้องที่เลือกไว้?')">
           {% csrf_token %}
           <input type="hidden" name="action" value="reset_drawn">
           <input type="hidden" name="reset_scope" id="resetScopeInput" value="{{ selected_room_filter }}">
           <input type="hidden" name="room_filter" id="resetRoomFilterInput" value="{{ selected_room_filter }}">
           <button type="submit" class="btn btn-sm btn-outline-warning text-dark fw-bold">
-            <i class="bi bi-arrow-counterclockwise me-1"></i>ล้างเลขเฉพาะห้องที่เลือก
+            <i class="bi bi-arrow-counterclockwise me-1"></i>ล้างเลขห้องนี้
           </button>
         </form>
         <form method="post" class="d-inline" onsubmit="return confirm('เริ่มรอบใหม่ทุกห้อง? ระบบจะล้างเลขที่ออกและรายชื่อผู้ชนะทั้งหมด แต่คงตาราง Bingo ของนักเรียนไว้')">
@@ -96,20 +136,26 @@
         <form method="post" class="d-inline" onsubmit="return confirm('เริ่มเกมใหม่ทั้งหมด? ระบบจะล้างเลขที่ออก ผู้ชนะ และตาราง Bingo ของนักเรียนทุกคน')">
           {% csrf_token %}
           <input type="hidden" name="action" value="reset_all_new_game">
-          <button type="submit" class="btn btn-sm btn-danger fw-bold"><i class="bi bi-trash me-1"></i>ล้างเกมทั้งหมด</button>
+          <button type="submit" class="btn btn-sm btn-danger fw-bold"><i class="bi bi-arrow-clockwise me-1"></i>ล้างเกมทั้งหมด</button>
+        </form>
+        <form method="post" class="d-inline" onsubmit="return confirm('ยืนยันลบห้องเกม Bingo &quot;{{ room.title|escapejs }}&quot; ถาวร?\n\nการลบนี้จะลบตารางผู้เล่น เลขที่ออก ผู้ชนะ และคะแนนบวกจากห้อง Bingo นี้ออก พร้อมคำนวณคะแนนรวมนักเรียนใหม่ทันที');">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="delete_room">
+          <button type="submit" class="btn btn-sm btn-outline-danger fw-bold"><i class="bi bi-trash-fill me-1"></i>ลบห้อง Bingo นี้</button>
         </form>
       </div>
     </div>
 
-    <!-- ปุ่มลัดเลือกห้องพร้อมแสดงจำนวนเลขที่ออกไปแล้ว -->
+    <!-- ปุ่มลัดเลือกห้องพร้อมแสดงจำนวนคนสร้างตาราง / ทั้งหมด และเลขที่ออก -->
     <div class="d-flex flex-wrap gap-1" id="roomFilterPillsBox">
       {% for rb in drawn_by_room %}
       <button type="button" class="btn btn-sm {% if rb.room_code == selected_room_filter %}btn-primary active{% else %}btn-outline-secondary{% endif %} room-filter-pill"
               data-room="{{ rb.room_code }}"
               onclick="changeRoomFilter('{{ rb.room_code }}')">
+        {% if rb.is_complete %}<i class="bi bi-check-circle-fill text-success me-1"></i>{% endif %}
         {{ rb.room_label }}
-        <span class="badge bg-light text-dark ms-1">{{ rb.drawn_count }} เลข</span>
-        {% if rb.cards_count %}<span class="badge bg-warning text-dark">{{ rb.cards_count }} ตาราง</span>{% endif %}
+        <span class="badge {% if rb.is_complete %}bg-success{% else %}bg-light text-dark{% endif %} ms-1">{{ rb.created_count }}/{{ rb.total_students }}</span>
+        {% if rb.drawn_count %}<span class="badge bg-warning text-dark">{{ rb.drawn_count }} เลข</span>{% endif %}
       </button>
       {% endfor %}
     </div>
@@ -119,33 +165,63 @@
 <div id="newWinnerToast" class="alert alert-success d-none shadow-sm fw-bold mb-3"></div>
 
 <div class="row g-3">
-  <!-- วงล้อหมุนสุ่มเลข Bingo & สถิติหลังออกเลขทันที -->
+  <!-- ฝั่งซ้าย: สถานะความพร้อม + วงล้อสุ่ม + ตัวควบคุมที่สัมพันธ์กัน -->
   <div class="col-lg-5">
-    <div class="card text-center mb-3">
-      <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
-        <span><i class="bi bi-disc-fill text-warning me-2"></i>วงล้อออกเลข (<span id="wheelHeaderScope">{{ selected_room_label }}</span>)</span>
-        <button type="button" class="btn btn-sm btn-outline-warning" onclick="toggleBgMusic()">
+    <div class="card shadow-sm mb-3">
+      <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center py-2">
+        <span class="fw-bold"><i class="bi bi-disc-fill text-warning me-2"></i>วงล้อออกเลข (<span id="wheelHeaderScope">{{ selected_room_label }}</span>)</span>
+        <button type="button" class="btn btn-sm btn-outline-warning py-0 px-2" onclick="toggleBgMusic()">
           <i class="bi bi-music-note-beamed"></i> เพลงพื้นหลัง
         </button>
       </div>
       <div class="card-body">
+        <!-- แถบสถานะความพร้อมสร้างตารางก่อนเริ่มเกม -->
+        <div id="wheelReadinessBanner" class="border rounded-3 p-2 mb-3 {% if scope_readiness.has_drawn %}bg-secondary-subtle border-secondary-subtle{% elif scope_readiness.is_complete %}bg-success-subtle border-success-subtle{% else %}bg-warning-subtle border-warning{% endif %}">
+          <div class="d-flex justify-content-between align-items-center gap-2 mb-1">
+            <span class="small fw-bold text-dark">
+              {% if scope_readiness.has_drawn %}
+                <i class="bi bi-lock-fill text-secondary me-1"></i>เริ่มออกเลขแล้ว · เข้าร่วม {{ scope_readiness.created_count }}/{{ scope_readiness.total_students }} คน
+              {% else %}
+                <i class="bi bi-people-fill text-primary me-1"></i>สร้างตารางแล้ว {{ scope_readiness.created_count }} / {{ scope_readiness.total_students }} คน ({{ scope_readiness.percent }}%)
+              {% endif %}
+            </span>
+            <button type="button" class="btn btn-sm btn-link p-0 text-decoration-none fw-bold small" onclick="openReadinessTab()">ดูรายชื่อ</button>
+          </div>
+          <div class="progress mb-1" style="height: 8px;">
+            <div class="progress-bar {% if scope_readiness.is_complete %}bg-success{% elif scope_readiness.has_drawn %}bg-secondary{% else %}bg-warning{% endif %}" style="width: {{ scope_readiness.percent }}%"></div>
+          </div>
+          <div class="small {% if scope_readiness.is_complete %}text-success fw-semibold{% else %}text-dark{% endif %}">
+            {% if scope_readiness.has_drawn %}
+              ไม่ได้เข้าร่วม <b>{{ scope_readiness.missing_count }}</b> คน (ล็อกการสร้างตารางแล้ว)
+            {% elif scope_readiness.is_complete %}
+              <i class="bi bi-check-circle-fill me-1"></i>สร้างตารางครบทุกคนแล้ว พร้อมเริ่มออกเลข!
+            {% else %}
+              ยังไม่สร้างตาราง <b>{{ scope_readiness.missing_count }}</b> คน · หากออกเลขตัวแรกจะถือว่าไม่ได้เข้าร่วม
+            {% endif %}
+          </div>
+        </div>
+
+        <!-- วงล้อหมุน -->
         <div class="wheel-stage mb-3">
           <img src="/static/bingo/c.png" id="wheelSpinImg" class="wheel-bg-img" alt="Wheel" onerror="this.style.display='none'">
           <div id="wheelCenterNum" class="wheel-number-overlay">?</div>
         </div>
-        <div id="drawStatusText" class="fw-bold text-primary mb-2">พร้อมหมุนวงล้อออกเลขสำหรับ: <b>{{ selected_room_label }}</b></div>
 
-        <!-- การ์ดสถิติทันทีเมื่อออกเลข: มีนักเรียนได้รับเลขนี้กี่คนของห้องที่เลือก -->
+        <!-- การ์ดผลเลขที่ออกล่าสุดเพียงจุดเดียว (ไม่แสดงซ้ำ) -->
+        <div id="noDrawPromptText" class="text-center text-muted small mb-3 {% if latest_hit_stats %}d-none{% endif %}">
+          ยังไม่ได้ออกเลขในขอบเขต <b>{{ selected_room_label }}</b> — พร้อมหมุนวงล้อเมื่อนักเรียนสร้างตารางครบ
+        </div>
         <div id="latestHitStatsCard" class="alert alert-info text-start py-2 px-3 mb-3 {% if not latest_hit_stats %}d-none{% endif %}">
           {% if latest_hit_stats %}
           <div class="d-flex justify-content-between align-items-center mb-1">
             <span class="fw-bold text-dark">
               <i class="bi bi-bar-chart-fill text-primary me-1"></i>
-              สถิติเลข <span class="badge bg-danger fs-6">{{ latest_hit_stats.number }}</span> ({{ latest_hit_stats.target_room_label }})
+              เลขล่าสุด <span class="badge bg-danger fs-6">{{ latest_hit_stats.number }}</span>
+              <span class="small text-muted">({{ latest_hit_stats.target_room_label }})</span>
             </span>
-            <span class="badge bg-success fs-6">ได้รับ {{ latest_hit_stats.hit_count }} / {{ latest_hit_stats.eligible_cards_count }} คน ({{ latest_hit_stats.hit_percent }}%)</span>
+            <span class="badge bg-success">ได้รับ {{ latest_hit_stats.hit_count }} / {{ latest_hit_stats.eligible_cards_count }} คน ({{ latest_hit_stats.hit_percent }}%)</span>
           </div>
-          <div class="progress mb-2" style="height: 10px;">
+          <div class="progress mb-2" style="height: 8px;">
             <div class="progress-bar bg-success" style="width: {{ latest_hit_stats.hit_percent }}%"></div>
           </div>
           <div class="small text-secondary">
@@ -164,12 +240,22 @@
           {% endif %}
         </div>
 
-        <div class="d-grid gap-2 mb-3">
-          <button type="button" id="btnSpinNormal" class="btn btn-success btn-lg fw-bold shadow" onclick="spinBingoWheel('normal')">
-            <i class="bi bi-play-circle-fill me-2"></i>หมุนวงล้อสุ่ม (<span class="btn-scope-label">{{ selected_room_label }}</span>)
-          </button>
-          <button type="button" id="btnSpinCond" class="btn btn-warning fw-bold" onclick="spinBingoWheel('conditional')">
-            <i class="bi bi-funnel-fill me-2"></i>สุ่มมีเงื่อนไข ({{ room.get_draw_condition_display }})
+        <!-- เงื่อนไขการสุ่ม -->
+        <div class="mb-2 text-start">
+          <label for="liveDrawConditionSelect" class="form-label small fw-bold mb-1">
+            <i class="bi bi-funnel-fill text-primary me-1"></i>เงื่อนไขการสุ่ม
+          </label>
+          <select id="liveDrawConditionSelect" class="form-select form-select-sm fw-semibold" onchange="onLiveDrawConditionChange()">
+            {% for val, label in draw_condition_choices %}
+            <option value="{{ val }}" {% if room.draw_condition == val %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="d-grid mb-2">
+          <button type="button" id="btnSpinWheel" class="btn btn-success btn-lg fw-bold shadow-sm py-2" onclick="spinBingoWheel('normal')">
+            <div><i class="bi bi-play-circle-fill me-1"></i>หมุนวงล้อสุ่ม (<span class="btn-scope-label">{{ selected_room_label }}</span>)</div>
+            <div class="small fw-normal opacity-75" id="spinConditionSubtitle">{{ room.get_draw_condition_display }}</div>
           </button>
         </div>
 
@@ -180,12 +266,12 @@
         </div>
 
         <!-- ให้สิทธิ์นักเรียนเลขที่ X ในห้องที่เลือกเป็นผู้ออกวงล้อ -->
-        <div class="border rounded-3 p-2 mb-3 bg-success-subtle border-success-subtle text-start" id="studentPickerGrantCard">
+        <div class="border rounded-3 p-2 mb-2 bg-success-subtle border-success-subtle text-start" id="studentPickerGrantCard">
           <div class="d-flex justify-content-between align-items-center mb-2">
             <span class="small fw-bold text-success-emphasis">
               <i class="bi bi-person-check-fill me-1"></i>ให้นักเรียนเลขที่ X เป็นผู้ออกเลข
             </span>
-            <button type="button" class="btn btn-xs btn-outline-danger py-0 px-2 fw-bold" onclick="revokeStudentPicker()">ยกเลิกสิทธิ์</button>
+            <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 fw-bold" style="font-size:0.75rem;" onclick="revokeStudentPicker()">ยกเลิกสิทธิ์</button>
           </div>
           <div class="row g-1 align-items-center mb-2">
             <div class="col-5">
@@ -202,14 +288,12 @@
               <button type="button" class="btn btn-sm btn-success w-100 fw-bold" onclick="grantStudentPicker()">ให้สิทธิ์</button>
             </div>
           </div>
-          {% if room_card_students %}
-          <select id="pickerStudentQuickSelect" class="form-select form-select-sm mb-2" onchange="onQuickPickerSelect(this)">
+          <select id="pickerStudentQuickSelect" class="form-select form-select-sm mb-2 {% if not room_card_students %}d-none{% endif %}" onchange="onQuickPickerSelect(this)">
             <option value="">-- หรือเลือกรายชื่อผู้มีตารางในห้องนี้ --</option>
             {% for cs in room_card_students %}
             <option value="{{ cs.id }}" data-room="{{ cs.room_code }}">{{ cs.room_display }} เลขที่ {{ cs.class_number }} · {{ cs.name }}</option>
             {% endfor %}
           </select>
-          {% endif %}
           <div id="activePickerStatusBox" class="small fw-semibold px-2 py-1 rounded bg-white border">
             {% if active_picker %}
               <span class="text-success"><i class="bi bi-broadcast me-1"></i>ผู้มีสิทธิ์ปัจจุบัน: <b>{{ active_picker.room_display }} เลขที่ {{ active_picker.class_number }} {{ active_picker.name }}</b> {% if room.active_picker_accepted %}<span class="badge bg-success ms-1">กดรับสิทธิ์แล้ว</span>{% else %}<span class="badge bg-warning text-dark ms-1">รอนักเรียนกดรับสิทธิ์</span>{% endif %}</span>
@@ -220,22 +304,18 @@
           <div id="lastPickerEventText" class="text-muted mt-1" style="font-size:0.72rem;">{{ room.last_picker_event }}</div>
         </div>
 
-        <form method="post" class="border-top pt-3 text-start">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="update_settings">
-          <input type="hidden" name="room_filter" value="{{ selected_room_filter }}">
-          <div class="row g-2 align-items-center">
-            <div class="col-7">
-              <label class="form-label small fw-bold mb-1">เงื่อนไขการสุ่ม</label>
-              <select name="draw_condition" class="form-select form-select-sm">
-                <option value="normal" {% if room.draw_condition == 'normal' %}selected{% endif %}>สุ่มปกติทุกตัวเลข</option>
-                <option value="no_even" {% if room.draw_condition == 'no_even' %}selected{% endif %}>ไม่ออกเลขคู่ · เฉพาะคี่</option>
-                <option value="no_odd" {% if room.draw_condition == 'no_odd' %}selected{% endif %}>ไม่ออกเลขคี่ · เฉพาะคู่</option>
-                <option value="only_low_half" {% if room.draw_condition == 'only_low_half' %}selected{% endif %}>เฉพาะครึ่งแรกของช่วง</option>
-                <option value="only_high_half" {% if room.draw_condition == 'only_high_half' %}selected{% endif %}>เฉพาะครึ่งหลังของช่วง</option>
-              </select>
-            </div>
-            <div class="col-5">
+        <!-- ตั้งค่าเพิ่มเติมของห้อง (พับเก็บเพื่อลดความรก) -->
+        <details class="bingo-settings-collapse border rounded-3 bg-light p-2 mt-2">
+          <summary class="small fw-bold text-secondary d-flex justify-content-between align-items-center">
+            <span><i class="bi bi-gear-fill me-1"></i>ตั้งค่าห้อง</span>
+            <i class="bi bi-chevron-down"></i>
+          </summary>
+          <form method="post" class="pt-2 mt-2 border-top text-start">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="update_settings">
+            <input type="hidden" name="room_filter" value="{{ selected_room_filter }}">
+            <input type="hidden" name="draw_condition" id="settingsDrawConditionInput" value="{{ room.draw_condition }}">
+            <div class="mb-2">
               <label class="form-label small fw-bold mb-1">สถานะห้อง</label>
               <select name="status" class="form-select form-select-sm">
                 <option value="open" {% if room.status == 'open' %}selected{% endif %}>เปิดเล่น</option>
@@ -243,53 +323,36 @@
                 <option value="closed" {% if room.status == 'closed' %}selected{% endif %}>ปิดห้อง</option>
               </select>
             </div>
-            <div class="col-8">
-              <div class="form-check">
-                <input class="form-check-input" type="checkbox" name="allow_student_pick" value="1" id="stPickChk" {% if room.allow_student_pick %}checked{% endif %}>
-                <label class="form-check-label small fw-bold" for="stPickChk">เปิดโหมดให้นักเรียนออกเลข</label>
-              </div>
-              <div class="form-check">
-                <input class="form-check-input" type="checkbox" name="continuous_play" value="1" id="contChk" {% if room.continuous_play %}checked{% endif %}>
-                <label class="form-check-label small fw-bold" for="contChk">เล่นต่อเนื่องไม่หยุดเมื่อมีผู้ชนะ</label>
-              </div>
+            <div class="form-check mb-1">
+              <input class="form-check-input" type="checkbox" name="allow_student_pick" value="1" id="stPickChk" {% if room.allow_student_pick %}checked{% endif %}>
+              <label class="form-check-label small fw-bold" for="stPickChk">เปิดโหมดให้นักเรียนออกเลข</label>
             </div>
-            <div class="col-4 text-end">
-              <button type="submit" class="btn btn-sm btn-outline-primary w-100">บันทึก</button>
+            <div class="form-check mb-2">
+              <input class="form-check-input" type="checkbox" name="continuous_play" value="1" id="contChk" {% if room.continuous_play %}checked{% endif %}>
+              <label class="form-check-label small fw-bold" for="contChk">เล่นต่อเนื่องไม่หยุดเมื่อมีผู้ชนะ</label>
             </div>
-          </div>
-        </form>
+            <button type="submit" class="btn btn-sm btn-outline-primary w-100 fw-bold">บันทึกการตั้งค่าห้อง</button>
+          </form>
+        </details>
       </div>
     </div>
-
-    {% if room_cards_summary %}
-    <div class="card">
-      <div class="card-header small fw-bold"><i class="bi bi-people me-1 text-primary"></i>จำนวนนักเรียนที่สร้างตารางแยกตามห้อง (รวม {{ cards|length }} ตาราง)</div>
-      <div class="card-body py-2">
-        <div class="d-flex flex-wrap gap-1">
-          {% for rname, rcnt in room_cards_summary %}
-          <span class="badge bg-light text-dark border">{{ rname }}: <b>{{ rcnt }}</b> คน</span>
-          {% endfor %}
-        </div>
-      </div>
-    </div>
-    {% endif %}
   </div>
 
-  <!-- ฝั่งขวา: กระดานตัวเลข + ประวัติการออกเลขพร้อมสถิติ + สรุปเลขที่ออกไปแล้วทุกห้อง + ผู้ชนะ -->
+  <!-- ฝั่งขวา: กระดานตัวเลข + แท็บจัดการข้อมูลที่เป็นระเบียบ -->
   <div class="col-lg-7">
-    <div class="card mb-3">
-      <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
-        <span>
-          <i class="bi bi-grid-3x3-gap text-primary me-2"></i>
-          กระดานตัวเลข (<span id="boardScopeTitle">{{ selected_room_label }}</span>) · ในขอบเขต <b id="cardsCountText">{{ cards_count_in_scope }}</b> ตาราง
+    <div class="card shadow-sm mb-3">
+      <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2 py-2">
+        <span class="fw-bold">
+          <i class="bi bi-grid-3x3-gap text-primary me-1"></i>
+          กระดานตัวเลข (<span id="boardScopeTitle">{{ selected_room_label }}</span>)
         </span>
         <div class="d-flex flex-wrap align-items-center gap-1">
-          <span class="badge bg-success">สีเขียว = ออกทั้งระดับ</span>
-          <span class="badge bg-warning text-dark">สีเหลือง = ออกเฉพาะห้องนี้</span>
+          <span class="badge bg-success">เขียว = ทั้งระดับ</span>
+          <span class="badge bg-warning text-dark">เหลือง = เฉพาะห้อง</span>
           <span class="badge bg-dark" id="drawnCountBadge">ออกแล้ว {{ drawn_qs|length }} เลข</span>
         </div>
       </div>
-      <div class="card-body">
+      <div class="card-body py-3">
         <div class="d-flex flex-wrap gap-2 justify-content-center" id="allNumbersBoard">
           {% for n in all_range %}
           <div class="num-chip" id="chip_{{ n }}">{{ n }}</div>
@@ -298,129 +361,156 @@
       </div>
     </div>
 
-    <!-- ประวัติการออกเลขและสถิติจำนวนคนได้รับเลขในห้องที่เลือก -->
-    <div class="card mb-3">
-      <div class="card-header d-flex justify-content-between align-items-center bg-light">
-        <span class="fw-bold"><i class="bi bi-table text-primary me-2"></i>ประวัติเลขที่ออก &amp; สถิติคนได้รับเลข · <span id="histScopeTitle">{{ selected_room_label }}</span></span>
-        <a href="#integratedBingoStatsSection" class="btn btn-sm btn-outline-primary">สถิติรวมด้านล่าง</a>
+    <div class="card shadow-sm">
+      <div class="card-header bg-white pb-0 border-bottom-0">
+        <ul class="nav nav-tabs bingo-tabs" id="bingoRightTabs" role="tablist">
+          <li class="nav-item" role="presentation">
+            <button class="nav-link {% if not drawn_qs %}active{% endif %}" id="tabReadinessBtn"
+                    data-bs-toggle="tab" data-bs-target="#tabReadinessPane" type="button" role="tab">
+              <i class="bi bi-clipboard2-check me-1"></i>ความพร้อมสร้างตาราง
+              <span class="badge {% if scope_readiness.is_complete %}bg-success{% else %}bg-warning text-dark{% endif %} ms-1" id="tabReadinessBadge">{{ scope_readiness.created_count }}/{{ scope_readiness.total_students }}</span>
+            </button>
+          </li>
+          <li class="nav-item" role="presentation">
+            <button class="nav-link {% if drawn_qs %}active{% endif %}" id="tabWinnersBtn"
+                    data-bs-toggle="tab" data-bs-target="#tabWinnersPane" type="button" role="tab">
+              <i class="bi bi-trophy-fill text-warning me-1"></i>ผู้ชนะ
+              <span class="badge bg-success ms-1" id="tabWinnersBadge">{{ winners|length }}</span>
+            </button>
+          </li>
+          <li class="nav-item" role="presentation">
+            <button class="nav-link" id="tabHistoryBtn"
+                    data-bs-toggle="tab" data-bs-target="#tabHistoryPane" type="button" role="tab">
+              <i class="bi bi-clock-history me-1"></i>ประวัติออกเลข
+              <span class="badge bg-secondary ms-1" id="tabHistoryBadge">{{ drawn_qs|length }}</span>
+            </button>
+          </li>
+          <li class="nav-item" role="presentation">
+            <button class="nav-link" id="tabStatsBtn"
+                    data-bs-toggle="tab" data-bs-target="#tabStatsPane" type="button" role="tab">
+              <i class="bi bi-pie-chart-fill me-1"></i>สถิติรวม
+            </button>
+          </li>
+        </ul>
       </div>
-      <div class="card-body p-0">
-        <div class="table-responsive" style="max-height:240px;overflow-y:auto;">
-          <table class="table table-sm table-hover align-middle mb-0">
-            <thead class="table-light">
-              <tr>
-                <th>#</th>
-                <th>เลขที่ออก</th>
-                <th>ขอบเขตห้อง</th>
-                <th>รูปแบบ</th>
-                <th>คนได้รับเลขนี้</th>
-                <th>เวลา</th>
-              </tr>
-            </thead>
-            <tbody id="drawnHistoryTableBody">
-              {% for d in drawn_qs %}
-              <tr>
-                <td class="small text-muted">{{ forloop.counter }}</td>
-                <td><span class="badge {% if d.target_room_code == 'all' %}bg-success{% else %}bg-warning text-dark{% endif %} fs-6">{{ d.number }}</span></td>
-                <td class="small fw-semibold">{% if d.target_room_code == 'all' %}ทั้งระดับ{% else %}ห้อง {{ d.target_room_code }}{% endif %}</td>
-                <td class="small">{{ d.get_drawn_by_mode_display }}</td>
-                <td class="small">
-                  <span class="badge bg-info text-dark">
-                    {{ d.hit_count }} / {{ d.eligible_cards_count }} คน
-                  </span>
-                </td>
-                <td class="small text-muted">{{ d.created_at|date:"H:i:s" }}</td>
-              </tr>
-              {% empty %}
-              <tr><td colspan="6" class="text-center text-muted py-3 small">ยังไม่มีเลขที่ออกในขอบเขตนี้</td></tr>
-              {% endfor %}
-            </tbody>
-          </table>
+      <div class="card-body tab-content border-top">
+        <!-- แท็บ 1: ความพร้อมสร้างตาราง Bingo -->
+        <div class="tab-pane fade {% if not drawn_qs %}show active{% endif %}" id="tabReadinessPane" role="tabpanel">
+          <div id="readinessTabContent"></div>
         </div>
-      </div>
-    </div>
 
-    <!-- สรุปเลขที่ออกไปแล้วแยกตามทุกห้อง -->
-    <div class="card mb-3">
-      <div class="card-header fw-bold"><i class="bi bi-building-check text-success me-2"></i>ดูเลขที่ออกไปแล้วแยกตามแต่ละห้อง (คลิกเลือกห้องเพื่อควบคุมต่อ)</div>
-      <div class="card-body p-0">
-        <div class="table-responsive" style="max-height:260px;overflow-y:auto;">
-          <table class="table table-sm table-hover align-middle mb-0">
-            <thead class="table-light">
-              <tr>
-                <th style="width:145px;">ห้องเรียน</th>
-                <th>เลขที่ออกแล้ว (รวมทั้งระดับ + ประจำห้อง)</th>
-                <th class="text-end" style="width:110px;">ชนะ / ตาราง</th>
-              </tr>
-            </thead>
-            <tbody id="drawnByRoomBody">
-              {% for rb in drawn_by_room %}
-              <tr class="{% if rb.room_code == selected_room_filter %}table-primary{% endif %}">
-                <td>
-                  <button type="button" class="btn btn-sm btn-link fw-bold p-0 text-decoration-none" onclick="changeRoomFilter('{{ rb.room_code }}')">
-                    {{ rb.room_label }}
-                  </button>
-                </td>
-                <td>
-                  {% for item in rb.effective_items %}
-                    <span class="badge {% if item.scope == 'all' %}bg-success{% else %}bg-warning text-dark{% endif %} me-1 mb-1">{{ item.number }}</span>
-                  {% empty %}
-                    <span class="text-muted small">- ยังไม่ออกเลข -</span>
-                  {% endfor %}
-                </td>
-                <td class="text-end small">
-                  <span class="badge bg-warning text-dark">{{ rb.winners_count }}</span> / {{ rb.cards_count }}
-                </td>
-              </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-
-    <!-- รายชื่อผู้ชนะแยกตามห้องเรียน -->
-    <div class="card">
-      <div class="card-header bg-warning-subtle fw-bold">
-        <i class="bi bi-trophy-fill text-warning me-2"></i>ผู้ชนะ Bingo แยกตามห้อง (เล่นต่อเนื่องไม่หยุดจนกว่าจะเริ่มใหม่)
-      </div>
-      <div class="card-body" id="winnersByRoomBoard">
-        {% if winners_by_room %}
-          <div class="row g-2">
-            {% for room_label, w_list in winners_by_room %}
-            <div class="col-md-6">
-              <div class="border rounded-3 p-2 bg-light h-100">
-                <div class="fw-bold text-primary border-bottom pb-1 mb-2 d-flex justify-content-between">
-                  <span><i class="bi bi-door-open-fill me-1"></i>ห้อง {{ room_label }}</span>
-                  <span class="badge bg-success">ชนะแล้ว {{ w_list|length }} คน</span>
-                </div>
-                {% for w in w_list %}
-                <div class="d-flex align-items-center justify-content-between py-1 border-bottom border-white">
-                  <div class="d-flex align-items-center gap-2">
-                    <span class="badge bg-warning text-dark">#{{ w.room_rank_order }}</span>
-                    <div>
-                      <div class="fw-bold" style="font-size:0.78rem;">{{ w.student.get_full_name }}</div>
-                      <div class="text-muted" style="font-size:0.68rem;">เลขที่ {{ w.student.class_number }} · {{ w.win_pattern }} (เลข {{ w.winning_number }})</div>
+        <!-- แท็บ 2: ผู้ชนะ Bingo แยกตามห้อง -->
+        <div class="tab-pane fade {% if drawn_qs %}show active{% endif %}" id="tabWinnersPane" role="tabpanel">
+          <div id="winnersByRoomBoard">
+            {% if winners_by_room %}
+              <div class="row g-2">
+                {% for room_label, w_list in winners_by_room %}
+                <div class="col-md-6">
+                  <div class="border rounded-3 p-2 bg-light h-100">
+                    <div class="fw-bold text-primary border-bottom pb-1 mb-2 d-flex justify-content-between">
+                      <span><i class="bi bi-door-open-fill me-1"></i>ห้อง {{ room_label }}</span>
+                      <span class="badge bg-success">ชนะแล้ว {{ w_list|length }} คน</span>
                     </div>
+                    {% for w in w_list %}
+                    <div class="d-flex align-items-center justify-content-between py-1 border-bottom border-white">
+                      <div class="d-flex align-items-center gap-2">
+                        <span class="badge bg-warning text-dark">#{{ w.room_rank_order }}</span>
+                        <div>
+                          <div class="fw-bold" style="font-size:0.78rem;">{{ w.student.get_full_name }}</div>
+                          <div class="text-muted" style="font-size:0.68rem;">เลขที่ {{ w.student.class_number }} · {{ w.win_pattern }} (เลข {{ w.winning_number }})</div>
+                        </div>
+                      </div>
+                      <span class="badge bg-success">+{{ w.score_awarded }}</span>
+                    </div>
+                    {% endfor %}
                   </div>
-                  <span class="badge bg-success">+{{ w.score_awarded }}</span>
                 </div>
                 {% endfor %}
               </div>
-            </div>
-            {% endfor %}
+            {% else %}
+              <div class="text-center text-muted py-4">ยังไม่มีผู้ชนะในขณะนี้</div>
+            {% endif %}
           </div>
-        {% else %}
-          <div class="text-center text-muted py-3">ยังไม่มีผู้ชนะในขณะนี้</div>
-        {% endif %}
+        </div>
+
+        <!-- แท็บ 3: ประวัติการออกเลข + สรุปแยกทุกห้อง -->
+        <div class="tab-pane fade" id="tabHistoryPane" role="tabpanel">
+          <div class="fw-bold small text-primary mb-2">
+            <i class="bi bi-list-ol me-1"></i>ประวัติเลขที่ออก · <span id="histScopeTitle">{{ selected_room_label }}</span>
+          </div>
+          <div class="table-responsive border rounded mb-3" style="max-height:240px;overflow-y:auto;">
+            <table class="table table-sm table-hover align-middle mb-0">
+              <thead class="table-light">
+                <tr>
+                  <th>#</th>
+                  <th>เลขที่ออก</th>
+                  <th>ขอบเขต</th>
+                  <th>รูปแบบ</th>
+                  <th>คนได้รับเลขนี้</th>
+                  <th>เวลา</th>
+                </tr>
+              </thead>
+              <tbody id="drawnHistoryTableBody">
+                {% for d in drawn_qs reversed %}
+                <tr>
+                  <td class="small text-muted">{{ forloop.revcounter }}</td>
+                  <td><span class="badge {% if d.target_room_code == 'all' %}bg-success{% else %}bg-warning text-dark{% endif %} fs-6">{{ d.number }}</span></td>
+                  <td class="small fw-semibold">{% if d.target_room_code == 'all' %}ทั้งระดับ{% else %}ห้อง {{ d.target_room_code }}{% endif %}</td>
+                  <td class="small">{{ d.get_drawn_by_mode_display }}</td>
+                  <td class="small"><span class="badge bg-info text-dark">{{ d.hit_count }} / {{ d.eligible_cards_count }} คน</span></td>
+                  <td class="small text-muted">{{ d.created_at|date:"H:i:s" }}</td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="6" class="text-center text-muted py-3 small">ยังไม่มีเลขที่ออกในขอบเขตนี้</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+
+          <div class="fw-bold small text-success mb-2">
+            <i class="bi bi-building-check me-1"></i>สรุปเลขที่ออกทุกห้อง
+          </div>
+          <div class="table-responsive border rounded" style="max-height:240px;overflow-y:auto;">
+            <table class="table table-sm table-hover align-middle mb-0">
+              <thead class="table-light">
+                <tr>
+                  <th style="width:140px;">ห้องเรียน</th>
+                  <th>เลขที่ออกแล้ว</th>
+                  <th class="text-end" style="width:110px;">ชนะ / ตาราง</th>
+                </tr>
+              </thead>
+              <tbody id="drawnByRoomBody">
+                {% for rb in drawn_by_room %}
+                <tr class="{% if rb.room_code == selected_room_filter %}table-primary{% endif %}">
+                  <td>
+                    <button type="button" class="btn btn-sm btn-link fw-bold p-0 text-decoration-none" onclick="changeRoomFilter('{{ rb.room_code }}')">
+                      {{ rb.room_label }}
+                    </button>
+                  </td>
+                  <td>
+                    {% for item in rb.effective_items %}
+                      <span class="badge {% if item.scope == 'all' %}bg-success{% else %}bg-warning text-dark{% endif %} me-1 mb-1">{{ item.number }}</span>
+                    {% empty %}
+                      <span class="text-muted small">- ยังไม่ออกเลข -</span>
+                    {% endfor %}
+                  </td>
+                  <td class="text-end small">
+                    <span class="badge bg-warning text-dark">{{ rb.winners_count }}</span> / {{ rb.cards_count }}
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- แท็บ 4: สถิติรวม -->
+        <div class="tab-pane fade" id="tabStatsPane" role="tabpanel">
+          {% include 'teacher/_bingo_stats_panel.html' %}
+        </div>
       </div>
     </div>
   </div>
-</div>
-
-<div class="mt-4" id="integratedBingoStatsSection">
-  <h6 class="fw-bold text-primary mb-2"><i class="bi bi-pie-chart-fill me-2"></i>สถิติ Bingo แยกห้อง/กลุ่ม</h6>
-  {% include 'teacher/_bingo_stats_panel.html' %}
 </div>
 {% endblock %}
 {% block extra_js %}
@@ -433,7 +523,37 @@ let currentRoomFilter = '{{ selected_room_filter|escapejs }}';
 let currentRoomLabel = '{{ selected_room_label|escapejs }}';
 let drawnList = {{ drawn_json|safe }};
 let drawnScopeMap = {{ drawn_scope_json|safe }};
+let currentScopeReadiness = {{ scope_readiness_json|safe }};
+let latestDrawnByRoom = [];
 let wheelAngle = 0;
+
+function escHtml(str) {
+  return String(str == null ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function openReadinessTab() {
+  const btn = document.getElementById('tabReadinessBtn');
+  if (btn && window.bootstrap && bootstrap.Tab) {
+    bootstrap.Tab.getOrCreateInstance(btn).show();
+  } else if (btn) {
+    btn.click();
+  }
+}
+
+function onLiveDrawConditionChange() {
+  const sel = document.getElementById('liveDrawConditionSelect');
+  if (!sel) return;
+  const optText = sel.options[sel.selectedIndex] ? sel.options[sel.selectedIndex].text : '';
+  const sub = document.getElementById('spinConditionSubtitle');
+  if (sub) sub.innerText = optText;
+  const settingsInput = document.getElementById('settingsDrawConditionInput');
+  if (settingsInput) settingsInput.value = sel.value;
+}
 
 function markChips(nums, scopeMap) {
   const sMap = scopeMap || drawnScopeMap || {};
@@ -448,6 +568,7 @@ function markChips(nums, scopeMap) {
     }
   });
   document.getElementById('drawnCountBadge').innerText = `ออกแล้ว ${nums.length} เลข`;
+  document.getElementById('tabHistoryBadge').innerText = nums.length;
   document.getElementById('wheelCenterNum').innerText = nums.length > 0 ? nums[nums.length - 1] : '?';
 }
 
@@ -456,25 +577,181 @@ function toggleBgMusic() {
   if (a.paused) { a.volume = 0.35; a.play(); } else { a.pause(); }
 }
 
-function syncPickerRoomFilter(scopeCode) {
+function renderReadinessBanner(rd) {
+  const banner = document.getElementById('wheelReadinessBanner');
+  if (!banner || !rd) return;
+  currentScopeReadiness = rd;
+
+  const total = rd.total_students || 0;
+  const created = rd.created_count || 0;
+  const missing = rd.missing_count || 0;
+  const pct = rd.percent || 0;
+  const isComplete = !!rd.is_complete;
+  const hasDrawn = !!rd.has_drawn;
+
+  banner.className = 'border rounded-3 p-2 mb-3 ' + (
+    hasDrawn ? 'bg-secondary-subtle border-secondary-subtle'
+    : (isComplete ? 'bg-success-subtle border-success-subtle' : 'bg-warning-subtle border-warning')
+  );
+  const titleHtml = hasDrawn
+    ? `<i class="bi bi-lock-fill text-secondary me-1"></i>เริ่มออกเลขแล้ว · เข้าร่วม ${created}/${total} คน`
+    : `<i class="bi bi-people-fill text-primary me-1"></i>สร้างตารางแล้ว ${created} / ${total} คน (${pct}%)`;
+  const barCls = isComplete ? 'bg-success' : (hasDrawn ? 'bg-secondary' : 'bg-warning');
+  const noteHtml = hasDrawn
+    ? `ไม่ได้เข้าร่วม <b>${missing}</b> คน (ล็อกการสร้างตารางแล้ว)`
+    : (isComplete
+        ? '<i class="bi bi-check-circle-fill me-1"></i>สร้างตารางครบทุกคนแล้ว พร้อมเริ่มออกเลข!'
+        : `ยังไม่สร้างตาราง <b>${missing}</b> คน · หากออกเลขตัวแรกจะถือว่าไม่ได้เข้าร่วม`);
+
+  banner.innerHTML = `
+    <div class="d-flex justify-content-between align-items-center gap-2 mb-1">
+      <span class="small fw-bold text-dark">${titleHtml}</span>
+      <button type="button" class="btn btn-sm btn-link p-0 text-decoration-none fw-bold small" onclick="openReadinessTab()">ดูรายชื่อ</button>
+    </div>
+    <div class="progress mb-1" style="height: 8px;">
+      <div class="progress-bar ${barCls}" style="width: ${pct}%"></div>
+    </div>
+    <div class="small ${isComplete ? 'text-success fw-semibold' : 'text-dark'}">${noteHtml}</div>
+  `;
+
+  const badge = document.getElementById('tabReadinessBadge');
+  if (badge) {
+    badge.innerText = `${created}/${total}`;
+    badge.className = `badge ${isComplete ? 'bg-success' : 'bg-warning text-dark'} ms-1`;
+  }
+}
+
+function renderReadinessTab(rd, drawnByRoom) {
+  const container = document.getElementById('readinessTabContent');
+  if (!container || !rd) return;
+
+  const total = rd.total_students || 0;
+  const created = rd.created_count || 0;
+  const missing = rd.missing_count || 0;
+  const pct = rd.percent || 0;
+  const hasDrawn = !!rd.has_drawn;
+
+  if (rd.room_code === 'all' && Array.isArray(drawnByRoom) && drawnByRoom.length > 0) {
+    const rows = drawnByRoom.filter(x => x.room_code !== 'all').map(rb => {
+      let statusBadge = '';
+      if (rb.total_students === 0) {
+        statusBadge = '<span class="badge bg-light text-muted border">ไม่มีนักเรียน</span>';
+      } else if (rb.has_drawn) {
+        statusBadge = `<span class="badge bg-secondary">เริ่มแล้ว (ขาด ${rb.missing_count})</span>`;
+      } else if (rb.is_complete) {
+        statusBadge = '<span class="badge bg-success">ครบทุกคน</span>';
+      } else {
+        statusBadge = `<span class="badge bg-warning text-dark">รออีก ${rb.missing_count} คน</span>`;
+      }
+      return `
+        <tr>
+          <td>
+            <button type="button" class="btn btn-sm btn-link fw-bold p-0 text-decoration-none" onclick="changeRoomFilter('${escHtml(rb.room_code)}')">
+              ${escHtml(rb.room_label)}
+            </button>
+          </td>
+          <td class="small" style="min-width:150px;">
+            <div class="d-flex justify-content-between mb-1">
+              <span><b>${rb.created_count}</b> / ${rb.total_students} คน</span>
+              <span class="text-muted">${rb.readiness_percent || 0}%</span>
+            </div>
+            <div class="progress" style="height:6px;">
+              <div class="progress-bar ${rb.is_complete ? 'bg-success' : (rb.has_drawn ? 'bg-secondary' : 'bg-warning')}" style="width:${rb.readiness_percent || 0}%"></div>
+            </div>
+          </td>
+          <td>${statusBadge}</td>
+          <td class="text-center small">${rb.drawn_count} เลข</td>
+          <td class="text-center small"><span class="badge bg-success">${rb.winners_count}</span></td>
+        </tr>
+      `;
+    }).join('');
+
+    container.innerHTML = `
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+        <span class="fw-bold small text-primary">ภาพรวมความพร้อมสร้างตารางทุกห้อง (${created}/${total} คน · ${pct}%)</span>
+        <span class="small text-muted">คลิกชื่อห้องเพื่อดูรายชื่อคนที่ยังไม่สร้างตาราง</span>
+      </div>
+      <div class="table-responsive border rounded">
+        <table class="table table-sm table-hover align-middle mb-0">
+          <thead class="table-light">
+            <tr>
+              <th>ห้องเรียน</th>
+              <th>สร้างตารางแล้ว</th>
+              <th>สถานะ</th>
+              <th class="text-center">ออกเลข</th>
+              <th class="text-center">ผู้ชนะ</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    `;
+    return;
+  }
+
+  const missingLabel = hasDrawn ? 'ไม่ได้เข้าร่วม (ไม่ได้สร้างตารางก่อนออกเลข)' : 'ยังไม่สร้างตาราง';
+  const createdLabel = hasDrawn ? 'เข้าร่วม (สร้างตารางแล้ว)' : 'สร้างตารางแล้ว';
+
+  const missingHtml = (rd.missing_students && rd.missing_students.length > 0)
+    ? rd.missing_students.map(st =>
+        `<span class="student-chip is-missing">#${escHtml(st.class_number)} ${escHtml(st.name)}</span>`).join(' ')
+    : '<span class="small text-success fw-semibold"><i class="bi bi-check-circle-fill me-1"></i>นักเรียนสร้างตารางครบทุกคนแล้ว!</span>';
+
+  const createdHtml = (rd.created_students && rd.created_students.length > 0)
+    ? rd.created_students.map(st =>
+        `<span class="student-chip is-created"><i class="bi bi-check-lg"></i>#${escHtml(st.class_number)} ${escHtml(st.name)}</span>`).join(' ')
+    : '<span class="small text-muted">ยังไม่มีนักเรียนสร้างตารางในห้องนี้</span>';
+
+  container.innerHTML = `
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+      <span class="fw-bold text-primary">${escHtml(rd.room_label)} · สร้างตารางแล้ว ${created} / ${total} คน (${pct}%)</span>
+      <span class="badge ${hasDrawn ? 'bg-secondary' : (rd.is_complete ? 'bg-success' : 'bg-warning text-dark')}">
+        ${hasDrawn ? 'ล็อกการเข้าร่วมแล้ว' : (rd.is_complete ? 'ครบทุกคน' : `รออีก ${missing} คน`)}
+      </span>
+    </div>
+    <div class="progress mb-3" style="height:10px;">
+      <div class="progress-bar ${rd.is_complete ? 'bg-success' : (hasDrawn ? 'bg-secondary' : 'bg-warning')}" style="width:${pct}%"></div>
+    </div>
+    <div class="border rounded-3 p-2 mb-3 bg-light">
+      <div class="small fw-bold text-danger mb-2">
+        <i class="bi bi-exclamation-circle-fill me-1"></i>${missingLabel} (${missing} คน)
+      </div>
+      <div class="d-flex flex-wrap gap-1">${missingHtml}</div>
+    </div>
+    <div class="border rounded-3 p-2 bg-light">
+      <div class="small fw-bold text-success mb-2">
+        <i class="bi bi-check-circle-fill me-1"></i>${createdLabel} (${created} คน)
+      </div>
+      <div class="d-flex flex-wrap gap-1">${createdHtml}</div>
+    </div>
+  `;
+}
+
+function syncPickerRoomFilter(scopeCode, candidates) {
   const pickerRoomSel = document.getElementById('pickerRoomCodeSelect');
   const quickSel = document.getElementById('pickerStudentQuickSelect');
   if (pickerRoomSel && scopeCode && scopeCode !== 'all') {
     const hasOpt = Array.from(pickerRoomSel.options).some(o => o.value === scopeCode);
     if (hasOpt) pickerRoomSel.value = scopeCode;
   }
-  if (quickSel) {
+  if (!quickSel) return;
+  if (Array.isArray(candidates)) {
+    const prevVal = quickSel.value;
+    quickSel.innerHTML = '<option value="">-- หรือเลือกรายชื่อผู้มีตารางในห้องนี้ --</option>' +
+      candidates.map(cs =>
+        `<option value="${escHtml(cs.id)}" data-room="${escHtml(cs.room_code)}">${escHtml(cs.room_display)} เลขที่ ${escHtml(cs.class_number)} · ${escHtml(cs.name)}</option>`
+      ).join('');
+    quickSel.classList.toggle('d-none', candidates.length === 0);
+    if (prevVal && Array.from(quickSel.options).some(o => o.value === prevVal)) {
+      quickSel.value = prevVal;
+    }
+  } else {
     Array.from(quickSel.options).forEach(opt => {
-      if (!opt.value) {
-        opt.hidden = false;
-        return;
-      }
+      if (!opt.value) { opt.hidden = false; return; }
       const optRoom = opt.getAttribute('data-room') || '';
       const hide = (scopeCode && scopeCode !== 'all' && optRoom !== scopeCode);
       opt.hidden = hide;
-      if (hide && opt.selected) {
-        quickSel.value = '';
-      }
+      if (hide && opt.selected) quickSel.value = '';
     });
   }
 }
@@ -505,32 +782,37 @@ function changeRoomFilter(newFilter) {
 
 function renderHitStatsCard(stats) {
   const card = document.getElementById('latestHitStatsCard');
+  const prompt = document.getElementById('noDrawPromptText');
   if (!stats) {
     card.classList.add('d-none');
+    if (prompt) prompt.classList.remove('d-none');
     return;
   }
+  if (prompt) prompt.classList.add('d-none');
   card.classList.remove('d-none');
   const studentsHtml = (stats.hit_students && stats.hit_students.length > 0)
     ? `<b>ผู้ที่มีเลข ${stats.number}:</b> ` + stats.hit_students.slice(0, 15).map(hs =>
-        `<span class="badge bg-white text-dark border me-1">${hs.room} #${hs.class_number} ${hs.name}</span>`).join('') + (stats.hit_students.length > 15 ? ` <span class="text-muted">และอีก ${stats.hit_students.length - 15} คน</span>` : '')
-    : `ยังไม่มีนักเรียนใน ${stats.target_room_label} ที่มีเลข ${stats.number} ในตาราง`;
+        `<span class="badge bg-white text-dark border me-1">${escHtml(hs.room)} #${escHtml(hs.class_number)} ${escHtml(hs.name)}</span>`).join('') +
+        (stats.hit_students.length > 15 ? ` <span class="text-muted">และอีก ${stats.hit_students.length - 15} คน</span>` : '')
+    : `ยังไม่มีนักเรียนใน ${escHtml(stats.target_room_label)} ที่มีเลข ${stats.number} ในตาราง`;
 
   let byRoomHtml = '';
   if (stats.target_room_code === 'all' && stats.by_room && Object.keys(stats.by_room).length > 0) {
     byRoomHtml = '<div class="mt-2 pt-1 border-top d-flex flex-wrap gap-1">' +
       Object.entries(stats.by_room).map(([rl, info]) =>
-        `<span class="badge bg-light text-dark border">${rl}: ${info.hits}/${info.total} คน (${info.percent}%)</span>`).join('') + '</div>';
+        `<span class="badge bg-light text-dark border">${escHtml(rl)}: ${info.hits}/${info.total} คน (${info.percent}%)</span>`).join('') + '</div>';
   }
 
   card.innerHTML = `
     <div class="d-flex justify-content-between align-items-center mb-1">
       <span class="fw-bold text-dark">
         <i class="bi bi-bar-chart-fill text-primary me-1"></i>
-        สถิติเลข <span class="badge bg-danger fs-6">${stats.number}</span> (${stats.target_room_label})
+        เลขล่าสุด <span class="badge bg-danger fs-6">${stats.number}</span>
+        <span class="small text-muted">(${escHtml(stats.target_room_label)})</span>
       </span>
-      <span class="badge bg-success fs-6">ได้รับ ${stats.hit_count} / ${stats.eligible_cards_count} คน (${stats.hit_percent}%)</span>
+      <span class="badge bg-success">ได้รับ ${stats.hit_count} / ${stats.eligible_cards_count} คน (${stats.hit_percent}%)</span>
     </div>
-    <div class="progress mb-2" style="height: 10px;">
+    <div class="progress mb-2" style="height: 8px;">
       <div class="progress-bar bg-success" style="width: ${stats.hit_percent}%"></div>
     </div>
     <div class="small text-secondary">${studentsHtml}</div>
@@ -539,14 +821,32 @@ function renderHitStatsCard(stats) {
 }
 
 function spinBingoWheel(mode) {
+  if (mode === 'teacher_manual') {
+    const val = document.getElementById('manualNumInput').value;
+    if (!val) return alert('กรุณากรอกตัวเลขที่ต้องการออก');
+  }
+
+  // แจ้งเตือนก่อนออกเลขตัวแรก หากยังมีนักเรียนไม่ได้สร้างตาราง
+  if (drawnList.length === 0 && currentScopeReadiness) {
+    const missing = currentScopeReadiness.missing_count || 0;
+    const created = currentScopeReadiness.created_count || 0;
+    if (created === 0) {
+      const ok = confirm(`ยังไม่มีนักเรียนใน "${currentRoomLabel}" สร้างตาราง Bingo เลย (0/${currentScopeReadiness.total_students || 0} คน)\n\nหากออกเลขตัวแรกตอนนี้ ทุกคนที่ยังไม่สร้างตารางจะถือว่าไม่ได้เข้าร่วม ยืนยันออกเลขหรือไม่?`);
+      if (!ok) return;
+    } else if (missing > 0) {
+      const ok = confirm(`ยังมีนักเรียนใน "${currentRoomLabel}" ที่ยังไม่สร้างตาราง ${missing} คน\n\nหากออกเลขตัวแรกตอนนี้ นักเรียนที่ยังไม่สร้างตารางจะถือว่า "ไม่ได้เข้าร่วม" ในรอบนี้ ยืนยันออกเลขหรือไม่?`);
+      if (!ok) return;
+    }
+  }
+
   const fd = new FormData();
   fd.append('csrfmiddlewaretoken', CSRF_TOKEN);
   fd.append('mode', mode);
   fd.append('target_room_code', currentRoomFilter);
+  const condSel = document.getElementById('liveDrawConditionSelect');
+  if (condSel) fd.append('draw_condition', condSel.value);
   if (mode === 'teacher_manual') {
-    const val = document.getElementById('manualNumInput').value;
-    if (!val) return alert('กรุณากรอกตัวเลขที่ต้องการออก');
-    fd.append('number', val);
+    fd.append('number', document.getElementById('manualNumInput').value);
   }
 
   const wheelImg = document.getElementById('wheelSpinImg');
@@ -567,26 +867,26 @@ function spinBingoWheel(mode) {
       setTimeout(() => {
         clearInterval(spinTimer);
         if (!data.ok) {
+          centerNum.innerText = drawnList.length > 0 ? drawnList[drawnList.length - 1] : '?';
           alert(data.error);
           return;
         }
         centerNum.innerText = data.number;
         try { beep2.currentTime = 0; beep2.play(); } catch (e) {}
-        const hs = data.hit_stats;
-        const statText = hs ? ` · มีนักเรียนได้รับ ${hs.hit_count}/${hs.eligible_cards_count} คน (${hs.hit_percent}%)` : '';
-        document.getElementById('drawStatusText').innerHTML =
-          `ออกหมายเลข <span class="badge bg-danger fs-5">${data.number}</span> (${data.target_room_label}${statText})`;
-
-        if (hs) renderHitStatsCard(hs);
+        if (data.hit_stats) renderHitStatsCard(data.hit_stats);
 
         const toastEl = document.getElementById('newWinnerToast');
         if (data.new_winners && data.new_winners.length > 0) {
-          const names = data.new_winners.map(w => `${w.name} (${w.room} อันดับ #${w.room_rank})`).join(', ');
+          const names = data.new_winners.map(w => `${escHtml(w.name)} (${escHtml(w.room)} อันดับ #${w.room_rank})`).join(', ');
           toastEl.innerHTML = `<i class="bi bi-trophy-fill me-2"></i>มีผู้ชนะ Bingo เพิ่ม: ${names} — สามารถหมุนออกเลขต่อได้ทันที!`;
           toastEl.classList.remove('d-none');
         }
         refreshControlState();
-      }, 900);
+      }, 850);
+    })
+    .catch(() => {
+      clearInterval(spinTimer);
+      alert('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองอีกครั้ง');
     });
 }
 
@@ -596,38 +896,62 @@ function refreshControlState() {
     .then(data => {
       if (!data.ok) return;
       currentRoomLabel = data.room_filter_label;
+      drawnList = data.drawn_numbers || [];
       drawnScopeMap = data.drawn_scope_map || {};
-      markChips(data.drawn_numbers, drawnScopeMap);
-      document.getElementById('cardsCountText').innerText = data.cards_count_in_scope;
+      latestDrawnByRoom = data.drawn_by_room || [];
+      markChips(drawnList, drawnScopeMap);
+
       document.getElementById('scopeTargetBadge').innerText = `กำลังควบคุม: ${currentRoomLabel}`;
       document.getElementById('wheelHeaderScope').innerText = currentRoomLabel;
       document.getElementById('boardScopeTitle').innerText = currentRoomLabel;
       document.getElementById('histScopeTitle').innerText = currentRoomLabel;
       document.querySelectorAll('.btn-scope-label').forEach(el => { el.innerText = currentRoomLabel; });
 
+      // ซิงก์เงื่อนไขการสุ่ม
+      if (data.draw_condition) {
+        const condSel = document.getElementById('liveDrawConditionSelect');
+        if (condSel && condSel.value !== data.draw_condition) {
+          condSel.value = data.draw_condition;
+        }
+        const settingsInput = document.getElementById('settingsDrawConditionInput');
+        if (settingsInput) settingsInput.value = data.draw_condition;
+      }
+      if (data.draw_condition_display) {
+        const sub = document.getElementById('spinConditionSubtitle');
+        if (sub) sub.innerText = data.draw_condition_display;
+      }
+
       if (data.latest_hit_stats) {
         renderHitStatsCard(data.latest_hit_stats);
       } else {
-        document.getElementById('latestHitStatsCard').classList.add('d-none');
+        renderHitStatsCard(null);
       }
 
-      // อัปเดตปุ่มลัดห้อง + ตารางสรุปเลขที่ออกไปแล้วแต่ละห้อง
+      if (data.scope_readiness) {
+        renderReadinessBanner(data.scope_readiness);
+        renderReadinessTab(data.scope_readiness, latestDrawnByRoom);
+      }
+
+      syncPickerRoomFilter(currentRoomFilter, data.picker_candidates || []);
+
+      // อัปเดตปุ่มลัดห้อง + ตารางสรุปเลขที่ออกแต่ละห้อง
       if (data.drawn_by_room) {
         document.getElementById('roomFilterPillsBox').innerHTML = data.drawn_by_room.map(rb => `
           <button type="button" class="btn btn-sm ${rb.room_code === currentRoomFilter ? 'btn-primary active' : 'btn-outline-secondary'} room-filter-pill"
-                  data-room="${rb.room_code}"
-                  onclick="changeRoomFilter('${rb.room_code}')">
-            ${rb.room_label}
-            <span class="badge bg-light text-dark ms-1">${rb.drawn_count} เลข</span>
-            ${rb.cards_count ? `<span class="badge bg-warning text-dark">${rb.cards_count} ตาราง</span>` : ''}
+                  data-room="${escHtml(rb.room_code)}"
+                  onclick="changeRoomFilter('${escHtml(rb.room_code)}')">
+            ${rb.is_complete ? '<i class="bi bi-check-circle-fill text-success me-1"></i>' : ''}
+            ${escHtml(rb.room_label)}
+            <span class="badge ${rb.is_complete ? 'bg-success' : 'bg-light text-dark'} ms-1">${rb.created_count}/${rb.total_students}</span>
+            ${rb.drawn_count ? `<span class="badge bg-warning text-dark">${rb.drawn_count} เลข</span>` : ''}
           </button>
         `).join('');
 
         document.getElementById('drawnByRoomBody').innerHTML = data.drawn_by_room.map(rb => `
           <tr class="${rb.room_code === currentRoomFilter ? 'table-primary' : ''}">
             <td>
-              <button type="button" class="btn btn-sm btn-link fw-bold p-0 text-decoration-none" onclick="changeRoomFilter('${rb.room_code}')">
-                ${rb.room_label}
+              <button type="button" class="btn btn-sm btn-link fw-bold p-0 text-decoration-none" onclick="changeRoomFilter('${escHtml(rb.room_code)}')">
+                ${escHtml(rb.room_label)}
               </button>
             </td>
             <td>
@@ -649,10 +973,10 @@ function refreshControlState() {
           <tr>
             <td class="small text-muted">${d.order}</td>
             <td><span class="badge ${d.target_room_code === 'all' ? 'bg-success' : 'bg-warning text-dark'} fs-6">${d.number}</span></td>
-            <td class="small fw-semibold">${d.target_room_label}</td>
-            <td class="small">${d.mode_display}</td>
+            <td class="small fw-semibold">${escHtml(d.target_room_label)}</td>
+            <td class="small">${escHtml(d.mode_display)}</td>
             <td class="small"><span class="badge bg-info text-dark">${d.hit_count} / ${d.eligible_cards_count} คน (${d.hit_percent}%)</span></td>
-            <td class="small text-muted">${d.time}</td>
+            <td class="small text-muted">${escHtml(d.time)}</td>
           </tr>
         `).join('');
       } else {
@@ -660,6 +984,8 @@ function refreshControlState() {
       }
 
       // ผู้ชนะแยกตามห้อง
+      const winBadge = document.getElementById('tabWinnersBadge');
+      if (winBadge) winBadge.innerText = (data.winners || []).length;
       const winBoard = document.getElementById('winnersByRoomBoard');
       if (data.winners_by_room && Object.keys(data.winners_by_room).length > 0) {
         let html = '<div class="row g-2">';
@@ -668,15 +994,15 @@ function refreshControlState() {
             <div class="col-md-6">
               <div class="border rounded-3 p-2 bg-light h-100">
                 <div class="fw-bold text-primary border-bottom pb-1 mb-2 d-flex justify-content-between">
-                  <span><i class="bi bi-door-open-fill me-1"></i>ห้อง ${rLabel}</span>
+                  <span><i class="bi bi-door-open-fill me-1"></i>ห้อง ${escHtml(rLabel)}</span>
                   <span class="badge bg-success">ชนะแล้ว ${wList.length} คน</span>
                 </div>
                 ${wList.map(w => `
                   <div class="d-flex align-items-center justify-content-between py-1 border-bottom border-white">
                     <div>
                       <span class="badge bg-warning text-dark me-1">#${w.room_rank}</span>
-                      <b style="font-size:0.78rem;">${w.name}</b>
-                      <div class="text-muted" style="font-size:0.68rem;">${w.pattern} (เลข ${w.winning_number})</div>
+                      <b style="font-size:0.78rem;">${escHtml(w.name)}</b>
+                      <div class="text-muted" style="font-size:0.68rem;">${escHtml(w.pattern)} (เลข ${w.winning_number})</div>
                     </div>
                     <span class="badge bg-success">+${w.score_awarded}</span>
                   </div>
@@ -687,7 +1013,7 @@ function refreshControlState() {
         html += '</div>';
         winBoard.innerHTML = html;
       } else {
-        winBoard.innerHTML = '<div class="text-center text-muted py-3">ยังไม่มีผู้ชนะในขอบเขตนี้</div>';
+        winBoard.innerHTML = '<div class="text-center text-muted py-4">ยังไม่มีผู้ชนะในขอบเขตนี้</div>';
       }
 
       const pickerBox = document.getElementById('activePickerStatusBox');
@@ -697,7 +1023,7 @@ function refreshControlState() {
           const accBadge = data.active_picker.accepted
             ? '<span class="badge bg-success ms-1">กดรับสิทธิ์แล้ว</span>'
             : '<span class="badge bg-warning text-dark ms-1">รอนักเรียนกดรับสิทธิ์</span>';
-          pickerBox.innerHTML = `<span class="text-success"><i class="bi bi-broadcast me-1"></i>ผู้มีสิทธิ์ปัจจุบัน: <b>${data.active_picker.room_display} เลขที่ ${data.active_picker.class_number} ${data.active_picker.name}</b> ${accBadge}</span>`;
+          pickerBox.innerHTML = `<span class="text-success"><i class="bi bi-broadcast me-1"></i>ผู้มีสิทธิ์ปัจจุบัน: <b>${escHtml(data.active_picker.room_display)} เลขที่ ${escHtml(data.active_picker.class_number)} ${escHtml(data.active_picker.name)}</b> ${accBadge}</span>`;
         } else {
           pickerBox.innerHTML = '<span class="text-muted">ยังไม่มีนักเรียนที่ได้รับสิทธิ์ในขณะนี้</span>';
         }
@@ -750,7 +1076,10 @@ function revokeStudentPicker() {
 }
 
 markChips(drawnList, drawnScopeMap);
+renderReadinessBanner(currentScopeReadiness);
+renderReadinessTab(currentScopeReadiness, latestDrawnByRoom);
 syncPickerRoomFilter(currentRoomFilter);
+refreshControlState();
 setInterval(refreshControlState, 3500);
 </script>
 {% endblock %}

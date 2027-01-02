@@ -2,131 +2,93 @@
 {% block title %}จัดการใบงาน / กิจกรรม - {{ effective_site_title|default:site_setting.site_title }}{% endblock %}
 {% block page_header %}จัดการใบงาน / กิจกรรม{% endblock %}
 {% block content %}
-<!-- แถบภาพรวมโครงสร้างคะแนนรายวิชา -->
+<!-- แถบตัวกรองช่วงคะแนน & ปุ่มการทำงาน -->
 <div class="card mb-3 border-start border-4 border-primary shadow-sm">
-  <div class="card-body">
-    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
-      <div class="d-flex flex-wrap align-items-center gap-3">
-        <div class="px-3 py-2 rounded-3 bg-primary-subtle border border-primary-subtle">
-          <div class="small text-muted fw-semibold">จำนวนช่วงคะแนน</div>
-          <div class="fs-4 fw-bold text-primary">{{ period_structures|length }} ช่วง</div>
-        </div>
-        <div class="px-3 py-2 rounded-3 bg-success-subtle border border-success-subtle">
-          <div class="small text-muted fw-semibold">คะแนนเต็มรวมทุกช่วง</div>
-          <div class="fs-4 fw-bold text-success">{{ total_course_max_score|floatformat:1 }} คะแนน</div>
-        </div>
-        <div class="px-3 py-2 rounded-3 bg-warning-subtle border border-warning-subtle">
-          <div class="small text-muted fw-semibold">ใบงาน / กิจกรรมทั้งหมด</div>
-          <div class="fs-4 fw-bold text-dark">{{ total_activities_count }} รายการ</div>
-        </div>
+  <div class="card-body py-2">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <div class="d-flex flex-wrap align-items-center gap-2">
+        <form method="get" class="d-flex align-items-center gap-2 m-0">
+          <select name="period_id" id="activitiesPeriodSelect" class="form-select form-select-sm fw-bold border-primary" style="min-width:240px;" onchange="this.form.submit()">
+            <option value="all" {% if selected_period_filter == 'all' %}selected{% endif %}>ทุกช่วงคะแนน ({{ period_structures|length }} ช่วง)</option>
+            {% for ps in period_structures %}
+            <option value="{{ ps.period.id }}" {% if selected_period_filter == ps.period.id|stringformat:'s' %}selected{% endif %}>
+              ช่วงที่ {{ ps.period.order_no }}: {{ ps.period.name }} ({{ ps.activities|length }} กิจกรรม)
+            </option>
+            {% endfor %}
+          </select>
+        </form>
+        <span class="small text-muted fw-semibold">
+          เต็มรวม <b class="text-success">{{ total_course_max_score|floatformat:1 }}</b> คะแนน · <b>{{ total_activities_count }}</b> กิจกรรม
+        </span>
       </div>
 
       <div class="d-flex flex-wrap gap-2">
         <a href="{% url 'core:teacher_activity_create' %}" class="btn btn-sm btn-primary fw-bold">
-          <i class="bi bi-plus-circle me-1"></i>สร้างใบงาน / กิจกรรมใหม่
+          <i class="bi bi-plus-circle me-1"></i>สร้างใบงาน
         </a>
         <form method="post" class="d-inline m-0">
           {% csrf_token %}
           <input type="hidden" name="action" value="generate_video_worksheets">
-          <button type="submit" class="btn btn-sm btn-danger fw-bold" title="สร้างใบงานศึกษาจากวิดีโอสำหรับทุกบทเรียนในภาคเรียนปัจจุบัน">
-            <i class="bi bi-youtube me-1"></i>สร้างใบงานจากทุกบทเรียน (วิดีโอ)
+          <button type="submit" class="btn btn-sm btn-danger fw-bold">
+            <i class="bi bi-youtube me-1"></i>สร้างใบงานวิดีโอ
           </button>
         </form>
         <form method="post" class="d-inline m-0">
           {% csrf_token %}
           <input type="hidden" name="action" value="generate_ai_answer_keys_all">
-          <button type="submit" class="btn btn-sm btn-outline-primary fw-bold" title="สร้างเฉลยคำตอบจาก AI ให้ทุกใบงานและทุกข้อ">
-            <i class="bi bi-stars me-1"></i>สร้างเฉลย AI ทุกบทเรียน
+          <button type="submit" class="btn btn-sm btn-outline-primary fw-bold">
+            <i class="bi bi-stars me-1"></i>สร้างเฉลย AI
           </button>
         </form>
         {% if prev_years %}
         <button type="button" class="btn btn-sm btn-info fw-bold text-dark" data-bs-toggle="modal" data-bs-target="#copyPrevActivitiesModal">
-          <i class="bi bi-copy me-1"></i>คัดลอกจากปีที่ผ่านมา
+          <i class="bi bi-copy me-1"></i>คัดลอกจากปีก่อน
         </button>
         {% endif %}
-        <a href="{% url 'core:teacher_presentations' %}" class="btn btn-sm btn-warning fw-bold text-dark">
-          <i class="bi bi-display-fill me-1"></i>นำเสนอใบงาน
-        </a>
-        <a href="{% url 'core:teacher_submissions' %}" class="btn btn-sm btn-outline-dark fw-bold">
-          <i class="bi bi-clipboard-check me-1"></i>ตรวจสอบการส่งงาน
-        </a>
-        <a href="{% url 'core:teacher_scores' %}" class="btn btn-sm btn-outline-primary fw-bold">
-          <i class="bi bi-sliders me-1"></i>ตั้งค่าช่วงคะแนน
-        </a>
       </div>
     </div>
-
-    {% if period_structures %}
-    <div class="progress" style="height: 22px;">
-      {% for ps in period_structures %}
-      {% widthratio ps.target_max_score total_course_max_score 100 as p_pct %}
-      <div class="progress-bar {% if forloop.counter == 1 %}bg-primary{% elif forloop.counter == 2 %}bg-success{% elif forloop.counter == 3 %}bg-info text-dark{% else %}bg-warning text-dark{% endif %} fw-bold small"
-           style="width: {{ p_pct|default:0 }}%;" title="{{ ps.period.name }}: {{ ps.target_max_score|floatformat:1 }} คะแนน">
-        ช่วงที่ {{ ps.period.order_no }}: {{ ps.target_max_score|floatformat:0 }} คะแนน
-      </div>
-      {% endfor %}
-    </div>
-    {% endif %}
   </div>
 </div>
 
-<!-- รายละเอียดโครงสร้างคะแนนแต่ละช่วง -->
-{% for ps in period_structures %}
+<!-- รายการใบงาน / กิจกรรมแยกตามช่วงคะแนน -->
+{% for ps in visible_period_structures %}
 {% with p=ps.period %}
-<div class="card mb-4 shadow-sm border-top border-4 {% if p.is_finalized %}border-danger{% else %}border-success{% endif %}">
-  <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2 bg-light">
+<div class="card mb-3 shadow-sm border-top border-4 {% if p.is_finalized %}border-danger{% else %}border-success{% endif %}">
+  <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2 bg-light py-2">
     <div class="d-flex flex-wrap align-items-center gap-2">
       <span class="badge bg-dark">ช่วงที่ {{ p.order_no }}</span>
-      <h5 class="fw-bold mb-0">{{ p.name }}</h5>
+      <h6 class="fw-bold mb-0">{{ p.name }}</h6>
       {% if p.is_finalized %}
-        <span class="badge bg-danger"><i class="bi bi-lock-fill me-1"></i>สรุปคะแนนแล้ว (ล็อก)</span>
+        <span class="badge bg-danger"><i class="bi bi-lock-fill me-1"></i>สรุปแล้ว</span>
       {% else %}
-        <span class="badge bg-success"><i class="bi bi-unlock-fill me-1"></i>กำลังเปิดใช้งาน</span>
+        <span class="badge bg-success"><i class="bi bi-unlock-fill me-1"></i>เปิดอยู่</span>
       {% endif %}
-      {% if ps.is_proportional %}
-        <span class="badge bg-info text-dark">รวมแบบเฉลี่ยสัดส่วน (÷ {{ ps.raw_activity_sum|floatformat:1 }} × {{ ps.target_max_score|floatformat:1 }})</span>
-      {% else %}
-        <span class="badge bg-primary-subtle text-primary border border-primary-subtle">ไม่เฉลี่ย · รวมแบบไม่เฉลี่ยสัดส่วน (รวมตรงไม่หาร · สูงสุดไม่เกิน {{ ps.target_max_score|floatformat:1 }} คะแนน)</span>
-      {% endif %}
+      <span class="badge {% if ps.is_proportional %}bg-info text-dark{% else %}bg-primary-subtle text-primary border border-primary-subtle{% endif %}">
+        {{ ps.activities|length }} กิจกรรม · ดิบ {{ ps.raw_activity_sum|floatformat:1 }} / เต็ม {{ ps.target_max_score|floatformat:1 }} · {% if ps.is_proportional %}เฉลี่ยสัดส่วน{% else %}รวมตรงไม่หาร{% endif %}
+      </span>
     </div>
     <a href="{% url 'core:teacher_scores' %}?period_id={{ p.id }}" class="btn btn-sm btn-outline-dark fw-semibold">
-      <i class="bi bi-sliders me-1"></i>จัดการบวก/ลบ &amp; สรุปช่วงนี้
+      <i class="bi bi-sliders me-1"></i>จัดการคะแนน
     </a>
   </div>
 
-  <div class="card-body">
-    <!-- กล่องสรุปโครงสร้างตัวเลขของช่วงคะแนนแบบกระชับ -->
-    <div class="alert {% if ps.is_proportional %}alert-info{% else %}alert-primary bg-primary-subtle border-primary-subtle{% endif %} py-2 px-3 small mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
-      <div>
-        <b>{{ p.name }}</b> · {{ ps.activities|length }} กิจกรรม · คะแนนดิบรวม <b>{{ ps.raw_activity_sum|floatformat:1 }}</b> / เต็มช่วง <b>{{ ps.target_max_score|floatformat:1 }}</b> คะแนน
-      </div>
-      <span class="badge bg-dark">
-        {% if ps.is_proportional %}
-          เฉลี่ยสัดส่วน (สุทธิ {{ ps.effective_activity_max|floatformat:1 }})
-        {% else %}
-          รวมตรง (สูงสุดไม่เกิน {{ ps.effective_activity_max|floatformat:1 }} คะแนน)
-        {% endif %}
-      </span>
-    </div>
-
-    <!-- ตารางรายการใบงาน / กิจกรรมในช่วงนี้ (แสดงโครงสร้างคะแนนอย่างเดียว) -->
+  <div class="card-body p-0">
     <div class="table-responsive">
       <table class="table table-sm table-hover align-middle mb-0">
         <thead class="table-light">
           <tr>
-            <th style="width:45px;">#</th>
-            <th>ใบงาน / กิจกรรม &amp; คำชี้แจง</th>
-            <th class="text-center" style="width:130px;">รูปแบบ</th>
-            <th class="text-center" style="width:110px;">คะแนนดิบ</th>
-            <th class="text-center" style="width:190px;">น้ำหนักคะแนนในช่วงนี้</th>
-            <th class="text-center" style="width:95px;">สถานะ</th>
-            <th class="text-end" style="width:210px;">จัดการ</th>
+            <th style="width:76px;">#</th>
+            <th>ใบงาน / กิจกรรม</th>
+            <th class="text-center" style="width:120px;">รูปแบบ</th>
+            <th class="text-center" style="width:110px;">คะแนน</th>
+            <th class="text-center" style="width:105px;">สถานะ</th>
+            <th class="text-end" style="width:185px;">จัดการ</th>
           </tr>
         </thead>
         <tbody id="periodActsTbody_{{ p.id }}">
           {% for act in ps.activities %}
           <tr class="activity-order-row {% if not act.is_active %}opacity-50{% endif %}" data-activity-id="{{ act.id }}" {% if act.is_group_activity %}style="background-color:#fefce8;"{% endif %}>
-            <td class="fw-bold text-nowrap">
+            <td class="fw-bold text-nowrap ps-2">
               <span class="badge bg-dark activity-unit-label">หน่วยที่ {{ act.order_no }}</span>
             </td>
             <td>
@@ -138,25 +100,22 @@
                     {% if act.group_count %}แบ่ง {{ act.group_count }} กลุ่ม{% else %}กลุ่ม (สูงสุด {{ act.max_group_size }} คน){% endif %}
                   </span>
                 {% endif %}
-                <span class="badge bg-light text-dark border ms-1"><i class="bi bi-building me-1"></i>{{ act.get_target_rooms_display }}</span>
-                {% if act.worksheet_pdf %}<span class="badge bg-danger-subtle text-danger border border-danger-subtle ms-1"><i class="bi bi-file-earmark-pdf-fill me-1"></i>PDF</span>{% endif %}
-                {% if act.answer_key_items.count %}<span class="badge bg-info text-dark ms-1">เฉลย {{ act.answer_key_items.count }} ข้อ</span>{% endif %}
-                {% if act.grading_tiers.count %}<span class="badge bg-warning text-dark ms-1">กำหนด {{ act.grading_tiers.count }} รอบตรวจ</span>{% endif %}
+                <span class="badge bg-light text-dark border ms-1">{{ act.get_target_rooms_display }}</span>
+                {% if act.worksheet_pdf %}<span class="badge bg-danger-subtle text-danger border border-danger-subtle ms-1">PDF</span>{% endif %}
+                {% if act.answer_key_items.count %}<span class="badge bg-info text-dark ms-1">เฉลย {{ act.answer_key_items.count }}</span>{% endif %}
+                {% if act.grading_tiers.count %}<span class="badge bg-warning text-dark ms-1">{{ act.grading_tiers.count }} รอบ</span>{% endif %}
               </div>
-              <div class="small text-muted">{{ act.description|default:"-" }}</div>
+              <div class="small text-muted text-truncate" style="max-width:560px;">{{ act.description|default:"-" }}</div>
             </td>
             <td class="text-center">
               <span class="badge {% if act.activity_type == 'qa' %}bg-primary{% elif act.activity_type == 'image' %}bg-success{% else %}bg-secondary{% endif %}">
                 {{ act.get_activity_type_display }}
               </span>
             </td>
-            <td class="text-center fw-bold">{{ act.max_score|floatformat:1 }}</td>
             <td class="text-center">
+              <div class="fw-bold">{{ act.max_score|floatformat:1 }}</div>
               {% if ps.is_proportional %}
-                <span class="badge bg-info text-dark fw-bold">{{ act.effective_max|floatformat:2 }} คะแนน</span>
-                <div class="text-muted" style="font-size:0.72rem;">({{ act.share_pct }}% ของช่วง)</div>
-              {% else %}
-                <span class="badge bg-primary fw-bold">{{ act.effective_max|floatformat:1 }} คะแนนเต็ม (ไม่หาร)</span>
+                <div class="text-muted" style="font-size:0.7rem;">สุทธิ {{ act.effective_max|floatformat:2 }} ({{ act.share_pct }}%)</div>
               {% endif %}
             </td>
             <td class="text-center">
@@ -165,7 +124,7 @@
                 <input type="hidden" name="action" value="toggle_activity_active">
                 <input type="hidden" name="target_activity_id" value="{{ act.id }}">
                 <button type="submit" class="btn btn-sm py-0 px-2 {% if act.is_active %}btn-success{% else %}btn-secondary{% endif %}">
-                  {% if act.is_active %}เปิดรับงาน{% else %}ปิด{% endif %}
+                  {% if act.is_active %}เปิด{% else %}ปิด{% endif %}
                 </button>
               </form>
               {% if act.is_group_activity %}
@@ -173,19 +132,19 @@
                 {% csrf_token %}
                 <input type="hidden" name="action" value="toggle_group_selection">
                 <input type="hidden" name="target_activity_id" value="{{ act.id }}">
-                <button type="submit" class="btn btn-sm py-0 px-2 {% if act.group_selection_open %}btn-outline-primary{% else %}btn-outline-danger{% endif %}" title="คลิกเพื่อเปิด/ปิดให้เด็กย้ายกลุ่ม">
+                <button type="submit" class="btn btn-sm py-0 px-2 mt-1 {% if act.group_selection_open %}btn-outline-primary{% else %}btn-outline-danger{% endif %}">
                   {% if act.group_selection_open %}เปิดจับกลุ่ม{% else %}ปิดจับกลุ่ม{% endif %}
                 </button>
               </form>
               {% endif %}
             </td>
-            <td class="text-end text-nowrap">
+            <td class="text-end text-nowrap pe-2">
               <button type="button" class="btn btn-sm btn-outline-dark py-0 px-1" onclick="reorderActivityRow({{ act.id }}, {{ p.id }}, 'up')" title="เลื่อนขึ้น"><i class="bi bi-arrow-up"></i></button>
               <button type="button" class="btn btn-sm btn-outline-dark py-0 px-1" onclick="reorderActivityRow({{ act.id }}, {{ p.id }}, 'down')" title="เลื่อนลง"><i class="bi bi-arrow-down"></i></button>
               <a href="{% url 'core:teacher_activity_edit' act.id %}" class="btn btn-sm btn-outline-primary py-0 px-2 {% if p.is_finalized %}disabled{% endif %}">
-                <i class="bi bi-pencil-square me-1"></i>แก้ไข / เฉลย / เกณฑ์
+                <i class="bi bi-pencil-square me-1"></i>แก้ไข
               </a>
-              <a href="{% url 'core:teacher_presentations' %}?activity_id={{ act.id }}" class="btn btn-sm btn-outline-warning text-dark py-0 px-2" title="ไปหน้าสุ่มนำเสนอผลงานกิจกรรมนี้">
+              <a href="{% url 'core:teacher_presentations' %}?activity_id={{ act.id }}" class="btn btn-sm btn-outline-warning text-dark py-0 px-2" title="นำเสนอ">
                 <i class="bi bi-display"></i>
               </a>
               {% if not p.is_finalized %}
@@ -200,7 +159,7 @@
           </tr>
           {% empty %}
           <tr>
-            <td colspan="7" class="text-center text-muted py-3 small">ยังไม่มีใบงาน / กิจกรรมในช่วงคะแนนนี้ — กด "สร้างใบงาน / กิจกรรมใหม่" เพื่อเพิ่มลงในช่วงนี้ได้ทันที</td>
+            <td colspan="6" class="text-center text-muted py-3 small">ยังไม่มีใบงานในช่วงคะแนนนี้</td>
           </tr>
           {% endfor %}
         </tbody>

@@ -3,11 +3,8 @@
 {% block page_header %}วงล้อ Bingo &amp; สถิติการเล่น{% endblock %}
 {% block content %}
 <div class="card mb-3 border-start border-4 border-warning">
-  <div class="card-body d-flex flex-wrap justify-content-between align-items-center gap-2">
-    <div>
-      <h6 class="fw-bold mb-1">ควบคุมเกม Bingo และสถิติห้องเรียน</h6>
-      <div class="small text-muted">สร้างรอบวงล้อ Bingo ควบคุมการให้สิทธิ์นักเรียนเลขที่ X เป็นผู้ออกเลข และดูสถิติทั้งหมดในหน้าเดียว</div>
-    </div>
+  <div class="card-body d-flex flex-wrap justify-content-between align-items-center gap-2 py-2">
+    <h6 class="fw-bold mb-0">จัดการเกม Bingo</h6>
     <div class="d-flex flex-wrap gap-2 align-items-center">
       <ul class="nav nav-pills nav-sm bg-light p-1 rounded border m-0" role="tablist">
         <li class="nav-item">
@@ -58,7 +55,7 @@
             <div class="form-check mb-0">
               <input class="form-check-input" type="checkbox" name="continuous_play" value="1" id="continuousChk" checked>
               <label class="form-check-label small fw-bold text-success" for="continuousChk">
-                หาผู้ชนะแต่ละห้องต่อเนื่องจนกว่าจะเริ่มใหม่
+                เล่นต่อเนื่อง
               </label>
             </div>
           </div>
@@ -128,7 +125,7 @@
           <div class="form-check mb-3">
             <input class="form-check-input" type="checkbox" name="allow_student_pick" value="1" id="allowPickChk" checked>
             <label class="form-check-label small fw-bold" for="allowPickChk">
-              อนุญาตโหมดให้นักเรียนเลขที่ X ออกเลขเมื่อครูให้สิทธิ์
+              ให้นักเรียนออกเลขได้
             </label>
           </div>
           <button type="submit" class="btn btn-warning w-100 fw-bold">สร้างรอบ &amp; เปิดวงล้อ Bingo</button>
@@ -170,8 +167,16 @@
                   <a href="{% url 'core:teacher_bingo_control' r.id %}" class="btn btn-sm btn-primary fw-bold">
                     <i class="bi bi-disc-fill me-1"></i>เปิดวงล้อออกเลข
                   </a>
+                  <form method="post" class="d-inline ms-1" onsubmit="return confirm('ยืนยันลบห้องเกม Bingo &quot;{{ r.title|escapejs }}&quot; ?\n\nการลบนี้จะลบตารางผู้เล่น เลขที่ออก ผู้ชนะ และคะแนนบวกจากห้อง Bingo นี้ออก พร้อมคำนวณคะแนนรวมนักเรียนใหม่ทันที');">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="delete_room">
+                    <input type="hidden" name="room_id" value="{{ r.id }}">
+                    <button type="submit" class="btn btn-sm btn-outline-danger"><i class="bi bi-trash-fill me-1"></i>ลบ</button>
+                  </form>
                 </td>
               </tr>
+              {% empty %}
+              <tr><td colspan="5" class="text-center text-muted py-4">ยังไม่มีห้องเกม Bingo</td></tr>
               {% endfor %}
             </tbody>
           </table>

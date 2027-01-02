@@ -294,6 +294,16 @@ def finalize_score_period(period, teacher_user=None):
     return period, next_period
 
 
+def unfinalize_score_period(period):
+    """ยกเลิกการสรุปคะแนนและปลดล็อกช่วงคะแนนเพื่อให้แก้ไข/บวก/ลบคะแนนได้อีกครั้ง"""
+    if period.is_finalized:
+        period.is_finalized = False
+        period.finalized_at = None
+        period.finalized_by = None
+        period.save(update_fields=['is_finalized', 'finalized_at', 'finalized_by'])
+    return period
+
+
 def award_points_by_rule(
     student,
     rule_code,
@@ -1184,6 +1194,7 @@ def draw_next_bingo_number(room, mode='normal', chosen_number=None, student=None
 
     _, drawn_set = get_effective_drawn_list_and_set(room, rc)
 
+    effective_mode = mode
     if mode == BingoDrawnNumber.MODE_STUDENT:
         ok, msg = validate_student_bingo_pick(room, student, chosen_number)
         if not ok:
@@ -1213,8 +1224,15 @@ def draw_next_bingo_number(room, mode='normal', chosen_number=None, student=None
                 filtered = [x for x in candidates if x > mid]
             else:
                 filtered = candidates
+            if cond != 'normal' and not filtered:
+                raise ValueError(
+                    f'ตัวเลขที่ตรงเงื่อนไข "{room.get_draw_condition_display()}" ของ {get_bingo_room_label(rc)} '
+                    f'ถูกเปิดครบหมดแล้ว กรุณาเปลี่ยนเงื่อนไขการสุ่ม'
+                )
             if filtered:
                 candidates = filtered
+            if mode == BingoDrawnNumber.MODE_NORMAL and cond != 'normal':
+                effective_mode = BingoDrawnNumber.MODE_CONDITIONAL
 
         target_num = random.choice(candidates)
 
@@ -1225,7 +1243,7 @@ def draw_next_bingo_number(room, mode='normal', chosen_number=None, student=None
             room=room,
             target_room_code=rc,
             number=target_num,
-            drawn_by_mode=mode,
+            drawn_by_mode=effective_mode,
             drawn_by_student=student if mode == BingoDrawnNumber.MODE_STUDENT else None,
             hit_count=hit_stats['hit_count'],
             eligible_cards_count=hit_stats['eligible_cards_count'],
@@ -1254,13 +1272,16 @@ def draw_next_bingo_number(room, mode='normal', chosen_number=None, student=None
             wins = check_bingo_win_patterns(room, grid, room_drawn_cache[st_room_code])
             if wins:
                 room_rank = BingoWinner.objects.filter(room=room, room_code=st_room_code).count() + 1
+                reason_tag = f' [BINGO_ROOM:{room.id}]'
+                reason_base = f'ชนะเกม Bingo "{room.title}" (ห้อง {card.student.room_display} อันดับที่ {room_rank}, {", ".join(wins)}) ด้วยหมายเลข {target_num}'
+                bingo_reason = f'{reason_base[:255 - len(reason_tag)]}{reason_tag}'
                 log = award_points_by_rule(
                     student=card.student,
                     rule_code='bingo_winner',
                     default_name='ชนะเกม Bingo',
                     default_points=2.0,
                     source_module='bingo',
-                    custom_reason=f'ชนะเกม Bingo "{room.title}" (ห้อง {card.student.room_display} อันดับที่ {room_rank}, {", ".join(wins)}) ด้วยหมายเลข {target_num}',
+                    custom_reason=bingo_reason,
                     awarded_by=teacher,
                     score_period=get_active_score_period(room.academic_year, semester=room.semester),
                 )
@@ -3882,6 +3903,71 @@ def delete_sorting_activity_and_recalculate(activity):
         ScoreLog.objects.filter(pk__in=[l.id for l in matched_logs]).delete()
 
     activity.delete()
+
+    recalculated_count = 0
+    if affected_sids:
+        for st in User.objects.filter(pk__in=affected_sids):
+            st.recalculate_total_score()
+            recalculated_count += 1
+    return deleted_logs_count, recalculated_count
+
+
+@transaction.atomic
+def delete_bingo_room_and_recalculate(room):
+    """ลบห้องเกม Bingo พร้อมหัก/ลบ ScoreLog ที่มาจากห้องนี้ออกและคำนวณคะแนนนักเรียนใหม่"""
+    if room is None:
+        return 0, 0
+    room_id = room.id
+    room_title = room.title or ''
+    room_yr = room.academic_year
+    room_sem = room.semester
+
+    base_qs = ScoreLog.objects.filter(
+        source_module='bingo',
+        academic_year=room_yr,
+    ).filter(Q(semester=room_sem) | Q(semester=''))
+
+    tagged_q = Q(reason__contains=f'[BINGO_ROOM:{room_id}]')
+    has_dup_title = BingoRoom.objects.filter(
+        academic_year=room_yr,
+        semester=room_sem,
+        title=room_title,
+    ).exclude(pk=room_id).exists()
+
+    winners = list(BingoWinner.objects.filter(room=room))
+    legacy_q = Q(pk__in=[])
+    if room_title:
+        untagged_base = ~Q(reason__contains='[BINGO_ROOM:') & Q(reason__startswith=f'ชนะเกม Bingo "{room_title}"')
+        if not has_dup_title:
+            legacy_q = untagged_base
+        elif winners:
+            win_cond = Q()
+            for w in winners:
+                if w.won_at:
+                    win_cond |= Q(
+                        student_id=w.student_id,
+                        created_at__gte=w.won_at - timedelta(minutes=10),
+                        created_at__lte=w.won_at + timedelta(minutes=10),
+                    )
+                else:
+                    win_cond |= Q(student_id=w.student_id)
+            legacy_q = untagged_base & win_cond
+
+    matched_logs = list(base_qs.filter(tagged_q | legacy_q).select_related('score_period'))
+    for log in matched_logs:
+        if log.score_period_id and log.score_period.is_finalized:
+            raise ValueError(
+                f'ไม่สามารถลบห้องเกม Bingo "{room_title}" ได้ เนื่องจากคะแนนบางส่วนอยู่ในช่วงคะแนนที่สรุปล็อกไว้แล้ว'
+            )
+
+    affected_sids = {log.student_id for log in matched_logs}
+    affected_sids.update(w.student_id for w in winners)
+
+    deleted_logs_count = len(matched_logs)
+    if matched_logs:
+        ScoreLog.objects.filter(pk__in=[l.id for l in matched_logs]).delete()
+
+    room.delete()
 
     recalculated_count = 0
     if affected_sids:

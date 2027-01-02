@@ -6,8 +6,7 @@
 {% if pending_requests %}
 <div class="card mb-3 border-danger shadow-sm">
   <div class="card-header bg-danger text-white d-flex justify-content-between align-items-center py-2">
-    <span class="fw-bold"><i class="bi bi-envelope-exclamation-fill me-2"></i>คำร้องขอส่งงานล่าช้าที่รออนุมัติ ({{ pending_requests|length }} รายการ)</span>
-    <span class="badge bg-warning text-dark">อนุมัติแล้วเปิดให้ส่งเฉพาะรายบุคคล (ปิดภายใน 2 วัน)</span>
+    <span class="fw-bold"><i class="bi bi-envelope-exclamation-fill me-2"></i>คำร้องขอส่งงานล่าช้า ({{ pending_requests|length }} รายการ)</span>
   </div>
   <div class="card-body p-0">
     <div class="table-responsive">
@@ -37,7 +36,7 @@
                   <input type="hidden" name="back_qs" value="{{ current_qs }}">
                   <input type="hidden" name="request_id" value="{{ req.id }}">
                   <button type="submit" class="btn btn-sm btn-success fw-bold">
-                    <i class="bi bi-check2-circle me-1"></i>อนุมัติ (ปิดภายใน 2 วัน)
+                    <i class="bi bi-check2-circle me-1"></i>อนุมัติ (2 วัน)
                   </button>
                 </form>
                 <form method="post" class="d-inline-flex gap-1 align-items-center m-0">
@@ -73,7 +72,7 @@
       <div class="col-md-2">
         <label class="small fw-bold mb-0">ชั้น / ห้องเรียน:</label>
         <select name="room" class="form-select form-select-sm fw-bold border-primary" onchange="this.form.submit()">
-          <option value="all" {% if selected_room == 'all' %}selected{% endif %}>ทุกชั้น / ทุกห้อง (ทั้งหมด)</option>
+          <option value="all" {% if selected_room == 'all' %}selected{% endif %}>ทุกห้อง</option>
           {% if grade_levels %}
           <optgroup label="ทั้งระดับชั้น">
             {% for g in grade_levels %}

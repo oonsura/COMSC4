@@ -2,28 +2,27 @@
 {% block title %}ระบบคะแนน &amp; กฎคะแนน - {{ effective_site_title|default:site_setting.site_title }}{% endblock %}
 {% block page_header %}ระบบคะแนน &amp; กฎคะแนน{% endblock %}
 {% block content %}
-<!-- 1. แผงจัดการช่วงคะแนน (ทุกช่วงมีกิจกรรม + คะแนนบวก/ลบ + กดสรุปคะแนนแล้วล็อก) -->
-<div class="card mb-3 border-start border-4 border-primary">
+<!-- 1. แผงจัดการช่วงคะแนน -->
+<div class="card mb-3 border-start border-4 border-primary shadow-sm">
   <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
-    <span><i class="bi bi-layers-fill text-primary me-2"></i>ช่วงคะแนนรายวิชา (แต่ละช่วงมีกิจกรรมและคะแนนบวก/ลบ — กดสรุปแล้วจะล็อกไม่ให้บวก/ลบในส่วนนั้น)</span>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <span class="fw-bold"><i class="bi bi-layers-fill text-primary me-1"></i>ช่วงคะแนนรายวิชา</span>
+      <form method="get" class="d-flex align-items-center gap-1 m-0">
+        <input type="hidden" name="room" value="{{ selected_room }}">
+        <select name="period_id" id="scoresPeriodSelect" class="form-select form-select-sm fw-bold border-primary" style="min-width:260px;" onchange="this.form.submit()">
+          {% for p in periods %}
+          <option value="{{ p.id }}" {% if selected_period.id == p.id %}selected{% endif %}>
+            ช่วงที่ {{ p.order_no }}: {{ p.name }} · {{ p.activities.count }} กิจกรรม · {% if p.is_finalized %}สรุปแล้ว{% else %}เปิดอยู่{% endif %}
+          </option>
+          {% endfor %}
+        </select>
+      </form>
+    </div>
     <button type="button" class="btn btn-sm btn-success fw-bold" data-bs-toggle="modal" data-bs-target="#createPeriodModal">
       <i class="bi bi-plus-circle me-1"></i>สร้างช่วงคะแนนใหม่
     </button>
   </div>
   <div class="card-body">
-    <!-- แถบเลือกช่วงคะแนน -->
-    <div class="d-flex flex-wrap gap-2 mb-3">
-      {% for p in periods %}
-      <a href="?room={{ selected_room }}&period_id={{ p.id }}"
-         class="btn btn-sm {% if selected_period.id == p.id %}btn-primary fw-bold shadow-sm{% else %}btn-outline-secondary{% endif %}">
-        {% if p.is_finalized %}<i class="bi bi-lock-fill text-warning me-1"></i>{% else %}<i class="bi bi-unlock-fill text-success me-1"></i>{% endif %}
-        ช่วงที่ {{ p.order_no }}: {{ p.name }}
-        <span class="badge bg-light text-dark ms-1">{{ p.activities.count }} กิจกรรม</span>
-        <span class="badge bg-info text-dark ms-1">{% if p.score_calc_mode == 'proportional' %}เฉลี่ยสัดส่วน{% else %}รวมตรงไม่หาร{% endif %}</span>
-        {% if p.is_finalized %}<span class="badge bg-danger ms-1">สรุปแล้ว</span>{% else %}<span class="badge bg-success ms-1">เปิดอยู่</span>{% endif %}
-      </a>
-      {% endfor %}
-    </div>
 
     {% if selected_period %}
     <div class="row g-3">
@@ -32,31 +31,40 @@
         {% if selected_period.is_finalized %}
         <div class="alert alert-danger mb-0 h-100 d-flex flex-column justify-content-between">
           <div>
-            <h6 class="fw-bold"><i class="bi bi-lock-fill me-1"></i>"{{ selected_period.name }}" สรุปคะแนนและล็อกเรียบร้อยแล้ว</h6>
+            <h6 class="fw-bold mb-1"><i class="bi bi-lock-fill me-1"></i>{{ selected_period.name }} (สรุปแล้ว)</h6>
             <div class="small mb-2">
-              สรุปเมื่อ {{ selected_period.finalized_at|date:"d/m/Y H:i" }} · คะแนนเต็ม {{ selected_period.max_score|floatformat:0 }} คะแนน<br>
-              <b>ไม่สามารถบวก/ลบคะแนน หรือแก้ไขกิจกรรมในช่วงคะแนนนี้ได้อีก</b> กรุณาไปบวก/ลบคะแนนในช่วงคะแนนถัดไป
+              สรุปเมื่อ {{ selected_period.finalized_at|date:"d/m/Y H:i" }} · เต็ม {{ selected_period.max_score|floatformat:0 }} คะแนน (ล็อกห้ามแก้ไข/บวก-ลบ)
             </div>
           </div>
-          <div>
+          <div class="d-flex flex-wrap gap-2">
             <a href="?room={{ selected_room }}&period_id={{ active_period.id }}" class="btn btn-sm btn-primary fw-bold">
-              <i class="bi bi-arrow-right-circle me-1"></i>ไปยังช่วงคะแนนถัดไปที่เปิดอยู่ ({{ active_period.name }})
+              <i class="bi bi-arrow-right-circle me-1"></i>ไปช่วงถัดไป ({{ active_period.name }})
             </a>
+            <form method="post" class="d-inline" onsubmit="return confirm('ยืนยันยกเลิกการสรุปคะแนน &quot;{{ selected_period.name|escapejs }}&quot;?\n\nระบบจะปลดล็อกช่วงคะแนนนี้ให้สามารถแก้ไขกิจกรรมและบวก/ลบคะแนนได้อีกครั้ง');">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="unfinalize_period">
+              <input type="hidden" name="room" value="{{ selected_room }}">
+              <input type="hidden" name="period_id" value="{{ selected_period.id }}">
+              <input type="hidden" name="target_period_id" value="{{ selected_period.id }}">
+              <button type="submit" class="btn btn-sm btn-warning fw-bold">
+                <i class="bi bi-unlock-fill me-1"></i>ยกเลิกการสรุป
+              </button>
+            </form>
           </div>
         </div>
         {% else %}
         <div class="border rounded-3 p-3 bg-light h-100">
           <div class="d-flex justify-content-between align-items-center mb-2">
-            <span class="fw-bold text-primary"><i class="bi bi-sliders me-1"></i>แก้ไข &amp; สรุปช่วงคะแนนปัจจุบัน</span>
+            <span class="fw-bold text-primary"><i class="bi bi-sliders me-1"></i>ตั้งค่าช่วงคะแนน</span>
             <div class="d-flex gap-1">
-              <form method="post" onsubmit="return confirm('ยืนยันสรุปคะแนน \"{{ selected_period.name|escapejs }}\"? เมื่อกดสรุปคะแนนแล้ว จะไม่สามารถบวกหรือลบคะแนนในช่วงนี้ได้อีก และต้องไปทำในช่วงถัดไป')">
+              <form method="post" onsubmit="return confirm('ยืนยันสรุปคะแนน \"{{ selected_period.name|escapejs }}\"?')">
                 {% csrf_token %}
                 <input type="hidden" name="action" value="finalize_period">
                 <input type="hidden" name="room" value="{{ selected_room }}">
                 <input type="hidden" name="period_id" value="{{ selected_period.id }}">
                 <input type="hidden" name="target_period_id" value="{{ selected_period.id }}">
                 <button type="submit" class="btn btn-sm btn-danger fw-bold">
-                  <i class="bi bi-lock-fill me-1"></i>สรุปคะแนนช่วงนี้ (ล็อกห้ามบวก/ลบ)
+                  <i class="bi bi-lock-fill me-1"></i>สรุป &amp; ล็อกช่วงนี้
                 </button>
               </form>
               {% if not selected_period.score_logs.exists %}
@@ -92,8 +100,8 @@
             <div class="col-3">
               <label class="form-label small fw-bold mb-0">วิธีรวมกิจกรรม</label>
               <select name="score_calc_mode" class="form-select form-select-sm">
-                <option value="direct" {% if selected_period.score_calc_mode != 'proportional' %}selected{% endif %}>ไม่เฉลี่ย · รวมตรงไม่หาร (ไม่เกินเต็มช่วง)</option>
-                <option value="proportional" {% if selected_period.score_calc_mode == 'proportional' %}selected{% endif %}>เฉลี่ยสัดส่วน</option>
+                <option value="direct" {% if selected_period.score_calc_mode != 'proportional' %}selected{% endif %}>รวมตรงไม่หาร</option>
+                <option value="proportional" {% if selected_period.score_calc_mode == 'proportional' %}selected{% endif %}>รวมแบบเฉลี่ยสัดส่วน</option>
               </select>
             </div>
             <div class="col-9">
@@ -111,7 +119,7 @@
       <div class="col-lg-6">
         <div class="border rounded-3 p-3 bg-light h-100">
           <div class="fw-bold text-dark mb-2">
-            <i class="bi bi-check2-square text-success me-1"></i>กิจกรรมที่อยู่ในช่วงคะแนนนี้ (เลือกปรับได้มากกว่า 1 กิจกรรม)
+            <i class="bi bi-check2-square text-success me-1"></i>กิจกรรมในช่วงนี้
           </div>
           <form method="post">
             {% csrf_token %}
@@ -138,7 +146,7 @@
             </div>
             {% if not selected_period.is_finalized %}
             <button type="submit" class="btn btn-sm btn-outline-primary w-100 fw-bold">
-              <i class="bi bi-arrow-left-right me-1"></i>บันทึกการปรับย้ายกิจกรรมเข้า/ออกจากช่วงนี้
+              <i class="bi bi-arrow-left-right me-1"></i>บันทึกกิจกรรม
             </button>
             {% endif %}
           </form>
@@ -314,7 +322,7 @@
 
     <!-- ประวัติคะแนนล่าสุดในเซสชัน/ช่วงนี้ -->
     <div class="card">
-      <div class="card-header small fw-bold"><i class="bi bi-clock-history text-primary me-1"></i>บันทึกคะแนนล่าสุดใน "{{ selected_period.name }}"</div>
+      <div class="card-header small fw-bold"><i class="bi bi-clock-history text-primary me-1"></i>ประวัติคะแนนล่าสุด</div>
       <div class="card-body p-0" style="max-height:240px;overflow-y:auto;">
         <table class="table table-sm mb-0">
           <tbody>
@@ -343,7 +351,7 @@
           <input type="hidden" name="period_id" value="{{ selected_period.id }}">
           <select name="room" class="form-select form-select-sm fw-bold" onchange="this.form.submit()">
             {% for c in classrooms %}
-            <option value="{{ c.code }}" {% if c.code == selected_room %}selected{% endif %}>{{ c.name }} (ห้อง {{ c.code }})</option>
+            <option value="{{ c.code }}" {% if c.code == selected_room %}selected{% endif %}>{{ c.name }}</option>
             {% endfor %}
           </select>
         </form>

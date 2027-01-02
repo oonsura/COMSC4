@@ -60,9 +60,9 @@
 <!-- แสดงนักเรียนที่ Login เข้าสู่ระบบอยู่ขณะนี้แบบชัดเจน -->
 <div class="card mb-3 border-start border-4 border-success">
   <div class="card-header d-flex justify-content-between align-items-center">
-    <span><i class="bi bi-broadcast text-success me-2"></i>นักเรียนที่ Login เข้ามาในระบบขณะนี้ ({{ online_students_count }} คน)</span>
+    <span><i class="bi bi-broadcast text-success me-2"></i>นักเรียนออนไลน์ ({{ online_students_count }} คน)</span>
     <a href="{% url 'core:teacher_attendance' %}" class="btn btn-sm btn-success fw-bold">
-      <i class="bi bi-grid-3x3-gap-fill me-1"></i>ดูในแผนผังห้องเรียน &amp; เช็คหนังสือ/สมุด
+      <i class="bi bi-grid-3x3-gap-fill me-1"></i>แผนผังห้องเรียน
     </a>
   </div>
   <div class="card-body py-2">
@@ -82,7 +82,7 @@
 <div class="row g-3">
   <div class="col-lg-7">
     <div class="card mb-3">
-      <div class="card-header"><i class="bi bi-clock-history text-primary me-2"></i>ประวัติการให้คะแนนอัตโนมัติและคะแนนจากครูผู้สอนล่าสุด</div>
+      <div class="card-header"><i class="bi bi-clock-history text-primary me-2"></i>ประวัติคะแนนล่าสุด</div>
       <div class="card-body p-0">
         <div class="table-responsive">
           <table class="table table-hover align-middle mb-0">
@@ -124,7 +124,7 @@
 
   <div class="col-lg-5">
     <div class="card">
-      <div class="card-header"><i class="bi bi-trophy-fill text-warning me-2"></i>นักเรียนคะแนนรวมสูงสุด 10 อันดับแรก</div>
+      <div class="card-header"><i class="bi bi-trophy-fill text-warning me-2"></i>Top 10 คะแนนรวม</div>
       <div class="card-body p-0">
         <ul class="list-group list-group-flush">
           {% for st in top_students %}
