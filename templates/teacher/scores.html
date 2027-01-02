@@ -110,6 +110,13 @@
             <div class="col-3">
               <button type="submit" class="btn btn-sm btn-primary w-100 fw-bold">บันทึก</button>
             </div>
+            {% if selected_period.score_calc_mode != 'proportional' and selected_period_raw_act_sum > selected_period.max_score %}
+            <div class="col-12">
+              <div class="alert alert-warning py-1 px-2 mb-0 small fw-semibold">
+                <i class="bi bi-exclamation-triangle-fill me-1"></i>ผลรวมกิจกรรม ({{ selected_period_raw_act_sum|floatformat:1 }}) เกินคะแนนเต็มช่วง ({{ selected_period.max_score|floatformat:1 }}) — คะแนนจะถูกตัดเพดานที่ {{ selected_period.max_score|floatformat:1 }}
+              </div>
+            </div>
+            {% endif %}
           </form>
         </div>
         {% endif %}

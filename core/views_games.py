@@ -39,6 +39,7 @@ from .services import (
     calculate_sorting_score,
     compute_bingo_number_hits,
     delete_bingo_room_and_recalculate,
+    delete_lotto_session_and_recalculate,
     delete_sorting_activity_and_recalculate,
     draw_next_bingo_number,
     filter_sorting_qs_by_room,
@@ -53,14 +54,17 @@ from .services import (
     get_effective_drawn_qs,
     get_latest_attendance_room_code,
     get_lotto_eligible_students_qs,
+    get_semester_classrooms,
     get_sorting_room_filter_label,
     get_user_ui_preferences,
     get_valid_student_bingo_picks,
     normalize_bingo_room_filter,
     normalize_sorting_room_filter,
+    revoke_bingo_room_scores,
     reward_sorting_exam_top_x,
     room_matches_sorting_filter,
     save_user_ui_preferences,
+    unfinalize_lotto_session_and_recalculate,
 )
 from .view_helpers import (
     _parse_check_date,
@@ -869,7 +873,7 @@ def _build_bingo_readiness_data(room, selected_room_filter='all'):
 
     room_codes = sorted(
         set(created_by_rc.keys()) | set(missing_by_rc.keys()) | {
-            normalize_bingo_room_filter(c.code) for c in Classroom.objects.all()
+            normalize_bingo_room_filter(c.code) for c in get_semester_classrooms(room.semester)
         },
         key=lambda x: (0, int(x)) if x.isdigit() else (1, x),
     )
@@ -976,7 +980,7 @@ def _build_bingo_drawn_by_room(room, readiness_by_room=None):
         'is_complete': all_rd.get('is_complete', False),
         'has_drawn': len(all_nums) > 0,
     }]
-    for c in Classroom.objects.all().order_by('code'):
+    for c in get_semester_classrooms(room.semester).order_by('code'):
         rc = normalize_bingo_room_filter(c.code)
         own = own_map.get(rc, [])
         eff, _ = get_effective_drawn_list_and_set(room, rc)
@@ -1091,21 +1095,26 @@ def api_bingo_state(request, room_id):
             'accepted': bool(room.active_picker_accepted),
         }
 
-    readiness_by_room, scope_readiness = _build_bingo_readiness_data(room, rf)
-    drawn_by_room_data = _build_bingo_drawn_by_room(room, readiness_by_room=readiness_by_room)
-    picker_cards_qs = room.cards.select_related('student', 'student__classroom').order_by('student__room_code', 'student__class_number')
-    if rf != 'all':
-        picker_cards_qs = picker_cards_qs.filter(student__room_code=rf)
-    picker_candidates = [
-        {
-            'id': c.student.id,
-            'class_number': c.student.class_number,
-            'name': c.student.get_full_name(),
-            'room_code': normalize_bingo_room_filter(c.student.room_code or '01'),
-            'room_display': c.student.room_display,
-        }
-        for c in picker_cards_qs
-    ]
+    if request.user.is_student_role:
+        scope_readiness = None
+        drawn_by_room_data = []
+        picker_candidates = []
+    else:
+        readiness_by_room, scope_readiness = _build_bingo_readiness_data(room, rf)
+        drawn_by_room_data = _build_bingo_drawn_by_room(room, readiness_by_room=readiness_by_room)
+        picker_cards_qs = room.cards.select_related('student', 'student__classroom').order_by('student__room_code', 'student__class_number')
+        if rf != 'all':
+            picker_cards_qs = picker_cards_qs.filter(student__room_code=rf)
+        picker_candidates = [
+            {
+                'id': c.student.id,
+                'class_number': c.student.class_number,
+                'name': c.student.get_full_name(),
+                'room_code': normalize_bingo_room_filter(c.student.room_code or '01'),
+                'room_display': c.student.room_display,
+            }
+            for c in picker_cards_qs
+        ]
 
     return JsonResponse({
         'ok': True,
@@ -1376,7 +1385,9 @@ def teacher_sorting_manage_view(request):
         return resp
     auto_close_expired_attendance_sessions()
     setting = SystemSetting.get()
-    all_classrooms = list(Classroom.objects.all().order_by('grade_level', 'code'))
+    cur_yr = get_current_academic_year()
+    cur_sem = get_current_semester()
+    all_classrooms = list(get_semester_classrooms(cur_sem))
     all_room_codes_set = {c.code for c in all_classrooms}
     latest_att_room = get_latest_attendance_room_code()
 
@@ -1781,7 +1792,7 @@ def teacher_bingo_manage_view(request):
     if resp:
         return resp
     setting = SystemSetting.get()
-    classrooms = Classroom.objects.all()
+    classrooms = get_semester_classrooms(get_current_semester())
     if request.method == 'POST':
         action = request.POST.get('action')
         if action == 'toggle_main_menu':
@@ -1876,6 +1887,14 @@ def teacher_bingo_control_view(request, room_id):
             return redirect(f'/teacher/bingo/{room.id}/control/?room_filter={selected_room_filter}')
         elif action == 'reset_drawn':
             reset_scope = normalize_bingo_room_filter(request.POST.get('reset_scope') or 'all')
+            revoke_scores = (request.POST.get('revoke_scores') == '1')
+            del_logs, recalc_cnt = 0, 0
+            if revoke_scores:
+                try:
+                    del_logs, recalc_cnt = revoke_bingo_room_scores(room, scope=reset_scope)
+                except ValueError as ex:
+                    messages.error(request, str(ex))
+                    return redirect(f'/teacher/bingo/{room.id}/control/?room_filter={selected_room_filter}')
             if reset_scope == 'all':
                 room.drawn_numbers.all().delete()
                 room.winners.all().delete()
@@ -1886,13 +1905,23 @@ def teacher_bingo_control_view(request, room_id):
                 room.last_picker_event = ''
                 room.status = BingoRoom.STATUS_OPEN
                 room.save(update_fields=['status', 'active_picker_student', 'active_picker_room_code', 'active_picker_accepted', 'active_picker_granted_at', 'last_picker_event'])
-                messages.info(request, 'เริ่มรอบใหม่ทุกห้องเรียบร้อยแล้ว (ล้างเลขที่ออกและผู้ชนะทั้งหมด คงตารางนักเรียนเดิมไว้)')
+                extra = f' (หักคะแนน {del_logs} รายการ และคำนวณใหม่ {recalc_cnt} คน)' if revoke_scores else ''
+                messages.info(request, f'เริ่มรอบใหม่ทุกห้องเรียบร้อยแล้ว{extra}')
             else:
                 room.drawn_numbers.filter(target_room_code=reset_scope).delete()
                 room.winners.filter(room_code=reset_scope).delete()
-                messages.info(request, f'ล้างเลขที่ออกและผู้ชนะเฉพาะห้อง {get_bingo_room_label(reset_scope)} เรียบร้อยแล้ว')
+                extra = f' (หักคะแนน {del_logs} รายการ และคำนวณใหม่ {recalc_cnt} คน)' if revoke_scores else ''
+                messages.info(request, f'ล้างเลขที่ออกและผู้ชนะเฉพาะห้อง {get_bingo_room_label(reset_scope)} เรียบร้อยแล้ว{extra}')
             return redirect(f'/teacher/bingo/{room.id}/control/?room_filter={selected_room_filter}')
         elif action == 'reset_all_new_game':
+            revoke_scores = (request.POST.get('revoke_scores') == '1')
+            del_logs, recalc_cnt = 0, 0
+            if revoke_scores:
+                try:
+                    del_logs, recalc_cnt = revoke_bingo_room_scores(room, scope='all')
+                except ValueError as ex:
+                    messages.error(request, str(ex))
+                    return redirect(f'/teacher/bingo/{room.id}/control/?room_filter={selected_room_filter}')
             room.drawn_numbers.all().delete()
             room.winners.all().delete()
             room.cards.all().delete()
@@ -1903,7 +1932,8 @@ def teacher_bingo_control_view(request, room_id):
             room.last_picker_event = ''
             room.status = BingoRoom.STATUS_OPEN
             room.save(update_fields=['status', 'active_picker_student', 'active_picker_room_code', 'active_picker_granted_at', 'active_picker_accepted', 'last_picker_event'])
-            messages.info(request, 'เริ่มเกมใหม่ทั้งหมดเรียบร้อยแล้ว (ล้างเลขที่ออก ผู้ชนะ และตาราง Bingo ของนักเรียนทั้งหมด)')
+            extra = f' (หักคะแนน {del_logs} รายการ และคำนวณใหม่ {recalc_cnt} คน)' if revoke_scores else ''
+            messages.info(request, f'เริ่มเกมใหม่ทั้งหมดเรียบร้อยแล้ว{extra}')
             return redirect(f'/teacher/bingo/{room.id}/control/?room_filter={selected_room_filter}')
         elif action == 'delete_room':
             room_title = room.title
@@ -1959,7 +1989,7 @@ def teacher_bingo_control_view(request, room_id):
     latest_drawn = drawn_qs.last()
     latest_hit_stats = compute_bingo_number_hits(room, latest_drawn.number, selected_room_filter) if latest_drawn else None
     stats_ctx = _build_bingo_stats_context(request, default_room=room)
-    all_rooms_qs = Classroom.objects.all()
+    all_rooms_qs = get_semester_classrooms(room.semester)
     picker_room_default = selected_room_filter if selected_room_filter != 'all' else (get_latest_attendance_room_code() or (all_rooms_qs.first().code if all_rooms_qs.exists() else '01'))
 
     return render(request, 'teacher/bingo_control.html', {
@@ -2033,7 +2063,7 @@ def teacher_lotto_manage_view(request):
     if resp:
         return resp
     setting = SystemSetting.get()
-    classrooms = Classroom.objects.all()
+    classrooms = get_semester_classrooms(get_current_semester())
 
     if request.method == 'POST':
         action = request.POST.get('action')
@@ -2087,6 +2117,32 @@ def teacher_lotto_manage_view(request):
             except ValueError as e:
                 messages.error(request, str(e))
             return redirect(f'/teacher/lotto/?session_id={sess.id}')
+
+        elif action == 'unfinalize_scores':
+            sess = get_object_or_404(LottoSession, pk=request.POST.get('session_id'))
+            try:
+                del_logs, recalc_cnt = unfinalize_lotto_session_and_recalculate(sess)
+                messages.success(
+                    request,
+                    f'ยกเลิกสรุปคะแนน "{sess.title}" เรียบร้อยแล้ว (ลบประวัติคะแนน {del_logs} รายการ และคำนวณใหม่ {recalc_cnt} คน)'
+                )
+            except ValueError as e:
+                messages.error(request, str(e))
+            return redirect(f'/teacher/lotto/?session_id={sess.id}')
+
+        elif action == 'delete_session':
+            sess = get_object_or_404(LottoSession, pk=request.POST.get('session_id'))
+            s_title = sess.title
+            try:
+                del_logs, recalc_cnt = delete_lotto_session_and_recalculate(sess)
+                messages.success(
+                    request,
+                    f'ลบรอบสุ่ม "{s_title}" เรียบร้อยแล้ว (ลบประวัติคะแนน {del_logs} รายการ และคำนวณใหม่ {recalc_cnt} คน)'
+                )
+                return redirect('core:teacher_lotto_manage')
+            except ValueError as e:
+                messages.error(request, str(e))
+                return redirect(f'/teacher/lotto/?session_id={sess.id}')
 
     cur_yr = get_current_academic_year()
     cur_sem = get_current_semester()

@@ -85,7 +85,7 @@
       <div class="card-body p-0">
         <ul class="list-group list-group-flush">
           {% for s in sessions %}
-          <li class="list-group-item d-flex justify-content-between align-items-center {% if current_session and s.id == current_session.id %}bg-warning-subtle{% endif %}">
+          <li class="list-group-item d-flex justify-content-between align-items-center gap-1 {% if current_session and s.id == current_session.id %}bg-warning-subtle{% endif %}">
             <a href="?session_id={{ s.id }}" class="text-decoration-none text-dark flex-grow-1">
               <div class="fw-bold small">{{ s.title }}</div>
               <div class="text-muted" style="font-size:0.74rem;">
@@ -95,6 +95,12 @@
               </div>
             </a>
             <span class="badge bg-dark">{{ s.results.count }} คน</span>
+            <form method="post" class="m-0" onsubmit="return confirm('ยืนยันลบรอบสุ่ม &quot;{{ s.title|escapejs }}&quot;?\n\nระบบจะลบคะแนนที่แจกในรอบนี้และคำนวณคะแนนนักเรียนใหม่')">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="delete_session">
+              <input type="hidden" name="session_id" value="{{ s.id }}">
+              <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-1" title="ลบรอบสุ่ม"><i class="bi bi-trash"></i></button>
+            </form>
           </li>
           {% endfor %}
         </ul>
@@ -204,14 +210,26 @@
     <div class="card mb-3">
       <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
         <span><i class="bi bi-award-fill text-success me-2"></i>รายชื่อผู้โชคดีที่ถูกสุ่มในรอบนี้</span>
-        <form method="post" class="m-0" onsubmit="return confirm('ยืนยันสรุปเพื่อให้คะแนนนักเรียนที่สุ่มได้ทั้งหมด?')">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="finalize_scores">
-          <input type="hidden" name="session_id" value="{{ current_session.id }}">
-          <button type="submit" id="btnFinalizeLotto" class="btn btn-sm btn-success fw-bold {% if pending_count == 0 %}disabled{% endif %}">
-            <i class="bi bi-check2-circle me-1"></i>สรุปเพื่อให้คะแนน (<span id="pendingAwardCount">{{ pending_count }}</span> คน · +{{ effective_bonus_points|floatformat:1 }})
-          </button>
-        </form>
+        <div class="d-flex flex-wrap gap-1">
+          {% if awarded_count > 0 %}
+          <form method="post" class="m-0" onsubmit="return confirm('ยืนยันยกเลิกสรุปคะแนนรอบนี้?\n\nระบบจะลบคะแนนที่แจกในรอบนี้ ({{ awarded_count }} คน) และคำนวณคะแนนรวมนักเรียนใหม่')">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="unfinalize_scores">
+            <input type="hidden" name="session_id" value="{{ current_session.id }}">
+            <button type="submit" class="btn btn-sm btn-warning fw-bold">
+              <i class="bi bi-arrow-counterclockwise me-1"></i>ยกเลิกสรุปคะแนน
+            </button>
+          </form>
+          {% endif %}
+          <form method="post" class="m-0" onsubmit="return confirm('ยืนยันสรุปเพื่อให้คะแนนนักเรียนที่สุ่มได้ทั้งหมด?')">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="finalize_scores">
+            <input type="hidden" name="session_id" value="{{ current_session.id }}">
+            <button type="submit" id="btnFinalizeLotto" class="btn btn-sm btn-success fw-bold {% if pending_count == 0 %}disabled{% endif %}">
+              <i class="bi bi-check2-circle me-1"></i>สรุปเพื่อให้คะแนน (<span id="pendingAwardCount">{{ pending_count }}</span> คน · +{{ effective_bonus_points|floatformat:1 }})
+            </button>
+          </form>
+        </div>
       </div>
       <div class="card-body p-0">
         <div class="table-responsive">

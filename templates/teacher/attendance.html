@@ -3679,6 +3679,7 @@ function modalSaveExtra(r, c, stId) {
 
 const TEMP_LAB_ROOM_ID = '{% if is_temp_lab_room and active_display_lab_room %}{{ active_display_lab_room.id }}{% endif %}';
 function refreshLiveSeating() {
+  if (document.hidden) return;
   const qs = `check_date=${encodeURIComponent(CHECK_DATE)}`
     + (SESSION_ID ? `&session_id=${encodeURIComponent(SESSION_ID)}` : '')
     + (TEMP_LAB_ROOM_ID ? `&temp_lab_room_id=${encodeURIComponent(TEMP_LAB_ROOM_ID)}` : '');
@@ -4488,7 +4489,7 @@ setInterval(() => {
     renderTeacherSessionTimer();
   }
 }, 1000);
-setInterval(refreshLiveSeating, 3000);
+setInterval(refreshLiveSeating, 5000);
 </script>
 {% endif %}
 {% endblock %}

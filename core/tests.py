@@ -4902,6 +4902,125 @@ class SystemRefinementTests(TestCase):
         self.assertEqual(r_bingo_reload.status_code, 200)
         self.assertEqual(r_bingo_reload.context['selected_room_filter'], '02')
 
+    def test_audit_perf_bingo_student_api_lotto_delete_unfinalize_and_bingo_reset_revoke(self):
+        from pathlib import Path
+        from django.conf import settings
+        from core.models import (
+            BingoRoom, BingoCard, BingoWinner, LottoSession, LottoResult,
+            ScoreLog, ScorePeriod, LearningActivity, SystemSetting,
+        )
+        from core.services import draw_next_bingo_number, get_current_academic_year
+
+        setting = SystemSetting.get()
+        setting.current_semester = '2'
+        setting.save(update_fields=['current_semester'])
+        cur_yr = get_current_academic_year()
+
+        ct = Client()
+        ct.force_login(self.teacher)
+        cs = Client()
+        cs.force_login(self.student)
+
+        # 1. Student polling api_bingo_state skips heavy readiness/picker queries
+        b_room = BingoRoom.objects.create(
+            title='Bingo Perf & Revoke', academic_year=cur_yr, semester='2',
+            is_grade_wide=True, size=2, number_range='1-4', win_patterns='horizontal',
+            created_by=self.teacher,
+        )
+        BingoCard.objects.create(room=b_room, student=self.student, card_data=json.dumps([1, 2, 3, 4]))
+        st_json = cs.get(reverse('core:api_bingo_state', args=[b_room.id])).json()
+        self.assertTrue(st_json['ok'])
+        self.assertIsNone(st_json['scope_readiness'])
+        self.assertEqual(st_json['drawn_by_room'], [])
+        self.assertEqual(st_json['picker_candidates'], [])
+
+        t_json = ct.get(reverse('core:api_bingo_state', args=[b_room.id])).json()
+        self.assertIsNotNone(t_json['scope_readiness'])
+        self.assertTrue(len(t_json['drawn_by_room']) > 0)
+
+        # 2. Bingo reset_all_new_game with revoke_scores=1 deletes winner ScoreLog & recalculates
+        draw_next_bingo_number(b_room, mode='teacher_manual', chosen_number=1, teacher=self.teacher, target_room_code='all')
+        draw_next_bingo_number(b_room, mode='teacher_manual', chosen_number=2, teacher=self.teacher, target_room_code='all')
+        self.assertEqual(BingoWinner.objects.filter(room=b_room).count(), 1)
+        self.student.refresh_from_db()
+        self.assertGreater(self.student.total_score, 0.0)
+
+        ct.post(reverse('core:teacher_bingo_control', args=[b_room.id]), {
+            'action': 'reset_all_new_game', 'revoke_scores': '1',
+        })
+        self.assertEqual(BingoWinner.objects.filter(room=b_room).count(), 0)
+        self.assertEqual(BingoCard.objects.filter(room=b_room).count(), 0)
+        self.assertEqual(ScoreLog.objects.filter(source_module='bingo', student=self.student).count(), 0)
+        self.student.refresh_from_db()
+        self.assertAlmostEqual(self.student.total_score, 0.0)
+
+        # 3. Lotto finalize -> tagged ScoreLog -> unfinalize (recalculates & resets is_awarded) -> blocked if finalized period -> delete_session
+        lotto = LottoSession.objects.create(
+            title='Lotto ทดสอบยกเลิก/ลบ', academic_year=cur_yr, semester='2',
+            bonus_points=1.5, created_by=self.teacher,
+        )
+        res = LottoResult.objects.create(session=lotto, student=self.student, order_index=1)
+        ct.post(reverse('core:teacher_lotto_manage'), {'action': 'finalize_scores', 'session_id': lotto.id})
+        res.refresh_from_db()
+        self.assertTrue(res.is_awarded)
+        l_log = ScoreLog.objects.filter(source_module='lotto', student=self.student, reason__contains=f'[LOTTO_SESSION:{lotto.id}]').first()
+        self.assertIsNotNone(l_log)
+        self.student.refresh_from_db()
+        self.assertAlmostEqual(self.student.total_score, l_log.points)
+
+        # Blocked when score period is finalized
+        p_lock = l_log.score_period
+        p_lock.is_finalized = True
+        p_lock.save(update_fields=['is_finalized'])
+        ct.post(reverse('core:teacher_lotto_manage'), {'action': 'unfinalize_scores', 'session_id': lotto.id})
+        res.refresh_from_db()
+        self.assertTrue(res.is_awarded)
+
+        # Unfinalize period writes audit log
+        audit_file = Path(getattr(settings, 'AUDIT_LOG_DIR', Path(settings.BASE_DIR) / 'audit_logs')) / 'score_period_audit.log'
+        ct.post(reverse('core:teacher_scores'), {
+            'action': 'unfinalize_period', 'room': self.room.code, 'period_id': p_lock.id, 'target_period_id': p_lock.id,
+        })
+        p_lock.refresh_from_db()
+        self.assertFalse(p_lock.is_finalized)
+        self.assertTrue(audit_file.exists())
+        self.assertIn(f'period_id={p_lock.id}', audit_file.read_text(encoding='utf-8'))
+
+        # Now unfinalize_scores works
+        ct.post(reverse('core:teacher_lotto_manage'), {'action': 'unfinalize_scores', 'session_id': lotto.id})
+        res.refresh_from_db()
+        lotto.refresh_from_db()
+        self.assertFalse(res.is_awarded)
+        self.assertFalse(lotto.is_finalized)
+        self.student.refresh_from_db()
+        self.assertAlmostEqual(self.student.total_score, 0.0)
+
+        # Re-finalize then delete_session removes session & ScoreLog
+        ct.post(reverse('core:teacher_lotto_manage'), {'action': 'finalize_scores', 'session_id': lotto.id})
+        self.assertEqual(ScoreLog.objects.filter(source_module='lotto', student=self.student).count(), 1)
+        ct.post(reverse('core:teacher_lotto_manage'), {'action': 'delete_session', 'session_id': lotto.id})
+        self.assertFalse(LottoSession.objects.filter(pk=lotto.id).exists())
+        self.assertEqual(ScoreLog.objects.filter(source_module='lotto', student=self.student).count(), 0)
+        self.student.refresh_from_db()
+        self.assertAlmostEqual(self.student.total_score, 0.0)
+
+        # 4. teacher_scores warns when direct-mode activity sum exceeds period max_score
+        p_warn = ScorePeriod.objects.create(
+            name='ช่วงเตือนคะแนนเกิน', academic_year=cur_yr, semester='2',
+            order_no=10, max_score=20.0, score_calc_mode='direct',
+        )
+        LearningActivity.objects.create(
+            title='ใบงานเกินเพดาน 1', academic_year=cur_yr, semester='2',
+            score_period=p_warn, max_score=15.0,
+        )
+        LearningActivity.objects.create(
+            title='ใบงานเกินเพดาน 2', academic_year=cur_yr, semester='2',
+            score_period=p_warn, max_score=13.0,
+        )
+        r_sc = ct.get(reverse('core:teacher_scores') + f'?room={self.room.code}&period_id={p_warn.id}')
+        self.assertEqual(r_sc.status_code, 200)
+        self.assertIn('ผลรวมกิจกรรม (28.0) เกินคะแนนเต็มช่วง (20.0)', r_sc.content.decode('utf-8'))
+
     def test_student_lotto_shows_full_multi_day_and_same_day_history(self):
         from core.models import LottoSession, LottoResult
         now = timezone.now()

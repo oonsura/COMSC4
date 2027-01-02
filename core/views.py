@@ -2117,7 +2117,7 @@ def student_scores_view(request):
     leaderboard = list(
         get_active_students_qs(cur_yr, room_code=room_code).order_by('class_number', 'student_id')
     )
-    classrooms = Classroom.objects.all()
+    classrooms = get_semester_classrooms(cur_sem)
 
     tiers = ensure_default_score_rank_tiers()
     periods = list(ScorePeriod.objects.filter(academic_year=cur_yr, semester=cur_sem).order_by('order_no', 'id'))
@@ -7979,7 +7979,7 @@ def teacher_scores_view(request):
 
         elif action == 'unfinalize_period':
             period = get_object_or_404(ScorePeriod, pk=request.POST.get('target_period_id'), academic_year=cur_yr, semester=cur_sem)
-            unfinalize_score_period(period)
+            unfinalize_score_period(period, actor=request.user)
             messages.success(
                 request,
                 f'ยกเลิกการสรุปคะแนนและปลดล็อก "{period.name}" เรียบร้อยแล้ว สามารถแก้ไขกิจกรรมและบวก/ลบคะแนนในช่วงนี้ได้อีกครั้ง'
@@ -8076,6 +8076,10 @@ def teacher_scores_view(request):
     period_activity_ids = {a.id for a in all_activities if a.score_period_id == selected_period.id}
     recent_logs = ScoreLog.objects.filter(score_period=selected_period).select_related('student', 'rule', 'score_period').order_by('-created_at')[:30]
     selected_period_structure = compute_period_structure(selected_period) if selected_period else None
+    selected_period_raw_act_sum = (
+        round(sum(float(a.max_score or 0) for a in selected_period.activities.all()), 1)
+        if selected_period else 0.0
+    )
 
     return render(request, 'teacher/scores.html', {
         'rules': rules,
@@ -8088,6 +8092,7 @@ def teacher_scores_view(request):
         'selected_room': room_code,
         'selected_period': selected_period,
         'selected_period_structure': selected_period_structure,
+        'selected_period_raw_act_sum': selected_period_raw_act_sum,
         'calc_mode_choices': ScorePeriod.CALC_MODE_CHOICES,
         'active_period': active_period,
         'all_activities': all_activities,

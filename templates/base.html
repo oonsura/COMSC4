@@ -873,6 +873,7 @@ function renderSelfSeatConflict(peers, seatLabel) {
   alertEl.classList.remove('d-none');
 }
 function checkStudentSelfSeatStatus() {
+  if (document.hidden) return;
   fetch('/api/student/self-seat/')
     .then(r => r.json())
     .then(data => {
@@ -935,7 +936,10 @@ document.addEventListener('DOMContentLoaded', () => {
     inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submitStudentSelfSeat(); } });
   }
   checkStudentSelfSeatStatus();
-  setInterval(checkStudentSelfSeatStatus, 3000);
+  setInterval(checkStudentSelfSeatStatus, 10000);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) checkStudentSelfSeatStatus();
+  });
 });
 window.saveStudentUiPref = function(payload) {
   try {

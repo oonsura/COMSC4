@@ -133,10 +133,16 @@
             <i class="bi bi-arrow-repeat me-1"></i>เริ่มรอบใหม่ทุกห้อง
           </button>
         </form>
-        <form method="post" class="d-inline" onsubmit="return confirm('เริ่มเกมใหม่ทั้งหมด? ระบบจะล้างเลขที่ออก ผู้ชนะ และตาราง Bingo ของนักเรียนทุกคน')">
+        <form method="post" class="d-inline" onsubmit="return confirm('เริ่มเกมใหม่ทั้งหมด? ระบบจะล้างเลขที่ออก ผู้ชนะ และตาราง Bingo ของนักเรียนทุกคน (คงคะแนนเดิมไว้)')">
           {% csrf_token %}
           <input type="hidden" name="action" value="reset_all_new_game">
           <button type="submit" class="btn btn-sm btn-danger fw-bold"><i class="bi bi-arrow-clockwise me-1"></i>ล้างเกมทั้งหมด</button>
+        </form>
+        <form method="post" class="d-inline" onsubmit="return confirm('ล้างเกมและหักคะแนนผู้ชนะในห้อง Bingo นี้ทั้งหมด?\n\nระบบจะลบเลขที่ออก ผู้ชนะ ตาราง และ ScoreLog ของห้องนี้พร้อมคำนวณคะแนนใหม่')">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="reset_all_new_game">
+          <input type="hidden" name="revoke_scores" value="1">
+          <button type="submit" class="btn btn-sm btn-outline-warning text-dark fw-bold"><i class="bi bi-eraser-fill me-1"></i>ล้างเกม + หักคะแนน</button>
         </form>
         <form method="post" class="d-inline" onsubmit="return confirm('ยืนยันลบห้องเกม Bingo &quot;{{ room.title|escapejs }}&quot; ถาวร?\n\nการลบนี้จะลบตารางผู้เล่น เลขที่ออก ผู้ชนะ และคะแนนบวกจากห้อง Bingo นี้ออก พร้อมคำนวณคะแนนรวมนักเรียนใหม่ทันที');">
           {% csrf_token %}
@@ -891,6 +897,7 @@ function spinBingoWheel(mode) {
 }
 
 function refreshControlState() {
+  if (document.hidden) return;
   fetch(`/api/bingo/${ROOM_ID}/state/?room_filter=${encodeURIComponent(currentRoomFilter)}`)
     .then(r => r.json())
     .then(data => {
@@ -1080,6 +1087,6 @@ renderReadinessBanner(currentScopeReadiness);
 renderReadinessTab(currentScopeReadiness, latestDrawnByRoom);
 syncPickerRoomFilter(currentRoomFilter);
 refreshControlState();
-setInterval(refreshControlState, 3500);
+setInterval(refreshControlState, 5000);
 </script>
 {% endblock %}

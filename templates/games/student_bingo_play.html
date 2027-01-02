@@ -585,6 +585,7 @@ function studentPickNumber(num) {
 }
 
 function pollBingoState() {
+  if (document.hidden) return;
   fetch(`/api/bingo/${ROOM_ID}/state/?room_filter=${encodeURIComponent(MY_ROOM_CODE)}`)
     .then(r => r.json())
     .then(data => {
@@ -653,6 +654,6 @@ function pollBingoState() {
 renderPickerTurnBanner(null);
 renderBingoBoard();
 pollBingoState();
-setInterval(pollBingoState, 3000);
+setInterval(pollBingoState, 5000);
 </script>
 {% endblock %}

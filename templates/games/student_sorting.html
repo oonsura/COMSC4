@@ -698,6 +698,7 @@ function submitFinishedRound(isResetEarly = false) {
 }
 
 function sendHeartbeat() {
+  if (document.hidden) return;
   const fd = new FormData();
   fd.append('csrfmiddlewaretoken', CSRF_TOKEN);
   fetch(`/api/sorting/${ACTIVITY_ID}/heartbeat/`, { method: 'POST', body: fd })
@@ -766,7 +767,7 @@ function sendHeartbeat() {
 }
 
 sendHeartbeat();
-setInterval(sendHeartbeat, 2500);
+setInterval(sendHeartbeat, 5000);
 </script>
 {% endif %}
 {% endblock %}

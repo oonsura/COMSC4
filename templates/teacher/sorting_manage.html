@@ -668,6 +668,7 @@ function loadStudentHistory(studentPk, rowEl) {
 }
 
 function refreshLiveConsole() {
+  if (document.hidden) return;
   const room = document.getElementById('roomFilterInput')?.value || '';
   fetch(`/api/sorting/${SEL_ACT_ID}/live-board/?room=${encodeURIComponent(room)}`)
     .then(r => r.json())
@@ -716,7 +717,7 @@ function refreshLiveConsole() {
     });
 }
 
-setInterval(refreshLiveConsole, 2000);
+setInterval(refreshLiveConsole, 4000);
 </script>
 {% endif %}
 {% endblock %}

@@ -294,13 +294,27 @@ def finalize_score_period(period, teacher_user=None):
     return period, next_period
 
 
-def unfinalize_score_period(period):
-    """ยกเลิกการสรุปคะแนนและปลดล็อกช่วงคะแนนเพื่อให้แก้ไข/บวก/ลบคะแนนได้อีกครั้ง"""
+def unfinalize_score_period(period, actor=None):
+    """ยกเลิกการสรุปคะแนนและปลดล็อกช่วงคะแนนเพื่อให้แก้ไข/บวก/ลบคะแนนได้อีกครั้ง พร้อมบันทึก audit log"""
     if period.is_finalized:
         period.is_finalized = False
         period.finalized_at = None
         period.finalized_by = None
         period.save(update_fields=['is_finalized', 'finalized_at', 'finalized_by'])
+        try:
+            audit_dir = Path(getattr(settings, 'AUDIT_LOG_DIR', Path(settings.BASE_DIR) / 'audit_logs'))
+            audit_dir.mkdir(parents=True, exist_ok=True)
+            log_file = audit_dir / 'score_period_audit.log'
+            actor_name = getattr(actor, 'username', None) or 'system'
+            ts = timezone.localtime(timezone.now()).strftime('%Y-%m-%d %H:%M:%S')
+            line = (
+                f'[{ts}] UNFINALIZE actor={actor_name} period_id={period.id} '
+                f'year={period.academic_year} sem={period.semester} name="{period.name}"\n'
+            )
+            with open(log_file, 'a', encoding='utf-8') as f:
+                f.write(line)
+        except Exception:
+            pass
     return period
 
 
@@ -2226,13 +2240,16 @@ def finalize_lotto_session_scores(session, teacher_user=None):
     now = timezone.now()
     points_each = 0.0
     for res in pending:
+        reason_tag = f' [LOTTO_SESSION:{session.id}]'
+        reason_base = f'สรุปผลสุ่ม ID LOTTO รอบ "{session.title}" (ลำดับที่ {res.order_index})'
+        lotto_reason = f'{reason_base[:255 - len(reason_tag)]}{reason_tag}'
         log = award_points_by_rule(
             student=res.student,
             rule_code='lotto_picked',
             default_name='ถูกสุ่มจาก Lotto',
             default_points=session.bonus_points,
             source_module='lotto',
-            custom_reason=f'สรุปผลสุ่ม ID LOTTO รอบ "{session.title}" (ลำดับที่ {res.order_index})',
+            custom_reason=lotto_reason,
             awarded_by=teacher_user,
             score_period=active_period,
         )
@@ -2246,6 +2263,107 @@ def finalize_lotto_session_scores(session, teacher_user=None):
     session.finalized_at = now
     session.save(update_fields=['is_finalized', 'finalized_at'])
     return pending, points_each
+
+
+def _find_lotto_session_score_logs(session):
+    """ค้นหา ScoreLog ทั้งหมดที่เกิดจากการสรุปผลสุ่มของ LottoSession นี้"""
+    sess_id = session.id
+    sess_title = session.title or ''
+    base_qs = ScoreLog.objects.filter(
+        source_module='lotto',
+        academic_year=session.academic_year,
+    ).filter(Q(semester=session.semester) | Q(semester=''))
+
+    tagged_q = Q(reason__contains=f'[LOTTO_SESSION:{sess_id}]')
+    has_dup_title = LottoSession.objects.filter(
+        academic_year=session.academic_year,
+        semester=session.semester,
+        title=sess_title,
+    ).exclude(pk=sess_id).exists()
+
+    awarded_results = list(session.results.filter(is_awarded=True))
+    legacy_q = Q(pk__in=[])
+    if sess_title:
+        untagged_base = ~Q(reason__contains='[LOTTO_SESSION:') & Q(
+            reason__startswith=f'สรุปผลสุ่ม ID LOTTO รอบ "{sess_title}"'
+        )
+        if not has_dup_title:
+            legacy_q = untagged_base
+        elif awarded_results:
+            res_cond = Q()
+            for r in awarded_results:
+                if r.awarded_at:
+                    res_cond |= Q(
+                        student_id=r.student_id,
+                        created_at__gte=r.awarded_at - timedelta(minutes=10),
+                        created_at__lte=r.awarded_at + timedelta(minutes=10),
+                    )
+                else:
+                    res_cond |= Q(student_id=r.student_id)
+            legacy_q = untagged_base & res_cond
+
+    return list(base_qs.filter(tagged_q | legacy_q).select_related('score_period')), awarded_results
+
+
+@transaction.atomic
+def unfinalize_lotto_session_and_recalculate(session):
+    """ยกเลิกการสรุปคะแนนรอบ Lotto พร้อมลบ ScoreLog และคำนวณคะแนนนักเรียนใหม่"""
+    if session is None:
+        return 0, 0
+    matched_logs, awarded_results = _find_lotto_session_score_logs(session)
+    for log in matched_logs:
+        if log.score_period_id and log.score_period.is_finalized:
+            raise ValueError(
+                f'ไม่สามารถยกเลิกการสรุป "{session.title}" ได้ เนื่องจากคะแนนบางส่วนอยู่ในช่วงคะแนนที่สรุปล็อกไว้แล้ว'
+            )
+
+    affected_sids = {log.student_id for log in matched_logs}
+    affected_sids.update(r.student_id for r in awarded_results)
+
+    deleted_logs_count = len(matched_logs)
+    if matched_logs:
+        ScoreLog.objects.filter(pk__in=[l.id for l in matched_logs]).delete()
+
+    session.results.filter(is_awarded=True).update(is_awarded=False, awarded_at=None)
+    session.is_finalized = False
+    session.finalized_at = None
+    session.save(update_fields=['is_finalized', 'finalized_at'])
+
+    recalculated_count = 0
+    if affected_sids:
+        for st in User.objects.filter(pk__in=affected_sids):
+            st.recalculate_total_score()
+            recalculated_count += 1
+    return deleted_logs_count, recalculated_count
+
+
+@transaction.atomic
+def delete_lotto_session_and_recalculate(session):
+    """ลบรอบสุ่ม Lotto พร้อมหัก/ลบ ScoreLog ที่มาจากรอบนี้และคำนวณคะแนนนักเรียนใหม่"""
+    if session is None:
+        return 0, 0
+    matched_logs, awarded_results = _find_lotto_session_score_logs(session)
+    for log in matched_logs:
+        if log.score_period_id and log.score_period.is_finalized:
+            raise ValueError(
+                f'ไม่สามารถลบรอบสุ่ม "{session.title}" ได้ เนื่องจากคะแนนบางส่วนอยู่ในช่วงคะแนนที่สรุปล็อกไว้แล้ว'
+            )
+
+    affected_sids = {log.student_id for log in matched_logs}
+    affected_sids.update(r.student_id for r in awarded_results)
+
+    deleted_logs_count = len(matched_logs)
+    if matched_logs:
+        ScoreLog.objects.filter(pk__in=[l.id for l in matched_logs]).delete()
+
+    session.delete()
+
+    recalculated_count = 0
+    if affected_sids:
+        for st in User.objects.filter(pk__in=affected_sids):
+            st.recalculate_total_score()
+            recalculated_count += 1
+    return deleted_logs_count, recalculated_count
 
 
 def _normalize_bulk_room_code(room_code='all'):
@@ -3912,11 +4030,8 @@ def delete_sorting_activity_and_recalculate(activity):
     return deleted_logs_count, recalculated_count
 
 
-@transaction.atomic
-def delete_bingo_room_and_recalculate(room):
-    """ลบห้องเกม Bingo พร้อมหัก/ลบ ScoreLog ที่มาจากห้องนี้ออกและคำนวณคะแนนนักเรียนใหม่"""
-    if room is None:
-        return 0, 0
+def _find_bingo_room_score_logs(room, scope='all'):
+    """ค้นหา ScoreLog ทั้งหมดที่มาจากห้องเกม Bingo นี้ (กรองตามห้องได้)"""
     room_id = room.id
     room_title = room.title or ''
     room_yr = room.academic_year
@@ -3927,6 +4042,12 @@ def delete_bingo_room_and_recalculate(room):
         academic_year=room_yr,
     ).filter(Q(semester=room_sem) | Q(semester=''))
 
+    norm_scope = normalize_bingo_room_filter(scope)
+    winners_qs = BingoWinner.objects.filter(room=room)
+    if norm_scope != 'all':
+        base_qs = base_qs.filter(student__room_code=norm_scope)
+        winners_qs = winners_qs.filter(room_code=norm_scope)
+
     tagged_q = Q(reason__contains=f'[BINGO_ROOM:{room_id}]')
     has_dup_title = BingoRoom.objects.filter(
         academic_year=room_yr,
@@ -3934,7 +4055,7 @@ def delete_bingo_room_and_recalculate(room):
         title=room_title,
     ).exclude(pk=room_id).exists()
 
-    winners = list(BingoWinner.objects.filter(room=room))
+    winners = list(winners_qs)
     legacy_q = Q(pk__in=[])
     if room_title:
         untagged_base = ~Q(reason__contains='[BINGO_ROOM:') & Q(reason__startswith=f'ชนะเกม Bingo "{room_title}"')
@@ -3953,11 +4074,46 @@ def delete_bingo_room_and_recalculate(room):
                     win_cond |= Q(student_id=w.student_id)
             legacy_q = untagged_base & win_cond
 
-    matched_logs = list(base_qs.filter(tagged_q | legacy_q).select_related('score_period'))
+    return list(base_qs.filter(tagged_q | legacy_q).select_related('score_period')), winners
+
+
+@transaction.atomic
+def revoke_bingo_room_scores(room, scope='all'):
+    """ลบ ScoreLog ของผู้ชนะเกม Bingo ในห้อง/ขอบเขตที่ระบุและคำนวณคะแนนนักเรียนใหม่"""
+    if room is None:
+        return 0, 0
+    matched_logs, winners = _find_bingo_room_score_logs(room, scope=scope)
     for log in matched_logs:
         if log.score_period_id and log.score_period.is_finalized:
             raise ValueError(
-                f'ไม่สามารถลบห้องเกม Bingo "{room_title}" ได้ เนื่องจากคะแนนบางส่วนอยู่ในช่วงคะแนนที่สรุปล็อกไว้แล้ว'
+                f'ไม่สามารถหักคะแนนห้องเกม Bingo "{room.title}" ได้ เนื่องจากคะแนนบางส่วนอยู่ในช่วงคะแนนที่สรุปล็อกไว้แล้ว'
+            )
+
+    affected_sids = {log.student_id for log in matched_logs}
+    affected_sids.update(w.student_id for w in winners)
+
+    deleted_logs_count = len(matched_logs)
+    if matched_logs:
+        ScoreLog.objects.filter(pk__in=[l.id for l in matched_logs]).delete()
+
+    recalculated_count = 0
+    if affected_sids:
+        for st in User.objects.filter(pk__in=affected_sids):
+            st.recalculate_total_score()
+            recalculated_count += 1
+    return deleted_logs_count, recalculated_count
+
+
+@transaction.atomic
+def delete_bingo_room_and_recalculate(room):
+    """ลบห้องเกม Bingo พร้อมหัก/ลบ ScoreLog ที่มาจากห้องนี้ออกและคำนวณคะแนนนักเรียนใหม่"""
+    if room is None:
+        return 0, 0
+    matched_logs, winners = _find_bingo_room_score_logs(room, scope='all')
+    for log in matched_logs:
+        if log.score_period_id and log.score_period.is_finalized:
+            raise ValueError(
+                f'ไม่สามารถลบห้องเกม Bingo "{room.title}" ได้ เนื่องจากคะแนนบางส่วนอยู่ในช่วงคะแนนที่สรุปล็อกไว้แล้ว'
             )
 
     affected_sids = {log.student_id for log in matched_logs}
