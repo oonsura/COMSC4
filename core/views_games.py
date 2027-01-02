@@ -1786,6 +1786,15 @@ def _build_bingo_stats_context(request, default_room=None):
     }
 
 
+def _verify_teacher_confirm_password(request):
+    """ตรวจสอบรหัสผ่านบัญชีผู้ใช้งานปัจจุบันก่อนดำเนินการลบหรือล้างข้อมูลสำคัญ"""
+    confirm_pwd = request.POST.get('confirm_password') or ''
+    if not confirm_pwd:
+        return False
+    fresh_actor = User.objects.filter(pk=request.user.pk).first()
+    return bool(fresh_actor and fresh_actor.check_password(confirm_pwd))
+
+
 @teacher_required
 def teacher_bingo_manage_view(request):
     resp = _guard_games_semester(request, is_teacher=True)
@@ -1832,6 +1841,9 @@ def teacher_bingo_manage_view(request):
             return redirect('core:teacher_bingo_control', room_id=room.id)
 
         elif action == 'delete_room':
+            if not _verify_teacher_confirm_password(request):
+                messages.error(request, 'รหัสผ่านยืนยันไม่ถูกต้อง! ไม่สามารถลบห้องเกม Bingo ได้')
+                return redirect('core:teacher_bingo_manage')
             room = get_object_or_404(BingoRoom, pk=request.POST.get('room_id'))
             room_title = room.title
             try:
@@ -1877,6 +1889,9 @@ def teacher_bingo_control_view(request, room_id):
 
     if request.method == 'POST':
         action = request.POST.get('action')
+        if action in ('reset_drawn', 'reset_all_new_game', 'delete_room') and not _verify_teacher_confirm_password(request):
+            messages.error(request, 'รหัสผ่านยืนยันไม่ถูกต้อง! ไม่สามารถล้างข้อมูลหรือลบห้อง Bingo ได้')
+            return redirect(f'/teacher/bingo/{room.id}/control/?room_filter={selected_room_filter}')
         if action == 'update_settings':
             room.draw_condition = request.POST.get('draw_condition', room.draw_condition)
             room.allow_student_pick = (request.POST.get('allow_student_pick') == '1')

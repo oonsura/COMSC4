@@ -115,40 +115,26 @@
         </span>
       </div>
       <div class="d-flex flex-wrap gap-1">
-        <form method="post" class="d-inline" onsubmit="return confirm('ล้างเลขที่ออกและผู้ชนะเฉพาะขอบเขตห้องที่เลือกไว้?')">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="reset_drawn">
-          <input type="hidden" name="reset_scope" id="resetScopeInput" value="{{ selected_room_filter }}">
-          <input type="hidden" name="room_filter" id="resetRoomFilterInput" value="{{ selected_room_filter }}">
-          <button type="submit" class="btn btn-sm btn-outline-warning text-dark fw-bold">
-            <i class="bi bi-arrow-counterclockwise me-1"></i>ล้างเลขห้องนี้
-          </button>
-        </form>
-        <form method="post" class="d-inline" onsubmit="return confirm('เริ่มรอบใหม่ทุกห้อง? ระบบจะล้างเลขที่ออกและรายชื่อผู้ชนะทั้งหมด แต่คงตาราง Bingo ของนักเรียนไว้')">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="reset_drawn">
-          <input type="hidden" name="reset_scope" value="all">
-          <input type="hidden" name="room_filter" value="{{ selected_room_filter }}">
-          <button type="submit" class="btn btn-sm btn-warning fw-bold">
-            <i class="bi bi-arrow-repeat me-1"></i>เริ่มรอบใหม่ทุกห้อง
-          </button>
-        </form>
-        <form method="post" class="d-inline" onsubmit="return confirm('เริ่มเกมใหม่ทั้งหมด? ระบบจะล้างเลขที่ออก ผู้ชนะ และตาราง Bingo ของนักเรียนทุกคน (คงคะแนนเดิมไว้)')">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="reset_all_new_game">
-          <button type="submit" class="btn btn-sm btn-danger fw-bold"><i class="bi bi-arrow-clockwise me-1"></i>ล้างเกมทั้งหมด</button>
-        </form>
-        <form method="post" class="d-inline" onsubmit="return confirm('ล้างเกมและหักคะแนนผู้ชนะในห้อง Bingo นี้ทั้งหมด?\n\nระบบจะลบเลขที่ออก ผู้ชนะ ตาราง และ ScoreLog ของห้องนี้พร้อมคำนวณคะแนนใหม่')">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="reset_all_new_game">
-          <input type="hidden" name="revoke_scores" value="1">
-          <button type="submit" class="btn btn-sm btn-outline-warning text-dark fw-bold"><i class="bi bi-eraser-fill me-1"></i>ล้างเกม + หักคะแนน</button>
-        </form>
-        <form method="post" class="d-inline" onsubmit="return confirm('ยืนยันลบห้องเกม Bingo &quot;{{ room.title|escapejs }}&quot; ถาวร?\n\nการลบนี้จะลบตารางผู้เล่น เลขที่ออก ผู้ชนะ และคะแนนบวกจากห้อง Bingo นี้ออก พร้อมคำนวณคะแนนรวมนักเรียนใหม่ทันที');">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="delete_room">
-          <button type="submit" class="btn btn-sm btn-outline-danger fw-bold"><i class="bi bi-trash-fill me-1"></i>ลบห้อง Bingo นี้</button>
-        </form>
+        <button type="button" class="btn btn-sm btn-outline-warning text-dark fw-bold"
+                onclick="openBingoDangerModal('reset_room')">
+          <i class="bi bi-arrow-counterclockwise me-1"></i>ล้างเลขห้องนี้
+        </button>
+        <button type="button" class="btn btn-sm btn-warning fw-bold"
+                onclick="openBingoDangerModal('reset_all_rounds')">
+          <i class="bi bi-arrow-repeat me-1"></i>เริ่มรอบใหม่ทุกห้อง
+        </button>
+        <button type="button" class="btn btn-sm btn-danger fw-bold"
+                onclick="openBingoDangerModal('reset_all_new_game')">
+          <i class="bi bi-arrow-clockwise me-1"></i>ล้างเกมทั้งหมด
+        </button>
+        <button type="button" class="btn btn-sm btn-outline-warning text-dark fw-bold"
+                onclick="openBingoDangerModal('reset_all_revoke')">
+          <i class="bi bi-eraser-fill me-1"></i>ล้างเกม + หักคะแนน
+        </button>
+        <button type="button" class="btn btn-sm btn-outline-danger fw-bold"
+                onclick="openBingoDangerModal('delete_room')">
+          <i class="bi bi-trash-fill me-1"></i>ลบห้อง Bingo นี้
+        </button>
       </div>
     </div>
 
@@ -515,6 +501,34 @@
           {% include 'teacher/_bingo_stats_panel.html' %}
         </div>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal ยืนยันรหัสผ่านก่อนล้างข้อมูลหรือลบห้อง Bingo -->
+<div class="modal fade" id="bingoDangerConfirmModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-danger">
+      <form method="post" id="bingoDangerConfirmForm">
+        {% csrf_token %}
+        <input type="hidden" name="action" id="bingoDangerActionInput" value="">
+        <input type="hidden" name="reset_scope" id="bingoDangerResetScopeInput" value="{{ selected_room_filter }}">
+        <input type="hidden" name="room_filter" id="bingoDangerRoomFilterInput" value="{{ selected_room_filter }}">
+        <input type="hidden" name="revoke_scores" id="bingoDangerRevokeInput" value="0">
+        <div class="modal-header bg-danger text-white py-2" id="bingoDangerModalHeader">
+          <h6 class="modal-title fw-bold" id="bingoDangerModalTitle"><i class="bi bi-shield-lock-fill me-1"></i>ยืนยันรหัสผ่าน</h6>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <p class="small mb-2" id="bingoDangerModalDesc">กรุณากรอกรหัสผ่านบัญชีของคุณเพื่อยืนยันการดำเนินการ</p>
+          <label for="bingoDangerPasswordInput" class="form-label small fw-bold mb-1">กรอกรหัสผ่านบัญชีของคุณเพื่อยืนยัน</label>
+          <input type="password" name="confirm_password" id="bingoDangerPasswordInput" class="form-control" required autocomplete="current-password" placeholder="รหัสผ่านยืนยัน">
+        </div>
+        <div class="modal-footer py-2">
+          <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">ยกเลิก</button>
+          <button type="submit" class="btn btn-sm btn-danger fw-bold" id="bingoDangerSubmitBtn">ยืนยันดำเนินการ</button>
+        </div>
+      </form>
     </div>
   </div>
 </div>
@@ -1080,6 +1094,60 @@ function revokeStudentPicker() {
   fetch(`/api/bingo/${ROOM_ID}/grant-picker/`, { method: 'POST', body: fd })
     .then(r => r.json())
     .then(() => refreshControlState());
+}
+
+function openBingoDangerModal(kind) {
+  const actionEl = document.getElementById('bingoDangerActionInput');
+  const scopeEl = document.getElementById('bingoDangerResetScopeInput');
+  const rfEl = document.getElementById('bingoDangerRoomFilterInput');
+  const revokeEl = document.getElementById('bingoDangerRevokeInput');
+  const titleEl = document.getElementById('bingoDangerModalTitle');
+  const descEl = document.getElementById('bingoDangerModalDesc');
+  const btnEl = document.getElementById('bingoDangerSubmitBtn');
+  const pwdEl = document.getElementById('bingoDangerPasswordInput');
+
+  rfEl.value = currentRoomFilter;
+  revokeEl.value = '0';
+
+  if (kind === 'reset_room') {
+    actionEl.value = 'reset_drawn';
+    scopeEl.value = currentRoomFilter;
+    titleEl.innerHTML = '<i class="bi bi-shield-lock-fill me-1"></i>ยืนยันล้างเลขห้องนี้';
+    descEl.innerHTML = `ล้างเลขที่ออกและผู้ชนะเฉพาะขอบเขต <b>${escHtml(currentRoomLabel)}</b> (คงตารางผู้เล่นและคะแนนเดิมไว้)`;
+    btnEl.innerText = 'ยืนยันล้างเลขห้องนี้';
+  } else if (kind === 'reset_all_rounds') {
+    actionEl.value = 'reset_drawn';
+    scopeEl.value = 'all';
+    titleEl.innerHTML = '<i class="bi bi-shield-lock-fill me-1"></i>ยืนยันเริ่มรอบใหม่ทุกห้อง';
+    descEl.innerHTML = 'ล้างเลขที่ออกและรายชื่อผู้ชนะ<b>ทุกห้อง</b> (คงตาราง Bingo ของนักเรียนและคะแนนเดิมไว้)';
+    btnEl.innerText = 'ยืนยันเริ่มรอบใหม่';
+  } else if (kind === 'reset_all_new_game') {
+    actionEl.value = 'reset_all_new_game';
+    scopeEl.value = 'all';
+    titleEl.innerHTML = '<i class="bi bi-shield-lock-fill me-1"></i>ยืนยันล้างเกมทั้งหมด';
+    descEl.innerHTML = 'ล้างเลขที่ออก ผู้ชนะ และ<b>ตาราง Bingo ของนักเรียนทุกคน</b> (คงคะแนนเดิมไว้)';
+    btnEl.innerText = 'ยืนยันล้างเกมทั้งหมด';
+  } else if (kind === 'reset_all_revoke') {
+    actionEl.value = 'reset_all_new_game';
+    scopeEl.value = 'all';
+    revokeEl.value = '1';
+    titleEl.innerHTML = '<i class="bi bi-shield-lock-fill me-1"></i>ยืนยันล้างเกม + หักคะแนน';
+    descEl.innerHTML = 'ล้างเลขที่ออก ผู้ชนะ ตาราง และ<b>หักคะแนนผู้ชนะในห้อง Bingo นี้ทั้งหมด</b> พร้อมคำนวณคะแนนรวมใหม่';
+    btnEl.innerText = 'ยืนยันล้างเกม + หักคะแนน';
+  } else if (kind === 'delete_room') {
+    actionEl.value = 'delete_room';
+    scopeEl.value = 'all';
+    titleEl.innerHTML = '<i class="bi bi-shield-lock-fill me-1"></i>ยืนยันลบห้อง Bingo นี้';
+    descEl.innerHTML = 'ลบห้องเกม Bingo <b class="text-danger">"{{ room.title|escapejs }}"</b> ถาวร พร้อมลบตาราง เลขที่ออก ผู้ชนะ และหักคะแนนรวมใหม่';
+    btnEl.innerText = 'ยืนยันลบห้องถาวร';
+  }
+
+  pwdEl.value = '';
+  const modalEl = document.getElementById('bingoDangerConfirmModal');
+  if (window.bootstrap && bootstrap.Modal) {
+    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+  }
+  setTimeout(() => pwdEl.focus(), 200);
 }
 
 markChips(drawnList, drawnScopeMap);

@@ -1,6 +1,6 @@
 {% extends 'base.html' %}
-{% block title %}บทเรียน &amp; แบบทดสอบ - {{ effective_site_title|default:site_setting.site_title }}{% endblock %}
-{% block page_header %}บทเรียน &amp; แบบทดสอบ{% endblock %}
+{% block title %}บทเรียน - {{ effective_site_title|default:site_setting.site_title }}{% endblock %}
+{% block page_header %}บทเรียน{% endblock %}
 {% block extra_css %}
 <style>
   .word-toolbar {
@@ -241,179 +241,6 @@
   <div id="lessonInteractivePreviewLab" data-algo-lab data-algo-type="{{ editing_lesson.interactive_module|default:'' }}"></div>
 </div>
 
-<!-- ส่วนจัดการแบบทดสอบประจำบทเรียน (สร้างหรือไม่สร้างก็ได้ - แสดงแบบ inline ไม่ใช้หน้าต่างลอย) -->
-<div class="card shadow-sm mb-3">
-  <div class="card-header bg-light d-flex flex-wrap justify-content-between align-items-center gap-2">
-    <div>
-      <span class="fw-bold text-success"><i class="bi bi-ui-checks-grid me-2"></i>แบบทดสอบประจำบทเรียน</span>
-      <span class="text-muted small ms-1">สร้างหรือไม่สร้างก็ได้</span>
-    </div>
-    <div id="lessonQuizActionBtns" class="d-flex flex-wrap gap-2 {% if not editing_lesson %}d-none{% endif %}">
-      <button type="button" class="btn btn-sm btn-outline-primary fw-bold" data-bs-toggle="collapse" data-bs-target="#inlineAiQuizCreateBox">
-        <i class="bi bi-robot me-1"></i>สร้างแบบทดสอบด้วย AI
-      </button>
-      <form method="post" class="d-inline">
-        {% csrf_token %}
-        <input type="hidden" name="action" value="create_manual_quiz">
-        <input type="hidden" name="lesson_id" class="quiz-lesson-id-input" value="{{ editing_lesson.id|default:'' }}">
-        <button type="submit" class="btn btn-sm btn-outline-success fw-bold">
-          <i class="bi bi-plus-circle me-1"></i>สร้างแบบทดสอบเอง
-        </button>
-      </form>
-    </div>
-    <span id="lessonQuizAutosaveHint" class="badge bg-light text-dark border {% if editing_lesson %}d-none{% endif %}">กรุณาพิมพ์ชื่อบทเรียนให้ระบบบันทึกอัตโนมัติก่อนจึงจะผูกแบบทดสอบได้</span>
-  </div>
-  <div class="card-body">
-      <div class="collapse mb-3" id="inlineAiQuizCreateBox">
-        <form method="post" class="border rounded-3 p-3 bg-light">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="generate_ai_quiz">
-          <input type="hidden" name="lesson_id" class="quiz-lesson-id-input" value="{{ editing_lesson.id|default:'' }}">
-          <input type="hidden" name="stay_editor" value="1">
-          <div class="row g-2 align-items-end">
-            <div class="col-md-4">
-              <label class="form-label small fw-bold mb-1">ชื่อแบบทดสอบ</label>
-              <input type="text" name="title" id="aiQuizDefaultTitleInput" class="form-control form-control-sm" value="{% if editing_lesson %}แบบทดสอบ: {{ editing_lesson.title }}{% else %}แบบทดสอบประจำบทเรียน{% endif %}" required>
-            </div>
-            <div class="col-md-4">
-              <label class="form-label small fw-bold mb-1">หัวข้อ / คำสั่ง Prompt ให้ AI</label>
-              <input type="text" name="topic_prompt" id="aiQuizDefaultPromptInput" class="form-control form-control-sm" value="{{ editing_lesson.title|default:'' }}" required>
-            </div>
-            <div class="col-md-2">
-              <label class="form-label small fw-bold mb-1">จำนวนข้อ</label>
-              <input type="number" name="question_count" class="form-control form-control-sm" value="5" min="1" max="15">
-            </div>
-            <div class="col-md-2">
-              <label class="form-label small fw-bold mb-1">คะแนน/ข้อ</label>
-              <input type="number" step="0.5" name="points_per_question" class="form-control form-control-sm" value="1.0">
-            </div>
-            <div class="col-12 d-flex justify-content-end">
-              <button type="submit" class="btn btn-sm btn-primary fw-bold"><i class="bi bi-magic me-1"></i>สร้างแบบทดสอบทันที</button>
-            </div>
-          </div>
-        </form>
-      </div>
-    {% if editing_lesson %}
-
-      {% for qz in editing_lesson.quizzes.all %}
-      <div class="border rounded-3 p-3 mb-2 bg-white">
-        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
-          <div>
-            <span class="fw-bold">{{ qz.title }}</span>
-            <span class="badge bg-info text-dark ms-1">{{ qz.questions.count }} ข้อ</span>
-            <span class="badge bg-light text-dark border ms-1">{{ qz.points_per_question }} คะแนน/ข้อ</span>
-            {% if qz.is_active %}
-              <span class="badge bg-success ms-1">เปิดใช้งาน</span>
-            {% else %}
-              <span class="badge bg-secondary ms-1">ปิดใช้งาน</span>
-            {% endif %}
-          </div>
-          <div class="d-flex flex-wrap gap-1">
-            <a href="?edit={{ editing_lesson.id }}&edit_quiz={{ qz.id }}" class="btn btn-sm btn-outline-primary py-0 px-2 fw-bold">
-              <i class="bi bi-pencil-square me-1"></i>แก้ไขโจทย์/ตัวเลือก
-            </a>
-            <form method="post" class="d-inline">
-              {% csrf_token %}
-              <input type="hidden" name="action" value="toggle_quiz_active">
-              <input type="hidden" name="quiz_id" value="{{ qz.id }}">
-              <input type="hidden" name="return_lesson_id" value="{{ editing_lesson.id }}">
-              <button type="submit" class="btn btn-sm btn-outline-secondary py-0 px-2">{% if qz.is_active %}ปิด{% else %}เปิด{% endif %}</button>
-            </form>
-            <form method="post" class="d-inline" onsubmit="return confirm('ยืนยันลบแบบทดสอบนี้?');">
-              {% csrf_token %}
-              <input type="hidden" name="action" value="delete_quiz">
-              <input type="hidden" name="quiz_id" value="{{ qz.id }}">
-              <input type="hidden" name="stay_editor" value="1">
-              <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2"><i class="bi bi-trash"></i></button>
-            </form>
-          </div>
-        </div>
-      </div>
-      {% empty %}
-      <div class="text-muted small py-2">บทเรียนนี้ยังไม่มีแบบทดสอบ — สามารถใช้งานบทเรียนโดยไม่มีแบบทดสอบได้ หรือเลือกสร้างแบบทดสอบด้านบน</div>
-      {% endfor %}
-
-      {% if editing_quiz %}
-      <div class="border border-2 border-primary rounded-3 p-3 mt-3 bg-light" id="inlineQuizQuestionsEditor">
-        <form method="post">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="save_quiz_questions">
-          <input type="hidden" name="quiz_id" value="{{ editing_quiz.id }}">
-          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-            <h6 class="fw-bold text-primary mb-0"><i class="bi bi-card-checklist me-1"></i>แก้ไขแบบทดสอบ: {{ editing_quiz.title }}</h6>
-            <button type="button" class="btn btn-sm btn-success fw-bold" onclick="addInlineQuizQuestion()">
-              <i class="bi bi-plus-circle me-1"></i>เพิ่มข้อสอบ
-            </button>
-          </div>
-          <div class="row g-2 mb-3">
-            <div class="col-md-5">
-              <label class="form-label small fw-bold">ชื่อแบบทดสอบ</label>
-              <input type="text" name="title" class="form-control form-control-sm fw-bold" value="{{ editing_quiz.title }}" required>
-            </div>
-            <div class="col-md-2">
-              <label class="form-label small fw-bold">คะแนน/ข้อ</label>
-              <input type="number" step="0.5" min="0" name="points_per_question" class="form-control form-control-sm" value="{{ editing_quiz.points_per_question }}">
-            </div>
-            <div class="col-md-2">
-              <label class="form-label small fw-bold">เวลาทำ นาที</label>
-              <input type="number" min="1" name="time_limit_minutes" class="form-control form-control-sm" value="{{ editing_quiz.time_limit_minutes }}">
-            </div>
-            <div class="col-md-3 d-flex align-items-end">
-              <div class="form-check form-switch">
-                <input class="form-check-input" type="checkbox" name="is_active" value="1" id="eqActive" {% if editing_quiz.is_active %}checked{% endif %}>
-                <label class="form-check-label small fw-bold" for="eqActive">เปิดให้นักเรียนทำ</label>
-              </div>
-            </div>
-          </div>
-
-          <div id="inlineQuizQuestionsBox">
-            {% for qq in editing_quiz.questions.all %}
-            <div class="card mb-2 border inline-q-card">
-              <input type="hidden" name="q_slot" value="{{ forloop.counter }}">
-              <input type="hidden" name="q_id_{{ forloop.counter }}" value="{{ qq.id }}">
-              <div class="card-body p-2">
-                <div class="d-flex justify-content-between align-items-center mb-1">
-                  <span class="badge bg-dark">ข้อที่ {{ forloop.counter }}</span>
-                  <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="this.closest('.inline-q-card').remove()"><i class="bi bi-trash"></i></button>
-                </div>
-                <textarea name="q_text_{{ forloop.counter }}" rows="2" class="form-control form-control-sm mb-2 fw-semibold" required>{{ qq.question_text }}</textarea>
-                <div class="row g-2 mb-2">
-                  <div class="col-md-6"><input type="text" name="q_a_{{ forloop.counter }}" class="form-control form-control-sm" value="{{ qq.choice_a }}" placeholder="ตัวเลือก ก"></div>
-                  <div class="col-md-6"><input type="text" name="q_b_{{ forloop.counter }}" class="form-control form-control-sm" value="{{ qq.choice_b }}" placeholder="ตัวเลือก ข"></div>
-                  <div class="col-md-6"><input type="text" name="q_c_{{ forloop.counter }}" class="form-control form-control-sm" value="{{ qq.choice_c }}" placeholder="ตัวเลือก ค"></div>
-                  <div class="col-md-6"><input type="text" name="q_d_{{ forloop.counter }}" class="form-control form-control-sm" value="{{ qq.choice_d }}" placeholder="ตัวเลือก ง"></div>
-                </div>
-                <div class="row g-2">
-                  <div class="col-md-3">
-                    <select name="q_ans_{{ forloop.counter }}" class="form-select form-select-sm fw-bold">
-                      <option value="A" {% if qq.correct_choice == 'A' %}selected{% endif %}>เฉลย: ก</option>
-                      <option value="B" {% if qq.correct_choice == 'B' %}selected{% endif %}>เฉลย: ข</option>
-                      <option value="C" {% if qq.correct_choice == 'C' %}selected{% endif %}>เฉลย: ค</option>
-                      <option value="D" {% if qq.correct_choice == 'D' %}selected{% endif %}>เฉลย: ง</option>
-                    </select>
-                  </div>
-                  <div class="col-md-9">
-                    <input type="text" name="q_exp_{{ forloop.counter }}" class="form-control form-control-sm" value="{{ qq.explanation }}" placeholder="คำอธิบายเฉลย">
-                  </div>
-                </div>
-              </div>
-            </div>
-            {% endfor %}
-          </div>
-
-          <div class="d-flex justify-content-end gap-2 mt-2">
-            <a href="?edit={{ editing_lesson.id }}" class="btn btn-sm btn-outline-secondary">ปิดหน้าแก้ไขข้อสอบ</a>
-            <button type="submit" class="btn btn-sm btn-primary fw-bold"><i class="bi bi-save me-1"></i>บันทึกแบบทดสอบทั้งหมด</button>
-          </div>
-        </form>
-      </div>
-      {% endif %}
-      {% else %}
-      <div class="text-muted small py-2" id="lessonQuizEmptyNotice">บทเรียนนี้ยังไม่มีแบบทดสอบ — เมื่อระบบบันทึกอัตโนมัติแล้วสามารถกดปุ่มด้านบนเพื่อเพิ่มแบบทดสอบได้ หรือใช้งานบทเรียนโดยไม่มีแบบทดสอบ</div>
-    {% endif %}
-  </div>
-</div>
-
 <input type="file" id="lessonInlineImagePicker" accept="image/*" class="d-none" onchange="uploadLessonInlineImage(this)">
 
 {% else %}
@@ -497,11 +324,6 @@
             {% if l.interactive_module %}
               <span class="badge bg-info text-dark"><i class="bi bi-cpu me-1"></i>{{ l.get_interactive_module_display }}</span>
             {% endif %}
-            {% if l.quizzes.count %}
-              <span class="badge bg-warning text-dark">แบบทดสอบ {{ l.quizzes.count }} ชุด</span>
-            {% else %}
-              <span class="badge bg-light text-muted border">ไม่มีแบบทดสอบ</span>
-            {% endif %}
             {% if l.is_published %}
               <span class="badge bg-success-subtle text-success border border-success-subtle">เผยแพร่</span>
             {% else %}
@@ -548,30 +370,6 @@
   </div>
 </div>
 
-{% if attempts %}
-<div class="card">
-  <div class="card-header"><i class="bi bi-bar-chart-fill text-warning me-2"></i>ผลทำแบบทดสอบของนักเรียนล่าสุด</div>
-  <div class="card-body p-0">
-    <div class="table-responsive" style="max-height:260px;overflow-y:auto;">
-      <table class="table table-sm mb-0">
-        <thead class="table-light">
-          <tr><th>นักเรียน</th><th>แบบทดสอบ</th><th>คะแนน</th><th>เวลา</th></tr>
-        </thead>
-        <tbody>
-          {% for att in attempts %}
-          <tr>
-            <td class="small">{{ att.student.room_display }} #{{ att.student.class_number }} {{ att.student.get_full_name }}</td>
-            <td class="small">{{ att.quiz.title }}</td>
-            <td class="small fw-bold text-success">{{ att.score }}/{{ att.max_score }}</td>
-            <td class="small text-muted">{{ att.created_at|date:"d/m H:i" }}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  </div>
-</div>
-{% endif %}
 {% endif %}
 {% endblock %}
 
@@ -680,13 +478,6 @@ function triggerLessonAutosaveNow() {
               window.history.replaceState({}, '', u.toString());
             } catch (e) {}
           }
-          document.querySelectorAll('.quiz-lesson-id-input').forEach(inp => { inp.value = String(data.lesson_id); });
-          document.getElementById('lessonQuizActionBtns')?.classList.remove('d-none');
-          document.getElementById('lessonQuizAutosaveHint')?.classList.add('d-none');
-          const defQTitle = document.getElementById('aiQuizDefaultTitleInput');
-          const defQPrompt = document.getElementById('aiQuizDefaultPromptInput');
-          if (defQTitle && data.title && defQTitle.value === 'แบบทดสอบประจำบทเรียน') defQTitle.value = 'แบบทดสอบ: ' + data.title;
-          if (defQPrompt && data.title && !defQPrompt.value) defQPrompt.value = data.title;
           if (data.unit_number) {
             const ub = document.getElementById('editorUnitBadge');
             if (ub) ub.innerText = String(data.unit_number);

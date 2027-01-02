@@ -1004,8 +1004,8 @@ class AIQuiz(models.Model):
 
     class Meta:
         ordering = ['-created_at']
-        verbose_name = 'แบบทดสอบ AI'
-        verbose_name_plural = 'แบบทดสอบ AI'
+        verbose_name = 'แบบทดสอบ'
+        verbose_name_plural = 'แบบทดสอบ'
 
     def __str__(self):
         return self.title
@@ -1815,7 +1815,7 @@ class ScoreLog(models.Model):
             ('sorting', 'กิจกรรมเรียงลำดับ (Sorting)'),
             ('bingo', 'เกม Bingo'),
             ('lotto', 'ระบบสุ่ม Lotto'),
-            ('quiz', 'แบบทดสอบ AI'),
+            ('quiz', 'แบบทดสอบ'),
             ('activity', 'กิจกรรมการเรียนรู้'),
             ('attendance', 'เช็คชื่อเข้าเรียน'),
         ],

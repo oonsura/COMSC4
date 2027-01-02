@@ -1562,7 +1562,7 @@ SYSTEM_RULE_LINK_CHOICES = [
     ('sorting_top_exam', 'กิจกรรม: เรียงลำดับสูงสุดในรอบสอบ'),
     ('bingo_winner', 'เกม: ชนะเกม Bingo'),
     ('lotto_picked', 'เกม: ถูกสุ่มจาก Lotto'),
-    ('quiz_passed', 'แบบทดสอบ AI: ผ่านเกณฑ์'),
+    ('quiz_passed', 'แบบทดสอบ: ผ่านเกณฑ์'),
 ]
 
 
@@ -1573,7 +1573,7 @@ DEFAULT_SCORE_RULES = [
     ('attendance_on_time', 'เข้าเรียนตรงเวลาและเช็คชื่อตามแผนผังที่นั่ง', ScoreRule.TYPE_PLUS, 1.0, 'ระบบให้อัตโนมัติเมื่อเช็คชื่อ', True),
     ('bring_book', 'นำหนังสือเรียนมาเรียน', ScoreRule.TYPE_PLUS, 1.0, 'ครูคลิกเช็คจากแผนผังที่นั่งห้องเรียน', True),
     ('bring_notebook', 'นำสมุดมาเรียน', ScoreRule.TYPE_PLUS, 1.0, 'ครูคลิกเช็คจากแผนผังที่นั่งห้องเรียน', True),
-    ('quiz_passed', 'ทำแบบทดสอบ AI ผ่านเกณฑ์', ScoreRule.TYPE_PLUS, 2.0, 'ระบบให้อัตโนมัติเมื่อส่งแบบทดสอบ', True),
+    ('quiz_passed', 'ทำแบบทดสอบผ่านเกณฑ์', ScoreRule.TYPE_PLUS, 2.0, 'ระบบให้อัตโนมัติเมื่อส่งแบบทดสอบ', True),
     ('active_answer', 'ตอบคำถามหรือนำเสนอผลงานในชั้นเรียน', ScoreRule.TYPE_PLUS, 1.0, 'ครูผู้สอนกดให้คะแนน', False),
     ('late_submission', 'ส่งงานล่าช้ากว่ากำหนด', ScoreRule.TYPE_MINUS, 1.0, 'ครูผู้สอนกดหักคะแนน', False),
 ]
@@ -1794,7 +1794,7 @@ def seed_initial_comsc4_data():
     ensure_default_score_rank_tiers()
 
     if not LessonContent.objects.filter(academic_year=cur_yr).exists():
-        lesson = LessonContent.objects.create(
+        LessonContent.objects.create(
             academic_year=cur_yr,
             unit_number=1,
             title='อัลกอริทึมการจัดเรียงข้อมูล (Bubble, Selection, Insertion Sort)',
@@ -1802,31 +1802,6 @@ def seed_initial_comsc4_data():
             content_html=DEFAULT_UNIT1_SORTING_OVERVIEW_HTML,
             created_by=teacher_user,
         )
-        quiz = AIQuiz.objects.create(
-            lesson=lesson,
-            academic_year=cur_yr,
-            title='แบบทดสอบ AI: อัลกอริทึมการเรียงลำดับและแนวคิดเชิงคำนวณ',
-            topic_prompt='Sorting Algorithms (Bubble, Selection, Insertion Sort) & Computational Thinking',
-            ai_engine_used='Smart CS AI Generator',
-            time_limit_minutes=15,
-            points_per_question=1.0,
-            sync_to_total_score=True,
-            is_active=True,
-            created_by=teacher_user,
-        )
-        q_list, _ = generate_ai_quiz_questions(quiz.topic_prompt, count=5)
-        for idx, qd in enumerate(q_list, start=1):
-            AIQuizQuestion.objects.create(
-                quiz=quiz,
-                order_no=idx,
-                question_text=qd['q'],
-                choice_a=qd['a'],
-                choice_b=qd['b'],
-                choice_c=qd['c'],
-                choice_d=qd['d'],
-                correct_choice=qd['ans'],
-                explanation=qd['exp'],
-            )
 
     ensure_default_algorithm_lessons(academic_year=cur_yr, created_by=teacher_user)
 

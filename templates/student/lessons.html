@@ -166,38 +166,6 @@
       </div>
     </div>
     {% endif %}
-
-    {% if lesson.active_quizzes %}
-    <div class="border-top pt-3 mt-3">
-      <h6 class="fw-bold text-success mb-2">
-        <i class="bi bi-ui-checks-grid me-1"></i>แบบทดสอบประจำบทเรียน ({{ lesson.active_quizzes|length }} ชุด)
-      </h6>
-      <div class="row g-2">
-        {% for qz in lesson.active_quizzes %}
-        {% with att=my_attempts|get_item:qz.id %}
-        <div class="col-md-6">
-          <div class="border rounded-3 p-3 bg-white d-flex flex-wrap justify-content-between align-items-center gap-2 h-100">
-            <div>
-              <div class="fw-bold">{{ qz.title }}</div>
-              <div class="small text-muted">
-                <i class="bi bi-cpu me-1"></i>{{ qz.ai_engine_used }} · {{ qz.questions.count }} ข้อ · {{ qz.time_limit_minutes }} นาที
-              </div>
-              {% if att %}
-                <span class="badge bg-success mt-1">ทำแล้ว: {{ att.score }}/{{ att.max_score }} คะแนน</span>
-              {% else %}
-                <span class="badge bg-warning text-dark mt-1">ยังไม่ได้ทำ</span>
-              {% endif %}
-            </div>
-            <a href="{% url 'core:student_take_quiz' qz.id %}" class="btn btn-sm btn-primary fw-bold">
-              <i class="bi bi-pencil-square me-1"></i>{% if att %}ทำซ้ำ{% else %}ทำแบบทดสอบ{% endif %}
-            </a>
-          </div>
-        </div>
-        {% endwith %}
-        {% endfor %}
-      </div>
-    </div>
-    {% endif %}
   </div>
   <div class="card-footer bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
     {% if prev_lesson %}
@@ -240,7 +208,6 @@
               {% endif %}
             {% endwith %}
           {% endif %}
-          {% if lesson.active_quizzes %}<span class="badge bg-success-subtle text-success-emphasis border"><i class="bi bi-ui-checks-grid me-1"></i>แบบทดสอบ {{ lesson.active_quizzes|length }} ชุด</span>{% endif %}
           {% if user.role == 'student' %}
             {% if lesson.my_access and lesson.my_access.view_count %}
               <span class="badge bg-primary-subtle text-primary-emphasis border"><i class="bi bi-eye-fill me-1"></i>เปิดแล้ว</span>

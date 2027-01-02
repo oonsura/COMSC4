@@ -1,10 +1,10 @@
 {% extends 'base.html' %}
-{% block title %}ทำแบบทดสอบ AI: {{ quiz.title }}{% endblock %}
-{% block page_header %}ทำแบบทดสอบ AI: {{ quiz.title }}{% endblock %}
+{% block title %}ทำแบบทดสอบ: {{ quiz.title }}{% endblock %}
+{% block page_header %}ทำแบบทดสอบ: {{ quiz.title }}{% endblock %}
 {% block content %}
 <div class="card">
   <div class="card-header d-flex justify-content-between align-items-center">
-    <span><i class="bi bi-robot text-primary me-2"></i>{{ quiz.title }} ({{ questions|length }} ข้อ)</span>
+    <span><i class="bi bi-ui-checks-grid text-primary me-2"></i>{{ quiz.title }} ({{ questions|length }} ข้อ)</span>
     <span class="badge bg-warning text-dark fs-6"><i class="bi bi-stopwatch me-1"></i>เวลาที่ใช้: <span id="quizTimer">0</span> วินาที</span>
   </div>
   <div class="card-body">

@@ -314,7 +314,7 @@ class Comsc4FullSystemTests(TestCase):
         self.assertEqual(w2.room_rank_order, 1)
 
         # ครูกดเริ่มรอบใหม่ -> เลขที่ออกและผู้ชนะถูกล้างพร้อมเล่นรอบถัดไป
-        ct.post(reverse('core:teacher_bingo_control', args=[room.id]), {'action': 'reset_drawn'})
+        ct.post(reverse('core:teacher_bingo_control', args=[room.id]), {'action': 'reset_drawn', 'confirm_password': '1234'})
         room.refresh_from_db()
         self.assertEqual(room.status, BingoRoom.STATUS_OPEN)
         self.assertEqual(room.drawn_numbers.count(), 0)
@@ -557,7 +557,7 @@ class Comsc4FullSystemTests(TestCase):
 
         # 4. ล้างเฉพาะเลขของห้อง 01 -> เลข 1 ของห้อง 01 หายไป แต่เลข 1 ของห้อง 02 และเลข 10 ทั้งระดับยังอยู่
         ct.post(reverse('core:teacher_bingo_control', args=[room.id]), {
-            'action': 'reset_drawn', 'reset_scope': '01', 'room_filter': '01'
+            'action': 'reset_drawn', 'reset_scope': '01', 'room_filter': '01', 'confirm_password': '1234',
         })
         eff_r1_after, _ = get_effective_drawn_list_and_set(room, '01')
         eff_r2_after, _ = get_effective_drawn_list_and_set(room, '02')
@@ -2276,8 +2276,8 @@ class Comsc4FullSystemTests(TestCase):
 
         r_less = cs.get(reverse('core:student_lessons') + f'?lesson_id={lesson1.id}')
         html_less = r_less.content.decode('utf-8')
-        self.assertIn('แบบสอบถามท้ายบททดสอบ', html_less)
-        self.assertIn('แบบทดสอบประจำบทเรียน', html_less)
+        self.assertNotIn('แบบทดสอบประจำบทเรียน', html_less)
+        self.assertNotIn('แบบทดสอบ AI', html_less)
         self.assertNotIn('ผู้ทำแบบทดสอบล่าสุด', html_less)
 
         # ฝั่ง Admin / ครู
@@ -3356,7 +3356,7 @@ class Comsc4FullSystemTests(TestCase):
         self.assertIn({'number': 7, 'scope': 'room'}, r01_entry['effective_items'])
 
         ct.post(reverse('core:teacher_bingo_control', args=[room.id]), {
-            'action': 'reset_drawn', 'reset_scope': 'all', 'room_filter': '01',
+            'action': 'reset_drawn', 'reset_scope': 'all', 'room_filter': '01', 'confirm_password': '1234',
         })
         room.refresh_from_db()
         self.assertIsNone(room.active_picker_student)
@@ -4537,8 +4537,16 @@ class SystemRefinementTests(TestCase):
         self.assertIn(r_denied.status_code, (302, 403))
         self.assertTrue(BingoRoom.objects.filter(pk=r1.id).exists())
 
+        # Missing / wrong password MUST NOT delete the room
+        r_manage = ct.get(reverse('core:teacher_bingo_manage'))
+        self.assertIn('name="confirm_password"', r_manage.content.decode('utf-8'))
+        ct.post(reverse('core:teacher_bingo_manage'), {'action': 'delete_room', 'room_id': r1.id})
+        self.assertTrue(BingoRoom.objects.filter(pk=r1.id).exists())
+        ct.post(reverse('core:teacher_bingo_manage'), {'action': 'delete_room', 'room_id': r1.id, 'confirm_password': 'wrong'})
+        self.assertTrue(BingoRoom.objects.filter(pk=r1.id).exists())
+
         # Teacher deletes r1 from manage page; r2 and its ScoreLog MUST stay intact
-        r_del1 = ct.post(reverse('core:teacher_bingo_manage'), {'action': 'delete_room', 'room_id': r1.id})
+        r_del1 = ct.post(reverse('core:teacher_bingo_manage'), {'action': 'delete_room', 'room_id': r1.id, 'confirm_password': 'pw'})
         self.assertEqual(r_del1.status_code, 302)
         self.assertFalse(BingoRoom.objects.filter(pk=r1.id).exists())
         self.assertEqual(BingoCard.objects.filter(room_id=r1.id).count(), 0)
@@ -4559,7 +4567,7 @@ class SystemRefinementTests(TestCase):
             is_finalized=True,
         )
         ScoreLog.objects.filter(pk=log_r2.id).update(score_period=fin_period)
-        r_blocked = ct.post(reverse('core:teacher_bingo_control', args=[r2.id]), {'action': 'delete_room'})
+        r_blocked = ct.post(reverse('core:teacher_bingo_control', args=[r2.id]), {'action': 'delete_room', 'confirm_password': 'pw'})
         self.assertEqual(r_blocked.status_code, 302)
         self.assertIn(f'/teacher/bingo/{r2.id}/control/', r_blocked['Location'])
         self.assertTrue(BingoRoom.objects.filter(pk=r2.id).exists())
@@ -4568,7 +4576,7 @@ class SystemRefinementTests(TestCase):
         # Unfinalize and delete r2 directly from control page
         fin_period.is_finalized = False
         fin_period.save(update_fields=['is_finalized'])
-        r_del2 = ct.post(reverse('core:teacher_bingo_control', args=[r2.id]), {'action': 'delete_room'})
+        r_del2 = ct.post(reverse('core:teacher_bingo_control', args=[r2.id]), {'action': 'delete_room', 'confirm_password': 'pw'})
         self.assertEqual(r_del2.status_code, 302)
         self.assertEqual(r_del2['Location'], reverse('core:teacher_bingo_manage'))
         self.assertFalse(BingoRoom.objects.filter(pk=r2.id).exists())
@@ -4696,7 +4704,11 @@ class SystemRefinementTests(TestCase):
 
         # After teacher resets drawn numbers for room 01, st2 can create a card again -> 2/2 complete!
         ct.post(reverse('core:teacher_bingo_control', args=[room.id]), {
-            'action': 'reset_drawn', 'reset_scope': '01', 'room_filter': '01',
+            'action': 'reset_drawn', 'reset_scope': '01', 'room_filter': '01', 'confirm_password': 'wrong',
+        })
+        self.assertTrue(BingoDrawnNumber.objects.filter(room=room, target_room_code='01').exists())
+        ct.post(reverse('core:teacher_bingo_control', args=[room.id]), {
+            'action': 'reset_drawn', 'reset_scope': '01', 'room_filter': '01', 'confirm_password': 'pw',
         })
         c_st2.post(reverse('core:student_bingo_play', args=[room.id]), {
             'action': 'manual_create_card',
@@ -4945,8 +4957,22 @@ class SystemRefinementTests(TestCase):
         self.student.refresh_from_db()
         self.assertGreater(self.student.total_score, 0.0)
 
+        r_ctrl_html = ct.get(reverse('core:teacher_bingo_control', args=[b_room.id])).content.decode('utf-8')
+        self.assertIn('id="bingoDangerConfirmModal"', r_ctrl_html)
+        self.assertIn('name="confirm_password"', r_ctrl_html)
+
+        # Missing / wrong password MUST NOT reset the game or revoke scores
         ct.post(reverse('core:teacher_bingo_control', args=[b_room.id]), {
             'action': 'reset_all_new_game', 'revoke_scores': '1',
+        })
+        self.assertEqual(BingoWinner.objects.filter(room=b_room).count(), 1)
+        ct.post(reverse('core:teacher_bingo_control', args=[b_room.id]), {
+            'action': 'reset_all_new_game', 'revoke_scores': '1', 'confirm_password': 'wrong',
+        })
+        self.assertEqual(BingoWinner.objects.filter(room=b_room).count(), 1)
+
+        ct.post(reverse('core:teacher_bingo_control', args=[b_room.id]), {
+            'action': 'reset_all_new_game', 'revoke_scores': '1', 'confirm_password': 'pw',
         })
         self.assertEqual(BingoWinner.objects.filter(room=b_room).count(), 0)
         self.assertEqual(BingoCard.objects.filter(room=b_room).count(), 0)
@@ -5020,6 +5046,60 @@ class SystemRefinementTests(TestCase):
         r_sc = ct.get(reverse('core:teacher_scores') + f'?room={self.room.code}&period_id={p_warn.id}')
         self.assertEqual(r_sc.status_code, 200)
         self.assertIn('ผลรวมกิจกรรม (28.0) เกินคะแนนเต็มช่วง (20.0)', r_sc.content.decode('utf-8'))
+
+    def test_no_ai_quiz_labels_and_no_lesson_quiz_block(self):
+        from core.models import LessonContent, AIQuiz, AIQuizQuestion, ScoreRule, SystemSetting
+        from core.services import get_current_academic_year, ensure_default_score_rules
+
+        setting = SystemSetting.get()
+        setting.current_semester = '2'
+        setting.save(update_fields=['current_semester'])
+        cur_yr = get_current_academic_year()
+        ensure_default_score_rules(semester='2')
+
+        lesson = LessonContent.objects.create(
+            academic_year=cur_yr, semester='2', unit_number=1,
+            title='บททดสอบไร้แบบทดสอบ', content_html='<p>เนื้อหา</p>', is_published=True, created_by=self.teacher,
+        )
+        # Linked quiz and orphan quiz must NOT appear on lesson page
+        qz = AIQuiz.objects.create(
+            lesson=lesson, academic_year=cur_yr, semester='2',
+            title='แบบทดสอบบทที่ 1', is_active=True, created_by=self.teacher,
+        )
+        AIQuizQuestion.objects.create(
+            quiz=qz, order_no=1, question_text='1+1=?', choice_a='1', choice_b='2', choice_c='3', choice_d='4',
+            correct_choice='B', explanation='1+1 เท่ากับ 2',
+        )
+        AIQuiz.objects.create(
+            lesson=None, academic_year=cur_yr, semester='2',
+            title='แบบทดสอบไม่ผูกบท', is_active=True, created_by=self.teacher,
+        )
+
+        cs = Client()
+        cs.force_login(self.student)
+        ct = Client()
+        ct.force_login(self.teacher)
+
+        h_sl = cs.get(reverse('core:student_lessons') + f'?lesson_id={lesson.id}').content.decode('utf-8')
+        self.assertNotIn('แบบทดสอบประจำบทเรียน', h_sl)
+        self.assertNotIn('แบบทดสอบ AI', h_sl)
+        self.assertNotIn('แบบทดสอบไม่ผูกบท', h_sl)
+
+        h_tl = ct.get(reverse('core:teacher_lessons_quizzes') + f'?edit={lesson.id}').content.decode('utf-8')
+        self.assertNotIn('แบบทดสอบประจำบทเรียน', h_tl)
+        self.assertNotIn('สร้างแบบทดสอบด้วย AI', h_tl)
+
+        h_sc = ct.get(reverse('core:teacher_scores')).content.decode('utf-8')
+        self.assertNotIn('ทำแบบทดสอบ AI ผ่านเกณฑ์', h_sc)
+        self.assertIn('ทำแบบทดสอบผ่านเกณฑ์', h_sc)
+        self.assertFalse(ScoreRule.objects.filter(name__contains='แบบทดสอบ AI').exists())
+
+        h_tq = cs.get(reverse('core:student_take_quiz', args=[qz.id])).content.decode('utf-8')
+        self.assertNotIn('แบบทดสอบ AI', h_tq)
+        r_res = cs.post(reverse('core:student_take_quiz', args=[qz.id]), {f'q_{qz.questions.first().id}': 'B', 'time_spent_seconds': '5'})
+        h_res = r_res.content.decode('utf-8')
+        self.assertNotIn('แบบทดสอบ AI', h_res)
+        self.assertNotIn('คำอธิบาย AI', h_res)
 
     def test_student_lotto_shows_full_multi_day_and_same_day_history(self):
         from core.models import LottoSession, LottoResult

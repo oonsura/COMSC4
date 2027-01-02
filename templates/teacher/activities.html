@@ -67,11 +67,25 @@
         {{ ps.activities|length }} กิจกรรม · ดิบ {{ ps.raw_activity_sum|floatformat:1 }} / เต็ม {{ ps.target_max_score|floatformat:1 }} · {% if ps.is_proportional %}เฉลี่ยสัดส่วน{% else %}รวมตรงไม่หาร{% endif %}
       </span>
     </div>
-    <a href="{% url 'core:teacher_scores' %}?period_id={{ p.id }}" class="btn btn-sm btn-outline-dark fw-semibold">
-      <i class="bi bi-sliders me-1"></i>จัดการคะแนน
-    </a>
+    <div class="d-flex align-items-center gap-1">
+      <a href="{% url 'core:teacher_scores' %}?period_id={{ p.id }}" class="btn btn-sm btn-outline-dark fw-semibold">
+        <i class="bi bi-sliders me-1"></i>จัดการคะแนน
+      </a>
+      <button type="button"
+              class="btn btn-sm btn-outline-secondary fw-semibold period-collapse-toggle"
+              data-bs-toggle="collapse"
+              data-bs-target="#periodCollapse_{{ p.id }}"
+              aria-expanded="{% if selected_period_filter != 'all' or not p.is_finalized %}true{% else %}false{% endif %}"
+              aria-controls="periodCollapse_{{ p.id }}"
+              data-period-id="{{ p.id }}">
+        <i class="bi {% if selected_period_filter != 'all' or not p.is_finalized %}bi-chevron-up{% else %}bi-chevron-down{% endif %} me-1 period-chevron"></i><span class="period-toggle-label">{% if selected_period_filter != 'all' or not p.is_finalized %}ซ่อน{% else %}แสดง{% endif %}</span>
+      </button>
+    </div>
   </div>
 
+  <div id="periodCollapse_{{ p.id }}"
+       class="collapse {% if selected_period_filter != 'all' or not p.is_finalized %}show{% endif %} period-collapse-panel"
+       data-period-id="{{ p.id }}">
   <div class="card-body p-0">
     <div class="table-responsive">
       <table class="table table-sm table-hover align-middle mb-0">
@@ -165,6 +179,7 @@
         </tbody>
       </table>
     </div>
+  </div>
   </div>
 </div>
 {% endwith %}
@@ -467,5 +482,45 @@ function openEditActivityModal(id, title, desc, atype, maxScore, periodId, isAct
   document.getElementById('editActActive').checked = !!isActive;
   bootstrap.Modal.getOrCreateInstance(document.getElementById('editActivityModal')).show();
 }
+
+(function initPeriodCollapsePersistence() {
+  const isAllView = ('{{ selected_period_filter|escapejs }}' === 'all');
+  function syncToggleBtn(periodId, isOpen) {
+    const btn = document.querySelector(`.period-collapse-toggle[data-period-id="${periodId}"]`);
+    if (!btn) return;
+    btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+    const icon = btn.querySelector('.period-chevron');
+    if (icon) {
+      icon.classList.toggle('bi-chevron-up', isOpen);
+      icon.classList.toggle('bi-chevron-down', !isOpen);
+    }
+    const label = btn.querySelector('.period-toggle-label');
+    if (label) label.innerText = isOpen ? 'ซ่อน' : 'แสดง';
+  }
+  document.querySelectorAll('.period-collapse-panel').forEach(panel => {
+    const pid = panel.dataset.periodId;
+    const key = 'comsc4_act_period_open_' + pid;
+    if (isAllView) {
+      try {
+        const saved = localStorage.getItem(key);
+        if (saved === '1') {
+          panel.classList.add('show');
+          syncToggleBtn(pid, true);
+        } else if (saved === '0') {
+          panel.classList.remove('show');
+          syncToggleBtn(pid, false);
+        }
+      } catch (e) {}
+    }
+    panel.addEventListener('shown.bs.collapse', () => {
+      syncToggleBtn(pid, true);
+      try { localStorage.setItem(key, '1'); } catch (e) {}
+    });
+    panel.addEventListener('hidden.bs.collapse', () => {
+      syncToggleBtn(pid, false);
+      try { localStorage.setItem(key, '0'); } catch (e) {}
+    });
+  });
+})();
 </script>
 {% endblock %}

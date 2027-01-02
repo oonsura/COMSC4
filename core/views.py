@@ -916,20 +916,13 @@ def student_lessons_view(request):
     else:
         selected_lesson_id = lessons[0].id if lessons else 0
 
-    active_quizzes = list(AIQuiz.objects.filter(academic_year=cur_yr, semester=cur_sem, is_active=True).prefetch_related('questions').order_by('id'))
+    active_quizzes = list(AIQuiz.objects.filter(academic_year=cur_yr, semester=cur_sem, is_active=True, lesson__isnull=False).prefetch_related('questions').order_by('id'))
     by_lesson = {}
-    orphans = []
     for qz in active_quizzes:
-        if qz.lesson_id:
-            by_lesson.setdefault(qz.lesson_id, []).append(qz)
-        else:
-            orphans.append(qz)
+        by_lesson.setdefault(qz.lesson_id, []).append(qz)
 
-    for idx, lesson in enumerate(lessons):
-        l_quizzes = list(by_lesson.get(lesson.id, []))
-        if idx == 0 and orphans:
-            l_quizzes.extend(orphans)
-        lesson.active_quizzes = l_quizzes
+    for lesson in lessons:
+        lesson.active_quizzes = list(by_lesson.get(lesson.id, []))
 
     # แสดงบทเรียนแยกหน่วยละ 1 หน้า (ไม่นำมาต่อเนื่องกัน)
     current_lesson = None
@@ -1100,7 +1093,7 @@ def student_take_quiz_view(request, quiz_id):
                 academic_year=q_yr,
                 semester=q_sem,
                 points=earned_sc,
-                reason=f'ทำแบบทดสอบ AI "{quiz.title}" ได้ {correct_cnt}/{len(questions)} ข้อ',
+                reason=f'ทำแบบทดสอบ "{quiz.title}" ได้ {correct_cnt}/{len(questions)} ข้อ',
                 source_module='quiz',
             )
             messages.success(request, f'ส่งแบบทดสอบสำเร็จ! ได้ {earned_sc}/{max_sc} คะแนน (บวกเข้าคะแนนรวมแล้ว)')

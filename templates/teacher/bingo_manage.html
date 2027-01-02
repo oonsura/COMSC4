@@ -167,12 +167,10 @@
                   <a href="{% url 'core:teacher_bingo_control' r.id %}" class="btn btn-sm btn-primary fw-bold">
                     <i class="bi bi-disc-fill me-1"></i>เปิดวงล้อออกเลข
                   </a>
-                  <form method="post" class="d-inline ms-1" onsubmit="return confirm('ยืนยันลบห้องเกม Bingo &quot;{{ r.title|escapejs }}&quot; ?\n\nการลบนี้จะลบตารางผู้เล่น เลขที่ออก ผู้ชนะ และคะแนนบวกจากห้อง Bingo นี้ออก พร้อมคำนวณคะแนนรวมนักเรียนใหม่ทันที');">
-                    {% csrf_token %}
-                    <input type="hidden" name="action" value="delete_room">
-                    <input type="hidden" name="room_id" value="{{ r.id }}">
-                    <button type="submit" class="btn btn-sm btn-outline-danger"><i class="bi bi-trash-fill me-1"></i>ลบ</button>
-                  </form>
+                  <button type="button" class="btn btn-sm btn-outline-danger ms-1"
+                          onclick="openDeleteBingoRoomModal({{ r.id }}, '{{ r.title|escapejs }}')">
+                    <i class="bi bi-trash-fill me-1"></i>ลบ
+                  </button>
                 </td>
               </tr>
               {% empty %}
@@ -186,6 +184,35 @@
   </div>
 </div>
 {% endif %}
+
+<!-- Modal ยืนยันรหัสผ่านก่อนลบห้อง Bingo -->
+<div class="modal fade" id="deleteBingoRoomModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-danger">
+      <form method="post" id="deleteBingoRoomForm">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="delete_room">
+        <input type="hidden" name="room_id" id="deleteBingoRoomId" value="">
+        <div class="modal-header bg-danger text-white py-2">
+          <h6 class="modal-title fw-bold"><i class="bi bi-shield-lock-fill me-1"></i>ยืนยันลบห้องเกม Bingo</h6>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <p class="small mb-2">
+            คุณกำลังจะลบห้องเกม Bingo <b class="text-danger" id="deleteBingoRoomTitle">-</b> ถาวร
+            (ตารางผู้เล่น เลขที่ออก ผู้ชนะ และคะแนนบวกของห้องนี้จะถูกลบพร้อมคำนวณคะแนนรวมใหม่)
+          </p>
+          <label for="deleteBingoRoomPassword" class="form-label small fw-bold mb-1">กรอกรหัสผ่านบัญชีของคุณเพื่อยืนยัน</label>
+          <input type="password" name="confirm_password" id="deleteBingoRoomPassword" class="form-control" required autocomplete="current-password" placeholder="รหัสผ่านยืนยัน">
+        </div>
+        <div class="modal-footer py-2">
+          <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">ยกเลิก</button>
+          <button type="submit" class="btn btn-sm btn-danger fw-bold"><i class="bi bi-trash-fill me-1"></i>ยืนยันลบห้อง</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
 {% endblock %}
 {% block extra_js %}
 <script>
@@ -211,6 +238,17 @@ function suggestRange() {
   if (isNaN(n) || n < 2) return;
   const minMax = n === 5 ? 36 : (n * n + 11);
   document.getElementById('numberRangeInput').value = `1-${minMax}`;
+}
+function openDeleteBingoRoomModal(roomId, roomTitle) {
+  document.getElementById('deleteBingoRoomId').value = roomId;
+  document.getElementById('deleteBingoRoomTitle').innerText = `"${roomTitle}"`;
+  const pwd = document.getElementById('deleteBingoRoomPassword');
+  pwd.value = '';
+  const modalEl = document.getElementById('deleteBingoRoomModal');
+  if (window.bootstrap && bootstrap.Modal) {
+    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+  }
+  setTimeout(() => pwd.focus(), 200);
 }
 </script>
 {% endblock %}
